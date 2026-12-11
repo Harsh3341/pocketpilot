@@ -1,0 +1,10 @@
+bin/
+obj/
+publish/
+.data/
+.env
+*.user
+*.suo
+.vs/
+.claude/
+Properties/
