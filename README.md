@@ -1,16 +1,35 @@
 # PocketPilot
 
-Drive local **Claude Code** and **Codex** sessions from Telegram: send the next instruction, read the reply, and tap **Approve** or **Deny** when a tool needs permission.
+**Control Claude Code and Codex from Telegram** — send prompts, watch live terminal activity, approve tool calls from your phone, and resume saved sessions.
 
-No server to host and no inbound port to open. The app runs on the laptop and makes outbound requests to Telegram, so it works from any network on the phone, not just the same Wi-Fi. It does not use Anthropic's or OpenAI's Remote Control relays.
+![.NET 10](https://img.shields.io/badge/.NET-10-512BD4)
+![Platform](https://img.shields.io/badge/platform-Windows-0078D4)
+![License: MIT](https://img.shields.io/badge/license-MIT-22c55e)
+
+![PocketPilot banner](assets/banner.svg)
+
+PocketPilot is a self-hosted Telegram bot for **Claude Code** and **OpenAI Codex**. It runs on your laptop, keeps commands and permissions local, and sends approval requests to Telegram so you can keep working when you step away from the keyboard.
+
+No public server, no inbound port, no VPN, and no Anthropic or OpenAI remote-control relay. The laptop only makes outbound HTTPS requests to Telegram, so it works from any network on your phone.
+
+## Features
+
+- **Prompt from your phone** — send text to an active Claude Code or Codex session and read the reply in Telegram.
+- **Approve tools remotely** — gated commands, file edits, and permission requests arrive with **Approve** / **Deny** buttons.
+- **Live terminal activity** — a compact trace shows commands, file edits, thinking, approval waits, exit codes, and command output.
+- **Telegram menu buttons** — start sessions, switch sessions, attach saved conversations, check status, and stop turns without typing commands.
+- **Resume saved sessions** — list previous Claude Code and Codex conversations and continue them from Telegram.
+- **Rate-limited by design** — one message/edit per chat every 1.1 seconds, with activity edits every 2.5 seconds and bounded message lengths.
+- **Fail closed** — unanswered approvals are denied; a stopped bot or unreachable bridge never auto-approves.
+- **Self-hosted** — sessions, transcripts, and approval traffic stay on your machine (aside from Telegram's own chat storage).
 
 ## Requirements
 
-- Windows with the .NET 10 SDK (the project targets `net10.0`)
+- Windows with the .NET 10 SDK
 - `claude` and `codex` installed and already logged in on the laptop
 - A free Telegram bot from [@BotFather](https://t.me/BotFather)
 
-## Setup
+## Quick start
 
 1. Create a bot in BotFather and copy its token.
 
@@ -20,22 +39,22 @@ No server to host and no inbound port to open. The app runs on the laptop and ma
    Copy-Item .env.example .env
    ```
 
-   Put the token in `TELEGRAM_BOT_TOKEN`, and set `ALLOWED_ROOTS` to the folder holding your projects (for example `E:\Projects`).
+   Put the token in `TELEGRAM_BOT_TOKEN` and set `ALLOWED_ROOTS` to the folder holding your projects, for example `E:\Projects`.
 
-3. Find your Telegram IDs. Start the pairing helper, then send any message to your new bot from your phone:
+3. Find your Telegram IDs. Start the pairing helper, then send any message to your bot from your phone:
 
    ```powershell
    dotnet run -- pair
    ```
 
-   It prints two lines:
+   It prints:
 
    ```text
    TELEGRAM_ALLOWED_CHAT_ID=123456789
    TELEGRAM_ALLOWED_USER_ID=123456789
    ```
 
-   Copy them into `.env`. Only this chat and this user can see or answer requests.
+   Copy both into `.env`.
 
 4. Start PocketPilot:
 
@@ -43,26 +62,22 @@ No server to host and no inbound port to open. The app runs on the laptop and ma
    dotnet run
    ```
 
-   Or build once and use the launcher:
+   Or build once:
 
    ```powershell
    dotnet publish -c Release -o publish
    .\publish\PocketPilot.exe
    ```
 
-   The approval bridge listens on `127.0.0.1:8787` only, and the bot starts polling Telegram.
-
-5. In the Telegram chat with your bot:
+5. In Telegram:
 
    ```text
    /new claude E:\Projects\my-app
    ```
 
-   Then send a normal message. When Claude wants to run a gated tool, a message with **Approve** / **Deny** buttons appears. The same works with:
+   Send a normal message next. When Claude wants to run a gated tool, approve or deny it from the phone. Use `/new codex E:\Projects\my-app` for Codex.
 
-   ```text
-   /new codex E:\Projects\my-app
-   ```
+Send `/start` or `/menu` once to show the persistent button menu.
 
 ## Commands
 
@@ -78,68 +93,107 @@ No server to host and no inbound port to open. The app runs on the laptop and ma
 | `/use <id>` | Switch the active session |
 | `/status` | Show the active session and whether it is working |
 | `/stop` | Stop the current turn |
-| `/help` | Show the commands |
+| `/menu` | Show the persistent button menu |
+| `/help` | Show help |
 
 Anything that is not a command is sent to the active session as the next user message.
 
-## Buttons
+## Telegram buttons
 
-Send `/start` or `/menu` once to put a persistent menu at the bottom of the chat:
+The persistent menu at the bottom of the chat provides:
 
-- **New** — pick Claude or Codex, then pick a project folder from the allowed roots
-- **Sessions** — tap a session to switch to it
-- **Attach** — tap a saved conversation to resume it
+- **New** — choose Claude or Codex, then pick a project folder
+- **Sessions** — switch to an existing session
+- **Attach** — resume a saved conversation
 - **Status** — show the active session
 - **Stop** — stop the current turn
-- **Help** — show the menu help
-
-The slash commands still work; the buttons are shortcuts for them.
+- **Help** — show help
 
 ## Live activity
 
-While a turn runs, a separate **Activity** message shows a compact terminal-style trace: commands being run, files being edited, thinking, approval waits, exit status, and a short tail of command output. It updates in place instead of sending a message for every event, so the chat does not flood.
+While a turn runs, an **Activity** message shows a terminal-style trace: commands, file edits, thinking, approval waits, exit codes, and a short tail of command output. It updates in place instead of sending a message for every event.
 
-- At most one message/edit per chat every 1.1 seconds, enforced across the whole bot
-- Activity is edited at most every 2.5 seconds
-- Activity keeps only the latest 3,600 characters; streamed replies are split at 3,800 characters
-- Assistant text still streams separately, so the final answer is easy to read
+- At most one message/edit per chat every 1.1 seconds
+- Activity edits at most every 2.5 seconds
+- Activity keeps the latest 3,600 characters
+- Assistant replies stream separately and split at 3,800 characters
 
-## Resuming existing sessions
+## Resume saved sessions
 
-`/attach` with no arguments scans Claude Code transcripts under `~/.claude/projects` and Codex threads through `codex app-server`, then shows recent conversations whose project directories are inside `ALLOWED_ROOTS`.
+`/attach` scans Claude Code transcripts under `~/.claude/projects` and Codex threads through `codex app-server`, then lists conversations whose project directories are inside `ALLOWED_ROOTS`.
 
-To continue one, send `/attach <id>` (or `/attach claude <id>` / `/attach codex <id>`). PocketPilot creates a session pointing at that saved conversation; the next message resumes it with `claude --resume` or Codex `thread/resume`, preserving the prior history.
+Tap a conversation or send `/attach <id>` to continue it. PocketPilot resumes with `claude --resume` or Codex `thread/resume`, preserving the prior history.
 
-This works for conversations whose previous process has ended. Stop or close the terminal session before attaching so two processes do not write to the same conversation.
+Stop the old terminal process before attaching so two processes do not write to the same conversation.
 
 ## How it works
 
-- **Claude Code** runs as `claude -p` for each message and resumes with `--resume <session-id>`. A generated settings file adds a `PermissionRequest` hook (a local `PocketPilot.exe hook` call) that posts the pending tool call to the loopback bridge and waits for the Telegram decision.
-- **Codex** runs through `codex app-server` over stdio. PocketPilot starts or resumes a thread with `on-request` approvals and `workspace-write` sandboxing, and answers the app-server's approval requests with the Telegram decision.
-- If nobody answers before `APPROVAL_TIMEOUT_SEC`, the request is denied. If the bot is stopped or the hook cannot reach the bridge, Claude's non-interactive run denies the tool rather than allowing it.
-- Session IDs and the working directory are saved in `.data/state.json`, so sessions can be resumed after a restart.
+```text
+Telegram app
+     │ outbound long polling
+     ▼
+PocketPilot on laptop ──> Claude Code (`claude -p` + PermissionRequest hook)
+     │                 └─> Codex (`codex app-server` JSON-RPC)
+     ▼
+Loopback approval bridge (127.0.0.1)
+```
 
-## Security notes
+- **Claude Code** runs one turn with `claude -p`, resumes with `--resume <session-id>`, and uses a generated settings file to install a `PermissionRequest` hook.
+- **Codex** runs through `codex app-server` over stdio with `on-request` approvals and `workspace-write` sandboxing.
+- If nobody answers before `APPROVAL_TIMEOUT_SEC`, the request is denied.
+- Session IDs and working directories are stored in `.data/state.json`.
 
-- Only the configured chat and user ID are accepted. A leaked bot token alone cannot approve a request.
-- The bridge binds to loopback only; approval traffic between Claude and PocketPilot never leaves the laptop.
-- Telegram stores the bot chat in its cloud. Treat approval messages as visible to Telegram, and avoid putting secrets in prompts.
-- Approval is per tool call; there is no auto-approve mode. Keep `--dangerously-skip-permissions`, Codex `never`, and `danger-full-access` off.
-- `ALLOWED_ROOTS` restricts which directories `/new` can open.
+## Security and privacy
+
+- Only the configured Telegram chat and user ID are accepted.
+- The approval bridge binds to `127.0.0.1` only.
+- Approval requests are per tool call; there is no auto-approve mode.
+- `ALLOWED_ROOTS` limits which directories can be opened.
+- Telegram stores bot chats in its cloud; avoid sending secrets in prompts.
+- Keep `--dangerously-skip-permissions`, Codex `never`, and `danger-full-access` disabled.
 
 ## Limitations
 
-- The bot owns its sessions. It can resume saved conversations with `/attach`, but it cannot take over a Claude or Codex TUI that is still running in a terminal.
-- Structured question prompts (`AskUserQuestion` for Claude, `request_user_input` for Codex) cannot be answered with buttons. Claude is told to ask in plain text; Codex receives a blank answer.
+- PocketPilot owns its sessions. It can resume saved conversations, but it cannot take over a Claude or Codex TUI that is still running in a terminal.
+- Structured questions (`AskUserQuestion`, `request_user_input`) cannot be answered with buttons.
 - The laptop must stay powered on and connected; locking the screen is fine.
-- If Codex reports a 503 or unavailable model for its default, set `CODEX_MODEL` in `.env` to a model your account/provider offers.
+- If Codex reports a 503 or unavailable model, set `CODEX_MODEL` in `.env` to a model your account or provider offers.
+
+## FAQ
+
+**Can I approve Claude Code tool calls from my phone?**
+Yes. PocketPilot sends each gated tool call to Telegram with Approve and Deny buttons and waits for your choice.
+
+**Does it work with Codex too?**
+Yes. Codex sessions use `codex app-server` and show the same approvals and live activity in Telegram.
+
+**Do I need a public server, VPN, or port forwarding?**
+No. The laptop makes outbound requests to Telegram. Only the phone needs network access to Telegram.
+
+**Does it work outside my home Wi-Fi?**
+Yes. As long as the laptop is online and the bot is running, you can control it from anywhere.
+
+**Can I use my existing Claude Code and Codex logins?**
+Yes. PocketPilot uses the installed CLIs and their existing logins. It does not use Anthropic or OpenAI remote-control relays.
+
+**Can I resume an earlier conversation?**
+Yes. Use `/attach` to list saved Claude Code and Codex sessions and continue one.
 
 ## Troubleshooting
 
-- **Pair prints no IDs**: make sure you sent a private message to the bot, not a message in a group.
-- **Bot does not reply**: check the console for `Telegram polling failed`. If Telegram says another webhook is active, remove it in BotFather or with `curl "https://api.telegram.org/bot<TOKEN>/deleteWebhook"`.
-- **Claude never asks for approval**: the session must be started through PocketPilot (or another process using the generated `claude-settings.json`), not an unrelated terminal session.
-- **Codex session fails immediately**: check the logged Codex error for authentication, model availability, or workspace issues.
+- **Pair prints no IDs** — send a private message to the bot, not a group message.
+- **Bot does not reply** — check the console for `Telegram polling failed`. Remove any active webhook if Telegram reports one.
+- **Claude never asks for approval** — start the session through PocketPilot rather than an unrelated terminal session.
+- **Codex fails immediately** — check the logged error for authentication, model availability, or workspace issues.
+
+## Development
+
+```powershell
+dotnet build PocketPilot.sln
+dotnet run
+```
+
+The solution file is `PocketPilot.sln`; the project targets `net10.0`.
 
 ## License
 
