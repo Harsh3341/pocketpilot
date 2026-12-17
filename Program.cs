@@ -7,8 +7,10 @@ using PocketPilot.Telegram;
 
 namespace PocketPilot;
 
+/// <summary>Entry point for the bot, hook shim and pairing helper.</summary>
 public static class Program
 {
+    /// <summary>Dispatches to hook, pair or the long-running bot.</summary>
     public static async Task<int> Main(string[] args)
     {
         try
@@ -64,6 +66,7 @@ public static class Program
         }
     }
 
+    /// <summary>Waits for a Telegram message and prints the chat and user ids.</summary>
     private static async Task<int> PairAsync()
     {
         string? token = AppConfig.GetToken();

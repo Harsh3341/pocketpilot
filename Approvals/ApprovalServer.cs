@@ -7,6 +7,7 @@ using Microsoft.Extensions.Logging;
 
 namespace PocketPilot.Approvals;
 
+/// <summary>Request body sent by the Claude hook.</summary>
 public sealed class ApprovalPayload
 {
     [JsonPropertyName("source")] public string Source { get; set; } = "claude";
@@ -17,8 +18,10 @@ public sealed class ApprovalPayload
     [JsonPropertyName("session_label")] public string? SessionLabel { get; set; }
 }
 
+/// <summary>Loopback HTTP server used by the Claude permission hook.</summary>
 public static class ApprovalServer
 {
+    /// <summary>Starts the local approval endpoint and returns the web app.</summary>
     public static async Task<WebApplication> StartAsync(
         AppConfig config, ApprovalBroker broker, CancellationToken ct)
     {

@@ -6,8 +6,10 @@ using PocketPilot.Telegram;
 
 namespace PocketPilot.Claude;
 
+/// <summary>Writes the temporary Claude settings with the approval hook.</summary>
 public static class ClaudeSettings
 {
+    /// <summary>Creates the Claude settings file for this install.</summary>
     public static string Write(AppConfig config, string dataDir)
     {
         dataDir = Path.GetFullPath(dataDir);
@@ -45,6 +47,7 @@ public static class ClaudeSettings
         return path;
     }
 
+    /// <summary>Builds the command Claude runs for permission hooks.</summary>
     private static string BuildHookCommand()
     {
         string exe = Environment.ProcessPath ?? "PocketPilot";
@@ -58,8 +61,10 @@ public static class ClaudeSettings
     }
 }
 
+/// <summary>Runs Claude Code turns and forwards activity and approvals.</summary>
 public sealed class ClaudeEngine(AppConfig config, string settingsPath)
 {
+    /// <summary>Runs one prompt through the Claude CLI and streams the result.</summary>
     public async Task SendAsync(
         SessionRuntime session, string prompt, TelegramStreamer streamer, ActivityFeed activity, CancellationToken ct)
     {
@@ -211,6 +216,7 @@ public sealed class ClaudeEngine(AppConfig config, string settingsPath)
         }
     }
 
+    /// <summary>Shows tool use and streams assistant text.</summary>
     private static void ProcessAssistant(
         JsonElement root, TelegramStreamer streamer, ActivityFeed activity,
         Dictionary<string, string> toolNames, ref bool sawText)
@@ -243,6 +249,7 @@ public sealed class ClaudeEngine(AppConfig config, string settingsPath)
         sawText = true;
     }
 
+    /// <summary>Shows tool results in the activity feed.</summary>
     private static void ProcessToolResults(
         JsonElement root, ActivityFeed activity, Dictionary<string, string> toolNames)
     {
@@ -258,6 +265,7 @@ public sealed class ClaudeEngine(AppConfig config, string settingsPath)
         }
     }
 
+    /// <summary>Extracts text output from a tool result.</summary>
     private static string ExtractResultText(JsonElement root, JsonElement block)
     {
         if (root.TryGetProperty("tool_use_result", out JsonElement tur) && tur.ValueKind == JsonValueKind.Object)
@@ -282,6 +290,7 @@ public sealed class ClaudeEngine(AppConfig config, string settingsPath)
         return string.Join("\n", parts);
     }
 
+    /// <summary>Formats one tool call for the activity feed.</summary>
     private static string FormatToolStart(string name, JsonElement input)
     {
         string? command = Str(input, "command");
@@ -306,6 +315,7 @@ public sealed class ClaudeEngine(AppConfig config, string settingsPath)
         return $"🔧 {name}";
     }
 
+    /// <summary>Formats one tool result for the activity feed.</summary>
     private static string FormatToolResult(string? name, bool isError, string text)
     {
         if (isError)
@@ -323,6 +333,7 @@ public sealed class ClaudeEngine(AppConfig config, string settingsPath)
         return "  ✓ done";
     }
 
+    /// <summary>Gets the message content array from a stream event.</summary>
     private static bool TryContent(JsonElement root, out JsonElement content)
     {
         content = default;
@@ -331,6 +342,7 @@ public sealed class ClaudeEngine(AppConfig config, string settingsPath)
                content.ValueKind == JsonValueKind.Array;
     }
 
+    /// <summary>Reads a string field from JSON.</summary>
     private static string? Str(JsonElement obj, string name)
         => obj.ValueKind == JsonValueKind.Object &&
            obj.TryGetProperty(name, out JsonElement value) &&
@@ -338,6 +350,7 @@ public sealed class ClaudeEngine(AppConfig config, string settingsPath)
             ? value.GetString()
             : null;
 
+    /// <summary>Collapses text into one short line.</summary>
     private static string OneLine(string text, int max)
     {
         string value = text.Replace("\r", "").Replace("\n", " ⏎ ").Trim();
@@ -346,9 +359,11 @@ public sealed class ClaudeEngine(AppConfig config, string settingsPath)
         return Short(value, max);
     }
 
+    /// <summary>Truncates text to a maximum length.</summary>
     private static string Short(string text, int max)
         => text.Length <= max ? text : text[..max] + "...";
 
+    /// <summary>Returns the end of text without splitting a surrogate pair.</summary>
     private static string Tail(string text, int max)
     {
         if (text.Length <= max) return text;

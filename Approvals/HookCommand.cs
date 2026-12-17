@@ -4,8 +4,10 @@ using System.Text.Json.Nodes;
 
 namespace PocketPilot.Approvals;
 
+/// <summary>Hook shim that asks the local bridge for a decision.</summary>
 public static class HookCommand
 {
+    /// <summary>Reads hook input, waits for the phone, and prints the hook result.</summary>
     public static async Task<int> RunAsync()
     {
         try

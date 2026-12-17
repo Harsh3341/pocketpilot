@@ -1,5 +1,6 @@
 namespace PocketPilot.Telegram;
 
+/// <summary>Streams assistant text into Telegram messages.</summary>
 public sealed class TelegramStreamer(TelegramClient telegram, string chatId)
 {
     private const int MaxMessage = 3800;
@@ -10,6 +11,7 @@ public sealed class TelegramStreamer(TelegramClient telegram, string chatId)
     private bool _finished;
     private Task? _pump;
 
+    /// <summary>Adds more assistant text to the current message.</summary>
     public void Append(string? text)
     {
         if (string.IsNullOrEmpty(text)) return;
@@ -21,6 +23,7 @@ public sealed class TelegramStreamer(TelegramClient telegram, string chatId)
         StartPump();
     }
 
+    /// <summary>Flushes remaining text and stops the background pump.</summary>
     public async Task FinishAsync()
     {
         lock (_lock) _finished = true;
@@ -42,6 +45,7 @@ public sealed class TelegramStreamer(TelegramClient telegram, string chatId)
         }
     }
 
+    /// <summary>Starts the background flush loop once.</summary>
     private void StartPump()
     {
         lock (_lock)
@@ -51,6 +55,7 @@ public sealed class TelegramStreamer(TelegramClient telegram, string chatId)
         }
     }
 
+    /// <summary>Periodically flushes buffered text to Telegram.</summary>
     private async Task PumpAsync()
     {
         while (true)
@@ -69,6 +74,7 @@ public sealed class TelegramStreamer(TelegramClient telegram, string chatId)
         }
     }
 
+    /// <summary>Sends or edits message chunks within the length limit.</summary>
     private async Task SendChunkAsync(string chunk)
     {
         try
@@ -110,6 +116,7 @@ public sealed class TelegramStreamer(TelegramClient telegram, string chatId)
         }
     }
 
+    /// <summary>Picks a safe substring length without splitting a surrogate pair.</summary>
     private static int SafeTake(string text, int take)
     {
         if (take > 0 && take < text.Length && char.IsHighSurrogate(text[take - 1])) take--;

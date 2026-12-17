@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 
 namespace PocketPilot.Codex;
 
+/// <summary>JSON-RPC client for a child codex app-server process.</summary>
 public sealed class CodexRpcClient : IAsyncDisposable
 {
     private readonly AppConfig _config;
@@ -21,6 +22,7 @@ public sealed class CodexRpcClient : IAsyncDisposable
 
     public CodexRpcClient(AppConfig config) => _config = config;
 
+    /// <summary>Starts app-server and performs the initialize handshake.</summary>
     public async Task StartAsync(CancellationToken ct)
     {
         ProcessStartInfo psi = new ProcessStartInfo
@@ -85,6 +87,7 @@ public sealed class CodexRpcClient : IAsyncDisposable
         Log.Debug($"codex initialized: {init}");
     }
 
+    /// <summary>Sends a request and waits for its response.</summary>
     public async Task<JsonElement> RequestAsync(
         string method, object? @params, TimeSpan timeout, CancellationToken ct = default)
     {
@@ -111,9 +114,11 @@ public sealed class CodexRpcClient : IAsyncDisposable
         return await tcs.Task;
     }
 
+    /// <summary>Sends a one-way JSON-RPC notification.</summary>
     public void SendNotification(string method, object? @params)
         => SendRaw(new Dictionary<string, object?> { ["method"] = method, ["params"] = @params });
 
+    /// <summary>Writes one JSON message to app-server.</summary>
     private void SendRaw(object message)
     {
         string json = JsonSerializer.Serialize(message);
@@ -125,6 +130,7 @@ public sealed class CodexRpcClient : IAsyncDisposable
         }
     }
 
+    /// <summary>Reads and dispatches messages from app-server.</summary>
     private async Task ReadLoopAsync()
     {
         try
@@ -150,6 +156,7 @@ public sealed class CodexRpcClient : IAsyncDisposable
         }
     }
 
+    /// <summary>Handles responses, server requests and notifications.</summary>
     private async Task HandleMessageAsync(JsonElement root)
     {
         bool hasId = root.TryGetProperty("id", out JsonElement idElement);
@@ -218,6 +225,7 @@ public sealed class CodexRpcClient : IAsyncDisposable
         }
     }
 
+    /// <summary>Normalizes a JSON-RPC id into a dictionary key.</summary>
     private static string IdKey(JsonElement id) => id.ValueKind switch
     {
         JsonValueKind.String => id.GetString() ?? "",
@@ -225,6 +233,7 @@ public sealed class CodexRpcClient : IAsyncDisposable
         _ => id.GetRawText(),
     };
 
+    /// <summary>Fails all waiting requests when the process exits.</summary>
     private void FailAll(Exception error)
     {
         foreach (string key in _pending.Keys)
@@ -234,6 +243,7 @@ public sealed class CodexRpcClient : IAsyncDisposable
         }
     }
 
+    /// <summary>Kills app-server and releases resources.</summary>
     public async ValueTask DisposeAsync()
     {
         Process? process = _process;

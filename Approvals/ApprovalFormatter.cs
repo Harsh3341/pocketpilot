@@ -3,10 +3,12 @@ using System.Text.Json;
 
 namespace PocketPilot.Approvals;
 
+/// <summary>Formats tool requests for Telegram messages.</summary>
 public static class ApprovalFormatter
 {
     private const int MaxSummary = 2600;
 
+    /// <summary>Builds the approval message text.</summary>
     public static string BuildHtml(
         string source, string cwd, string toolName, JsonElement input, string? sessionLabel)
     {
@@ -28,9 +30,11 @@ public static class ApprovalFormatter
         return string.Join('\n', lines);
     }
 
+    /// <summary>Appends the decision footer.</summary>
     public static string WithDecision(string baseHtml, string statusHtml)
         => $"{baseHtml}\n\n{statusHtml}";
 
+    /// <summary>Summarizes tool input in a readable way.</summary>
     public static string Summary(string toolName, JsonElement input)
     {
         try
@@ -70,6 +74,7 @@ public static class ApprovalFormatter
         }
     }
 
+    /// <summary>Checks whether a tool runs shell commands.</summary>
     private static bool IsShellTool(string toolName)
         => toolName.Contains("bash", StringComparison.OrdinalIgnoreCase)
            || toolName.Contains("shell", StringComparison.OrdinalIgnoreCase)
@@ -77,6 +82,7 @@ public static class ApprovalFormatter
            || toolName.Contains("powershell", StringComparison.OrdinalIgnoreCase)
            || toolName.Contains("exec", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>Returns the first string field found.</summary>
     private static string? FirstString(JsonElement obj, params string[] names)
     {
         foreach (string name in names)
@@ -87,6 +93,7 @@ public static class ApprovalFormatter
         return null;
     }
 
+    /// <summary>Lists changed files and diffs.</summary>
     private static string DescribeChanges(JsonElement changes)
     {
         List<string> parts = new List<string>();
@@ -101,6 +108,7 @@ public static class ApprovalFormatter
         return string.Join("\n\n", parts);
     }
 
+    /// <summary>Formats structured questions.</summary>
     private static string DescribeQuestions(JsonElement questions)
     {
         List<string> parts = new List<string>();
@@ -129,8 +137,10 @@ public static class ApprovalFormatter
         return parts.Count == 0 ? "(questions)" : string.Join("\n\n", parts);
     }
 
+    /// <summary>Escapes text for Telegram HTML mode.</summary>
     private static string Html(string text) => WebUtility.HtmlEncode(text);
 
+    /// <summary>Shortens long text without splitting a surrogate pair.</summary>
     private static string Truncate(string text, int max)
     {
         if (text.Length <= max) return text;

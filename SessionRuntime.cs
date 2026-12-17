@@ -3,6 +3,7 @@ using PocketPilot.State;
 
 namespace PocketPilot;
 
+/// <summary>Holds live state for one session while the bot is running.</summary>
 public sealed class SessionRuntime(SessionRecord record, Action save)
 {
     public SessionRecord Record { get; } = record;
@@ -21,6 +22,7 @@ public sealed class SessionRuntime(SessionRecord record, Action save)
         }
     }
 
+    /// <summary>Stores the Claude or Codex conversation id and saves it.</summary>
     public void SetEngineSessionId(string id)
     {
         if (string.Equals(Record.EngineSessionId, id, StringComparison.Ordinal)) return;

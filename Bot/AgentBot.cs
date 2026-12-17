@@ -8,6 +8,7 @@ using PocketPilot.Telegram;
 
 namespace PocketPilot.Bot;
 
+/// <summary>Telegram bot that manages sessions, prompts and approvals.</summary>
 public sealed class AgentBot(
     AppConfig config,
     TelegramClient telegram,
@@ -30,6 +31,7 @@ public sealed class AgentBot(
     private readonly object _choicesLock = new();
     private long _offset;
 
+    /// <summary>Polls Telegram and dispatches updates until stopped.</summary>
     public async Task RunAsync(CancellationToken ct)
     {
         TelegramUser me = await telegram.GetMeAsync(ct);
@@ -69,6 +71,7 @@ public sealed class AgentBot(
         }
     }
 
+    /// <summary>Routes a callback or message update.</summary>
     private async Task HandleUpdateAsync(TelegramUpdate update, CancellationToken ct)
     {
         if (update.CallbackQuery is { } query)
@@ -83,6 +86,7 @@ public sealed class AgentBot(
             await HandleMessageAsync(update.Message, ct);
     }
 
+    /// <summary>Handles a text message or menu button.</summary>
     private async Task HandleMessageAsync(TelegramMessage message, CancellationToken ct)
     {
         if (message.From is null) return;
@@ -150,6 +154,7 @@ public sealed class AgentBot(
         });
     }
 
+    /// <summary>Runs the action for a main keyboard button.</summary>
     private async Task<bool> TryHandleMainButtonAsync(string chatId, string text, CancellationToken ct)
     {
         switch (text)
@@ -177,6 +182,7 @@ public sealed class AgentBot(
         }
     }
 
+    /// <summary>Handles slash commands.</summary>
     private async Task HandleCommandAsync(string chatId, string text, CancellationToken ct)
     {
         int space = text.IndexOf(' ');
@@ -226,11 +232,13 @@ public sealed class AgentBot(
         }
     }
 
+    /// <summary>Sends help with the main keyboard.</summary>
     private async Task SendHelpAsync(string chatId, CancellationToken ct)
     {
         await telegram.SendMessageAsync(chatId, HelpText(), replyMarkup: MainKeyboard(), ct: ct);
     }
 
+    /// <summary>Shows Claude and Codex buttons.</summary>
     private async Task ShowNewEnginePickerAsync(string chatId, CancellationToken ct)
     {
         object markup = InlineKeyboard(new[]
@@ -241,6 +249,7 @@ public sealed class AgentBot(
             replyMarkup: markup, ct: ct);
     }
 
+    /// <summary>Shows project folder buttons for a new session.</summary>
     private async Task ShowProjectPickerAsync(string chatId, long messageId, string engine, CancellationToken ct)
     {
         List<string> dirs = ProjectDirectories();
@@ -269,6 +278,7 @@ public sealed class AgentBot(
             replyMarkup: InlineKeyboard(rows.ToArray()), ct: ct);
     }
 
+    /// <summary>Lists allowed project folders for the picker.</summary>
     private List<string> ProjectDirectories()
     {
         List<string> list = new List<string>();
@@ -293,6 +303,7 @@ public sealed class AgentBot(
         return list;
     }
 
+    /// <summary>Starts a new session from a command.</summary>
     private async Task NewSessionAsync(string chatId, string rest, CancellationToken ct)
     {
         string[] parts = rest.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
@@ -330,6 +341,7 @@ public sealed class AgentBot(
             $"Started {engine} session #{record.Id} in {cwd}\nIt is now active. Send a message to begin.", ct: ct);
     }
 
+    /// <summary>Shows project buttons for a chosen engine.</summary>
     private async Task ShowProjectPickerForEngineAsync(string chatId, string engine, CancellationToken ct)
     {
         List<string> dirs = ProjectDirectories();
@@ -356,6 +368,7 @@ public sealed class AgentBot(
             replyMarkup: InlineKeyboard(rows.ToArray()), ct: ct);
     }
 
+    /// <summary>Creates a session from a project button.</summary>
     private async Task HandleNewChoiceAsync(string chatId, string token, long messageId, CancellationToken ct)
     {
         NewChoice? choice;
@@ -379,6 +392,7 @@ public sealed class AgentBot(
             $"Started {choice.Engine} session #{record.Id} in {choice.Path}\nIt is now active. Send a message to begin.", ct: ct);
     }
 
+    /// <summary>Lists or attaches saved sessions from a command.</summary>
     private async Task AttachAsync(string chatId, string rest, CancellationToken ct)
     {
         string[] args = rest.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
@@ -404,6 +418,7 @@ public sealed class AgentBot(
         await AttachByIdAsync(chatId, requestedEngine, id, ct);
     }
 
+    /// <summary>Attaches one saved Claude or Codex session.</summary>
     private async Task AttachByIdAsync(string chatId, string? requestedEngine, string id, CancellationToken ct)
     {
         ClaudeSessionInfo? claudeInfo = null;
@@ -471,6 +486,7 @@ public sealed class AgentBot(
             "It is now active. Send a message to continue it.", ct: ct);
     }
 
+    /// <summary>Shows recent saved sessions as buttons.</summary>
     private async Task ListAttachableAsync(string chatId, CancellationToken ct)
     {
         IReadOnlyList<ClaudeSessionInfo> claudeSessions = ClaudeHistory.List(config, 10);
@@ -502,6 +518,7 @@ public sealed class AgentBot(
             replyMarkup: InlineKeyboard(rows.ToArray()), ct: ct);
     }
 
+    /// <summary>Shows bot sessions as buttons.</summary>
     private async Task ListSessionsAsync(string chatId, CancellationToken ct)
     {
         ChatState chat = store.ForChat(chatId);
@@ -525,6 +542,7 @@ public sealed class AgentBot(
             replyMarkup: InlineKeyboard(rows.ToArray()), ct: ct);
     }
 
+    /// <summary>Switches the active session from a command.</summary>
     private async Task UseSessionAsync(string chatId, string rest, CancellationToken ct)
     {
         string id = rest.Trim().TrimStart('#');
@@ -532,6 +550,7 @@ public sealed class AgentBot(
         await telegram.SendMessageAsync(chatId, message ?? "No session with that id.", ct: ct);
     }
 
+    /// <summary>Makes a session active for a chat.</summary>
     private string? SetActiveSession(string chatId, string id)
     {
         ChatState chat = store.ForChat(chatId);
@@ -542,6 +561,7 @@ public sealed class AgentBot(
         return $"Active session is now #{match.Id} ({match.Engine}, {match.Cwd}).";
     }
 
+    /// <summary>Shows the active session status.</summary>
     private async Task StatusAsync(string chatId, CancellationToken ct)
     {
         ChatState chat = store.ForChat(chatId);
@@ -564,6 +584,7 @@ public sealed class AgentBot(
         await telegram.SendMessageAsync(chatId, string.Join('\n', lines), ct: ct);
     }
 
+    /// <summary>Stops the current turn.</summary>
     private async Task StopAsync(string chatId, CancellationToken ct)
     {
         ChatState chat = store.ForChat(chatId);
@@ -601,6 +622,7 @@ public sealed class AgentBot(
         }
     }
 
+    /// <summary>Handles inline button presses for menus.</summary>
     private async Task HandleUiCallbackAsync(TelegramCallbackQuery query, CancellationToken ct)
     {
         if (query.From is null || query.Message is null)
@@ -663,6 +685,7 @@ public sealed class AgentBot(
         await telegram.AnswerCallbackQueryAsync(query.Id, "Unknown action");
     }
 
+    /// <summary>Adds a session to the chat and makes it active.</summary>
     private SessionRecord CreateSessionRecord(
         string chatId, string engine, string cwd, string? engineSessionId = null, string? title = null)
     {
@@ -684,6 +707,7 @@ public sealed class AgentBot(
         return record;
     }
 
+    /// <summary>Returns or creates the live runtime for a session.</summary>
     private SessionRuntime GetRuntime(string chatId, SessionRecord record)
     {
         string key = chatId + ":" + record.Id;
@@ -696,6 +720,7 @@ public sealed class AgentBot(
         }
     }
 
+    /// <summary>Removes expired project picker choices.</summary>
     private void PruneChoices()
     {
         DateTimeOffset cutoff = DateTimeOffset.UtcNow.AddHours(-1);
@@ -703,6 +728,7 @@ public sealed class AgentBot(
             _newChoices.Remove(key);
     }
 
+    /// <summary>Creates a random project choice token.</summary>
     private static string NewChoiceToken()
     {
         Span<byte> bytes = stackalloc byte[4];
@@ -710,6 +736,7 @@ public sealed class AgentBot(
         return Convert.ToHexString(bytes).ToLowerInvariant();
     }
 
+    /// <summary>Creates a unique short session id.</summary>
     private static string NewSessionId(ChatState chat)
     {
         while (true)
@@ -721,9 +748,11 @@ public sealed class AgentBot(
         }
     }
 
+    /// <summary>Truncates a label for a button.</summary>
     private static string ShortName(string text, int max)
         => text.Length <= max ? text : text[..max] + "...";
 
+    /// <summary>Builds an inline keyboard payload.</summary>
     private static object InlineKeyboard(params (string Text, string Data)[][] rows)
         => new
         {
@@ -732,6 +761,7 @@ public sealed class AgentBot(
                 .ToArray(),
         };
 
+    /// <summary>Builds the persistent main keyboard.</summary>
     private static object MainKeyboard()
         => new
         {
@@ -745,6 +775,7 @@ public sealed class AgentBot(
             is_persistent = true,
         };
 
+    /// <summary>Returns the help text.</summary>
     private static string HelpText() =>
         "Tap a button below, or send plain text to give the active session its next instruction.\n\n" +
         "Buttons:\n" +

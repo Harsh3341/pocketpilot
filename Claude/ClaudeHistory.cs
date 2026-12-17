@@ -3,11 +3,14 @@ using System.Text.Json;
 
 namespace PocketPilot.Claude;
 
+/// <summary>Metadata for one saved Claude conversation.</summary>
 public sealed record ClaudeSessionInfo(
     string Id, string Cwd, string Preview, DateTimeOffset UpdatedAt);
 
+/// <summary>Finds and reads saved Claude transcripts.</summary>
 public static class ClaudeHistory
 {
+    /// <summary>Lists recent Claude sessions under allowed roots.</summary>
     public static IReadOnlyList<ClaudeSessionInfo> List(AppConfig config, int limit = 10)
     {
         string root = ProjectsRoot();
@@ -39,6 +42,7 @@ public static class ClaudeHistory
         return result;
     }
 
+    /// <summary>Finds one Claude session by id.</summary>
     public static ClaudeSessionInfo? Find(string id, AppConfig config)
     {
         if (!IsValidId(id)) return null;
@@ -61,6 +65,7 @@ public static class ClaudeHistory
         return null;
     }
 
+    /// <summary>Reads the working directory and preview from a transcript.</summary>
     private static ClaudeSessionInfo? ReadFile(string path, AppConfig config)
     {
         try
@@ -107,6 +112,7 @@ public static class ClaudeHistory
         }
     }
 
+    /// <summary>Extracts the first user message text.</summary>
     private static string ExtractUserText(JsonElement root)
     {
         if (!root.TryGetProperty("message", out JsonElement message) ||
@@ -130,6 +136,7 @@ public static class ClaudeHistory
         return string.Join(" ", parts);
     }
 
+    /// <summary>Returns the Claude projects directory.</summary>
     private static string ProjectsRoot()
     {
         string? configDir = Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR");
@@ -138,6 +145,7 @@ public static class ClaudeHistory
         return Path.Combine(configDir, "projects");
     }
 
+    /// <summary>Checks that a session id is safe to use as a filename.</summary>
     private static bool IsValidId(string id)
         => id.Length is >= 8 and <= 80 &&
            id.All(c => char.IsLetterOrDigit(c) || c == '-' || c == '_');

@@ -1,5 +1,6 @@
 namespace PocketPilot;
 
+/// <summary>Application settings loaded from environment variables.</summary>
 public sealed class AppConfig
 {
     public required string TelegramBotToken { get; init; }
@@ -15,6 +16,7 @@ public sealed class AppConfig
     public string DataDir { get; init; } = ".data";
     public string ApprovalHost => $"http://127.0.0.1:{ApprovalPort}";
 
+    /// <summary>Loads configuration from the environment and an optional .env file.</summary>
     public static AppConfig Load(string[] args)
     {
         LoadDotEnv();
@@ -48,12 +50,14 @@ public sealed class AppConfig
         };
     }
 
+    /// <summary>Returns the bot token for the pairing helper.</summary>
     public static string? GetToken()
     {
         LoadDotEnv();
         return Environment.GetEnvironmentVariable("TELEGRAM_BOT_TOKEN");
     }
 
+    /// <summary>Validates a project path and returns its full path.</summary>
     public string ResolveProjectPath(string input)
     {
         if (string.IsNullOrWhiteSpace(input))
@@ -70,6 +74,7 @@ public sealed class AppConfig
             $"Path is outside ALLOWED_ROOTS ({string.Join(", ", AllowedRoots)}): {full}");
     }
 
+    /// <summary>Checks whether a path is inside one of the allowed roots.</summary>
     public bool IsPathAllowed(string path)
     {
         if (string.IsNullOrWhiteSpace(path)) return false;
@@ -88,9 +93,11 @@ public sealed class AppConfig
         return false;
     }
 
+    /// <summary>Returns null for blank strings.</summary>
     private static string? NullIfEmpty(string? value)
         => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
+    /// <summary>Reads a required environment variable.</summary>
     private static string Require(string name)
     {
         string? value = Environment.GetEnvironmentVariable(name);
@@ -99,6 +106,7 @@ public sealed class AppConfig
         return value.Trim();
     }
 
+    /// <summary>Reads an integer environment variable within a range.</summary>
     private static int ParseInt(string name, int fallback, int min, int max)
     {
         string? raw = Environment.GetEnvironmentVariable(name);
@@ -108,6 +116,7 @@ public sealed class AppConfig
         return value;
     }
 
+    /// <summary>Loads key-value pairs from the nearest .env file.</summary>
     private static void LoadDotEnv()
     {
         if (Environment.GetEnvironmentVariable("AGENT_REMOTE_NO_DOTENV") == "1") return;
@@ -136,4 +145,5 @@ public sealed class AppConfig
     }
 }
 
+/// <summary>Error thrown when configuration is missing or invalid.</summary>
 public sealed class ConfigException(string message) : Exception(message);

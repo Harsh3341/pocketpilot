@@ -5,19 +5,23 @@ using System.Text.Json.Serialization;
 
 namespace PocketPilot.Telegram;
 
+/// <summary>Error returned by the Telegram Bot API.</summary>
 public sealed class TelegramException(string message, int? code = null) : Exception(message)
 {
     public int? Code { get; } = code;
 }
 
+/// <summary>Telegram user information.</summary>
 public sealed record TelegramUser(
     [property: JsonPropertyName("id")] long Id,
     [property: JsonPropertyName("username")] string? Username);
 
+/// <summary>Telegram chat information.</summary>
 public sealed record TelegramChat(
     [property: JsonPropertyName("id")] long Id,
     [property: JsonPropertyName("type")] string? Type);
 
+/// <summary>Telegram message information.</summary>
 public sealed record TelegramMessage(
     [property: JsonPropertyName("message_id")] long MessageId,
     [property: JsonPropertyName("from")] TelegramUser? From,
@@ -39,9 +43,11 @@ public sealed class TelegramUpdate
     [JsonPropertyName("callback_query")] public TelegramCallbackQuery? CallbackQuery { get; set; }
 }
 
+/// <summary>Result of sending a Telegram message.</summary>
 public sealed record TelegramSentMessage(
     [property: JsonPropertyName("message_id")] long MessageId);
 
+/// <summary>Minimal Telegram Bot API client with per-chat throttling.</summary>
 public sealed class TelegramClient
 {
     private readonly HttpClient _http;
@@ -63,6 +69,7 @@ public sealed class TelegramClient
         _http = http ?? new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
     }
 
+    /// <summary>Returns the bot account and retries transient failures.</summary>
     public async Task<TelegramUser> GetMeAsync(CancellationToken ct = default)
     {
         for (int attempt = 0; ; attempt++)
@@ -79,6 +86,7 @@ public sealed class TelegramClient
         }
     }
 
+    /// <summary>Removes any webhook so long polling can receive updates.</summary>
     public async Task DeleteWebhookAsync(CancellationToken ct = default)
     {
         for (int attempt = 0; ; attempt++)
@@ -96,6 +104,7 @@ public sealed class TelegramClient
         }
     }
 
+    /// <summary>Long-polls for new messages and callback queries.</summary>
     public async Task<IReadOnlyList<TelegramUpdate>> GetUpdatesAsync(
         long offset, int timeoutSec, CancellationToken ct = default)
     {
@@ -111,6 +120,7 @@ public sealed class TelegramClient
         return result.Deserialize<List<TelegramUpdate>>(JsonOpts) ?? [];
     }
 
+    /// <summary>Sends a text message to a chat.</summary>
     public async Task<TelegramSentMessage> SendMessageAsync(
         string chatId,
         string text,
@@ -130,6 +140,7 @@ public sealed class TelegramClient
         return await CallAsync<TelegramSentMessage>("sendMessage", payload, ct, TimeSpan.FromSeconds(20));
     }
 
+    /// <summary>Edits an existing message text or keyboard.</summary>
     public async Task EditMessageTextAsync(
         string chatId,
         long messageId,
@@ -158,6 +169,7 @@ public sealed class TelegramClient
         }
     }
 
+    /// <summary>Acknowledges a button press.</summary>
     public async Task AnswerCallbackQueryAsync(
         string callbackQueryId, string? text = null, CancellationToken ct = default)
     {
@@ -175,6 +187,7 @@ public sealed class TelegramClient
         }
     }
 
+    /// <summary>Spaces message sends and edits for one chat.</summary>
     private async Task ThrottleAsync(string chatId, CancellationToken ct)
     {
         RateGate gate = _gates.GetOrAdd(chatId, _ => new RateGate());

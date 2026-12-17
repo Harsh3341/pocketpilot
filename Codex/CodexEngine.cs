@@ -7,9 +7,11 @@ using PocketPilot.Telegram;
 
 namespace PocketPilot.Codex;
 
+/// <summary>Metadata for one saved Codex thread.</summary>
 public sealed record CodexThreadInfo(
     string Id, string Cwd, string Title, DateTimeOffset UpdatedAt);
 
+/// <summary>Drives Codex through its app-server JSON-RPC interface.</summary>
 public sealed class CodexEngine(AppConfig config, ApprovalBroker broker) : IAsyncDisposable
 {
     private sealed record ActiveTurn(SessionRuntime Session, TelegramStreamer Streamer, Telegram.ActivityFeed Activity);
@@ -21,6 +23,7 @@ public sealed class CodexEngine(AppConfig config, ApprovalBroker broker) : IAsyn
     private readonly ConcurrentDictionary<string, System.Text.StringBuilder> _commandOutputs = new();
     private CodexRpcClient? _rpc;
 
+    /// <summary>Starts a Codex turn for one prompt.</summary>
     public async Task SendAsync(
         SessionRuntime session, string text, TelegramStreamer streamer, Telegram.ActivityFeed activity, CancellationToken ct)
     {
@@ -56,6 +59,7 @@ public sealed class CodexEngine(AppConfig config, ApprovalBroker broker) : IAsyn
         }
     }
 
+    /// <summary>Interrupts the active Codex turn.</summary>
     public async Task InterruptAsync(SessionRuntime session)
     {
         CodexRpcClient? rpc = _rpc;
@@ -65,6 +69,7 @@ public sealed class CodexEngine(AppConfig config, ApprovalBroker broker) : IAsyn
         await rpc.RequestAsync("turn/interrupt", new { threadId, turnId }, TimeSpan.FromSeconds(15));
     }
 
+    /// <summary>Starts or resumes the Codex thread.</summary>
     private async Task<string> EnsureThreadAsync(SessionRuntime session, CodexRpcClient rpc, CancellationToken ct)
     {
         if (!string.IsNullOrWhiteSpace(session.Record.EngineSessionId))
@@ -113,6 +118,7 @@ public sealed class CodexEngine(AppConfig config, ApprovalBroker broker) : IAsyn
         return threadId;
     }
 
+    /// <summary>Starts the shared Codex app-server process if needed.</summary>
     private async Task<CodexRpcClient> EnsureRpcAsync(CancellationToken ct)
     {
         if (_rpc is not null) return _rpc;
@@ -147,6 +153,7 @@ public sealed class CodexEngine(AppConfig config, ApprovalBroker broker) : IAsyn
         }
     }
 
+    /// <summary>Routes Codex notifications to their handlers.</summary>
     private void OnNotification(string method, JsonElement p)
     {
         switch (method)
@@ -175,6 +182,7 @@ public sealed class CodexEngine(AppConfig config, ApprovalBroker broker) : IAsyn
         }
     }
 
+    /// <summary>Records the active turn id.</summary>
     private void HandleTurnStarted(JsonElement p)
     {
         string? threadId = Str(p, "threadId");
@@ -183,6 +191,7 @@ public sealed class CodexEngine(AppConfig config, ApprovalBroker broker) : IAsyn
         active.Session.CurrentTurnId = turnId;
     }
 
+    /// <summary>Adds a tool item to the activity feed.</summary>
     private void HandleItemStarted(JsonElement p)
     {
         if (!p.TryGetProperty("item", out JsonElement item)) return;
@@ -221,6 +230,7 @@ public sealed class CodexEngine(AppConfig config, ApprovalBroker broker) : IAsyn
         }
     }
 
+    /// <summary>Streams assistant message text.</summary>
     private void HandleDelta(JsonElement p)
     {
         string? threadId = Str(p, "threadId");
@@ -236,6 +246,7 @@ public sealed class CodexEngine(AppConfig config, ApprovalBroker broker) : IAsyn
         active.Streamer.Append(delta);
     }
 
+    /// <summary>Lists changed files for the activity feed.</summary>
     private static string DescribeChanges(JsonElement item)
     {
         if (!item.TryGetProperty("changes", out JsonElement changes) || changes.ValueKind != JsonValueKind.Array)
@@ -250,6 +261,7 @@ public sealed class CodexEngine(AppConfig config, ApprovalBroker broker) : IAsyn
         return paths.Count == 0 ? "file change" : string.Join(", ", paths);
     }
 
+    /// <summary>Shows live command output in the activity feed.</summary>
     private void HandleCommandOutput(JsonElement p)
     {
         string? threadId = Str(p, "threadId");
@@ -268,6 +280,7 @@ public sealed class CodexEngine(AppConfig config, ApprovalBroker broker) : IAsyn
         active.Activity.SetLiveOutput(tail);
     }
 
+    /// <summary>Shows tool completion status and saves assistant text.</summary>
     private void HandleItemCompleted(JsonElement p)
     {
         if (!p.TryGetProperty("item", out JsonElement item)) return;
@@ -328,6 +341,7 @@ public sealed class CodexEngine(AppConfig config, ApprovalBroker broker) : IAsyn
         }
     }
 
+    /// <summary>Finishes the turn and its Telegram messages.</summary>
     private void HandleTurnCompleted(JsonElement p)
     {
         string? threadId = Str(p, "threadId");
@@ -352,6 +366,7 @@ public sealed class CodexEngine(AppConfig config, ApprovalBroker broker) : IAsyn
         _ = active.Streamer.FinishAsync();
     }
 
+    /// <summary>Shows a final Codex error.</summary>
     private void HandleError(JsonElement p)
     {
         string message = p.TryGetProperty("error", out JsonElement err)
@@ -366,6 +381,7 @@ public sealed class CodexEngine(AppConfig config, ApprovalBroker broker) : IAsyn
             active.Streamer.Append($"\n\nError: {message}");
     }
 
+    /// <summary>Answers Codex approval and input requests from Telegram.</summary>
     private async Task<JsonElement?> OnServerRequest(string method, JsonElement p)
     {
         switch (method)
@@ -461,6 +477,7 @@ public sealed class CodexEngine(AppConfig config, ApprovalBroker broker) : IAsyn
         }
     }
 
+    /// <summary>Lists recent Codex threads for the attach picker.</summary>
     public async Task<IReadOnlyList<CodexThreadInfo>> ListThreadsAsync(int limit = 10, CancellationToken ct = default)
     {
         CodexRpcClient rpc = await EnsureRpcAsync(ct);
@@ -489,6 +506,7 @@ public sealed class CodexEngine(AppConfig config, ApprovalBroker broker) : IAsyn
         return result;
     }
 
+    /// <summary>Reads metadata for one Codex thread.</summary>
     public async Task<CodexThreadInfo?> ReadThreadAsync(string id, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(id) || id.Length > 100 ||
@@ -517,6 +535,7 @@ public sealed class CodexEngine(AppConfig config, ApprovalBroker broker) : IAsyn
         }
     }
 
+    /// <summary>Parses thread metadata from JSON.</summary>
     private static CodexThreadInfo? ParseThread(JsonElement thread)
     {
         if (thread.ValueKind != JsonValueKind.Object) return null;
@@ -537,6 +556,7 @@ public sealed class CodexEngine(AppConfig config, ApprovalBroker broker) : IAsyn
         return new CodexThreadInfo(id, Path.GetFullPath(cwd), title, updated);
     }
 
+    /// <summary>Reads a string field from JSON.</summary>
     private static string? Str(JsonElement obj, string name)
         => obj.ValueKind == JsonValueKind.Object &&
            obj.TryGetProperty(name, out JsonElement value) &&
@@ -544,6 +564,7 @@ public sealed class CodexEngine(AppConfig config, ApprovalBroker broker) : IAsyn
             ? value.GetString()
             : null;
 
+    /// <summary>Collapses text into one short line.</summary>
     private static string OneLine(string text, int max)
     {
         string value = text.Replace("\r", "").Replace("\n", " ⏎ ").Trim();
@@ -552,9 +573,11 @@ public sealed class CodexEngine(AppConfig config, ApprovalBroker broker) : IAsyn
         return Short(value, max);
     }
 
+    /// <summary>Truncates text to a maximum length.</summary>
     private static string Short(string text, int max)
         => text.Length <= max ? text : text[..max] + "...";
 
+    /// <summary>Returns the end of text without splitting a surrogate pair.</summary>
     private static string Tail(string text, int max)
     {
         if (text.Length <= max) return text;
@@ -563,6 +586,7 @@ public sealed class CodexEngine(AppConfig config, ApprovalBroker broker) : IAsyn
         return text[start..];
     }
 
+    /// <summary>Stops the app-server process.</summary>
     public async ValueTask DisposeAsync()
     {
         if (_rpc is not null) await _rpc.DisposeAsync();

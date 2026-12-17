@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 
 namespace PocketPilot.State;
 
+/// <summary>A session known to the bot.</summary>
 public sealed class SessionRecord
 {
     [JsonPropertyName("id")] public string Id { get; set; } = "";
@@ -13,17 +14,20 @@ public sealed class SessionRecord
     [JsonPropertyName("createdAt")] public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
 
+/// <summary>Sessions and active selection for one chat.</summary>
 public sealed class ChatState
 {
     [JsonPropertyName("activeId")] public string? ActiveId { get; set; }
     [JsonPropertyName("sessions")] public List<SessionRecord> Sessions { get; set; } = [];
 }
 
+/// <summary>Top-level persisted state.</summary>
 public sealed class BotState
 {
     [JsonPropertyName("chats")] public Dictionary<string, ChatState> Chats { get; set; } = new();
 }
 
+/// <summary>Persists bot sessions and the active session per chat.</summary>
 public sealed class SessionStore
 {
     private readonly string _path;
@@ -37,6 +41,7 @@ public sealed class SessionStore
         Load();
     }
 
+    /// <summary>Returns the state for a chat, creating it if needed.</summary>
     public ChatState ForChat(string chatId)
     {
         lock (_lock)
@@ -50,6 +55,7 @@ public sealed class SessionStore
         }
     }
 
+    /// <summary>Writes the current state to disk atomically.</summary>
     public void Save()
     {
         string json;
@@ -60,6 +66,7 @@ public sealed class SessionStore
         File.Move(temp, _path, overwrite: true);
     }
 
+    /// <summary>Loads persisted state and backs up a corrupt file.</summary>
     private void Load()
     {
         if (!File.Exists(_path)) return;

@@ -4,6 +4,7 @@ using PocketPilot.Telegram;
 
 namespace PocketPilot.Approvals;
 
+/// <summary>One tool call waiting for a phone decision.</summary>
 public sealed record ApprovalRequest(
     string Source,
     string Cwd,
@@ -17,6 +18,7 @@ public enum ApprovalDecision
     Deny,
 }
 
+/// <summary>Sends approval requests to Telegram and waits for a button press.</summary>
 public sealed class ApprovalBroker(
     TelegramClient telegram,
     string chatId,
@@ -38,6 +40,7 @@ public sealed class ApprovalBroker(
     private readonly Dictionary<string, Pending> _pending = new();
     private readonly Dictionary<string, DateTimeOffset> _handled = new();
 
+    /// <summary>Sends a prompt and waits for allow or deny.</summary>
     public async Task<ApprovalDecision> RequestAsync(ApprovalRequest request, CancellationToken ct = default)
     {
         string id = NewId();
@@ -84,6 +87,7 @@ public sealed class ApprovalBroker(
         return await pending.Tcs.Task;
     }
 
+    /// <summary>Applies an Approve or Deny button press.</summary>
     public async Task HandleCallbackAsync(TelegramCallbackQuery query)
     {
         if (query.From is null || query.Message is null)
@@ -120,6 +124,7 @@ public sealed class ApprovalBroker(
             allow ? "Approved" : "Denied");
     }
 
+    /// <summary>Denies all pending requests when the bot stops.</summary>
     public void CancelAll(string reason)
     {
         List<Pending> all;
@@ -128,6 +133,7 @@ public sealed class ApprovalBroker(
             Complete(pending, ApprovalDecision.Deny, reason, "Cancelled");
     }
 
+    /// <summary>Denies a request if nobody answers in time.</summary>
     private async Task ExpireAsync(Pending pending)
     {
         try
@@ -141,6 +147,7 @@ public sealed class ApprovalBroker(
         Complete(pending, ApprovalDecision.Deny, "No answer in time - denied", "Expired");
     }
 
+    /// <summary>Resolves a pending request exactly once.</summary>
     private void Complete(Pending pending, ApprovalDecision decision, string statusText, string answerText)
     {
         string? finalHtml;
@@ -161,6 +168,7 @@ public sealed class ApprovalBroker(
         _ = EditFinalAsync(pending);
     }
 
+    /// <summary>Updates the approval message with the final result.</summary>
     private async Task EditFinalAsync(Pending pending)
     {
         long? messageId;
@@ -182,6 +190,7 @@ public sealed class ApprovalBroker(
         }
     }
 
+    /// <summary>Creates a short random approval id.</summary>
     private static string NewId()
     {
         Span<byte> bytes = stackalloc byte[4];
