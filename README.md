@@ -3,7 +3,7 @@
 **Control Claude Code and Codex from Telegram** — send prompts, watch live terminal activity, approve tool calls from your phone, and resume saved sessions.
 
 ![.NET 10](https://img.shields.io/badge/.NET-10-512BD4)
-![Platform](https://img.shields.io/badge/platform-Windows-0078D4)
+![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-0078D4)
 ![License: MIT](https://img.shields.io/badge/license-MIT-22c55e)
 
 ![PocketPilot banner](assets/banner.svg)
@@ -25,7 +25,7 @@ No public server, no inbound port, no VPN, and no Anthropic or OpenAI remote-con
 
 ## Requirements
 
-- Windows with the .NET 10 SDK
+- Windows, Linux, or macOS with the .NET 10 SDK
 - `claude` and `codex` installed and already logged in on the laptop
 - A free Telegram bot from [@BotFather](https://t.me/BotFather)
 
@@ -35,15 +35,17 @@ No public server, no inbound port, no VPN, and no Anthropic or OpenAI remote-con
 
 2. Configure:
 
-   ```powershell
-   Copy-Item .env.example .env
+   ```bash
+   cp .env.example .env
    ```
 
-   Put the token in `TELEGRAM_BOT_TOKEN` and set `ALLOWED_ROOTS` to the folder holding your projects, for example `E:\Projects`.
+   On Windows PowerShell use `Copy-Item .env.example .env` instead.
+
+   Put the token in `TELEGRAM_BOT_TOKEN` and set `ALLOWED_ROOTS` to the folder holding your projects, for example `~/Projects` (or `E:\Projects` on Windows).
 
 3. Find your Telegram IDs. Start the pairing helper, then send any message to your bot from your phone:
 
-   ```powershell
+   ```bash
    dotnet run -- pair
    ```
 
@@ -58,24 +60,26 @@ No public server, no inbound port, no VPN, and no Anthropic or OpenAI remote-con
 
 4. Start PocketPilot:
 
-   ```powershell
+   ```bash
    dotnet run
    ```
 
    Or build once:
 
-   ```powershell
+   ```bash
    dotnet publish -c Release -o publish
-   .\publish\PocketPilot.exe
+   ./publish/PocketPilot
    ```
+
+   On Windows the executable is `.\publish\PocketPilot.exe`.
 
 5. In Telegram:
 
    ```text
-   /new claude E:\Projects\my-app
+   /new claude ~/Projects/my-app
    ```
 
-   Send a normal message next. When Claude wants to run a gated tool, approve or deny it from the phone. Use `/new codex E:\Projects\my-app` for Codex.
+   Send a normal message next. When Claude wants to run a gated tool, approve or deny it from the phone. Use `/new codex ~/Projects/my-app` for Codex (or a Windows path such as `E:\Projects\my-app`).
 
 Send `/start` or `/menu` once to show the persistent button menu.
 
@@ -188,12 +192,15 @@ Yes. Use `/attach` to list saved Claude Code and Codex sessions and continue one
 
 ## Development
 
-```powershell
+```bash
 dotnet build PocketPilot.sln
 dotnet run
 ```
 
-The solution file is `PocketPilot.sln`; the project targets `net10.0`.
+The solution file is `PocketPilot.sln`; the project targets `net10.0` and builds on Windows, Linux, and macOS. Launchers are provided for both shells:
+
+- `scripts/start-pocketpilot.cmd` / `scripts/pair.cmd` (Windows)
+- `scripts/start-pocketpilot.sh` / `scripts/pair.sh` (Linux and macOS)
 
 ## License
 

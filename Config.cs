@@ -28,8 +28,9 @@ public sealed class AppConfig
         string rootsRaw = Require("ALLOWED_ROOTS");
         List<string> roots = rootsRaw
             .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(ExpandHome)
             .Select(Path.GetFullPath)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Distinct(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal)
             .ToList();
         if (roots.Count == 0)
             throw new ConfigException("ALLOWED_ROOTS must contain at least one directory.");
@@ -46,7 +47,7 @@ public sealed class AppConfig
             ClaudeBin = Environment.GetEnvironmentVariable("CLAUDE_BIN") ?? "claude",
             CodexBin = Environment.GetEnvironmentVariable("CODEX_BIN") ?? "codex",
             CodexModel = NullIfEmpty(Environment.GetEnvironmentVariable("CODEX_MODEL")),
-            DataDir = Path.GetFullPath(Environment.GetEnvironmentVariable("AGENT_REMOTE_DATA") ?? ".data"),
+            DataDir = Path.GetFullPath(ExpandHome(Environment.GetEnvironmentVariable("AGENT_REMOTE_DATA") ?? ".data")),
         };
     }
 
@@ -62,7 +63,7 @@ public sealed class AppConfig
     {
         if (string.IsNullOrWhiteSpace(input))
             throw new ConfigException("Project path is required.");
-        input = input.Trim().Trim('"');
+        input = ExpandHome(input.Trim().Trim('"'));
         string full = Path.GetFullPath(input);
         if (IsPathAllowed(full))
         {
@@ -79,7 +80,7 @@ public sealed class AppConfig
     {
         if (string.IsNullOrWhiteSpace(path)) return false;
         string full;
-        try { full = Path.GetFullPath(path); }
+        try { full = Path.GetFullPath(ExpandHome(path)); }
         catch { return false; }
 
         StringComparison comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
@@ -94,6 +95,17 @@ public sealed class AppConfig
     }
 
     /// <summary>Returns null for blank strings.</summary>
+    private static string ExpandHome(string path)
+    {
+        if (path == "~")
+            return Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (path.StartsWith("~/", StringComparison.Ordinal) || path.StartsWith("~\\", StringComparison.Ordinal))
+            return Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                path[2..]);
+        return path;
+    }
+
     private static string? NullIfEmpty(string? value)
         => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
