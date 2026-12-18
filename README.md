@@ -25,7 +25,8 @@ No public server, no inbound port, no VPN, and no Anthropic or OpenAI remote-con
 
 ## Requirements
 
-- Windows, Linux, or macOS with the .NET 10 SDK
+- Windows, Linux, or macOS — **no .NET install needed** when using a prebuilt release binary
+- Or, to build from source: the .NET 10 SDK
 - `claude` and `codex` installed and already logged in on the laptop
 - A free Telegram bot from [@BotFather](https://t.me/BotFather)
 
@@ -58,20 +59,18 @@ No public server, no inbound port, no VPN, and no Anthropic or OpenAI remote-con
 
    Copy both into `.env`.
 
-4. Start PocketPilot:
+4. Start PocketPilot
+
+   Download the release archive for your platform from the GitHub Releases page, unpack it next to your `.env`, and run the `PocketPilot` binary (`PocketPilot.exe` on Windows). It is self-contained and includes the .NET runtime.
+
+   Or build a self-contained binary yourself (requires the .NET 10 SDK only on the build machine):
 
    ```bash
-   dotnet run
+   scripts/publish.sh      # Linux and macOS
+   scripts\publish.cmd     # Windows
    ```
 
-   Or build once:
-
-   ```bash
-   dotnet publish -c Release -o publish
-   ./publish/PocketPilot
-   ```
-
-   On Windows the executable is `.\publish\PocketPilot.exe`.
+   Then run `./publish/PocketPilot` (or `.\publish\PocketPilot.exe`). For development you can still use `dotnet run`.
 
 5. In Telegram:
 
