@@ -20,6 +20,8 @@ public static class Program
                 return await HookCommand.RunAsync();
             if (args.Length > 0 && args[0] == "handoff")
                 return await HandoffCommand.RunAsync(args);
+            if (args.Length > 0 && args[0] == "reset-tty")
+                return TerminalReset.RunHelper(args);
             if (args.Length > 0 && args[0] == "pair")
                 return await PairAsync();
 

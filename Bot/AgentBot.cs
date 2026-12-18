@@ -723,26 +723,11 @@ public sealed class AgentBot(
         SessionRuntime runtime = GetRuntime(chatId, record);
         await StopTurnAsync(runtime);
 
-        // Close the PC Claude process before the bot resumes the conversation.
-        ClosePcProcess(request.Pid);
+        // Close the PC Claude process and restore the terminal before the bot resumes the conversation.
+        TerminalReset.CloseClaudeProcess(request.Pid);
 
         _ = Task.Run(() => RunTurnAsync(chatId, runtime, config.HandoffSeedMessage, announce: true));
         return new HandoffResult(true, "Continuing in Telegram.");
-    }
-
-    /// <summary>Kills the PC Claude process and waits briefly for it to exit.</summary>
-    private static void ClosePcProcess(int pid)
-    {
-        try
-        {
-            using Process process = Process.GetProcessById(pid);
-            if (!process.HasExited) process.Kill(entireProcessTree: false);
-            process.WaitForExit(10000);
-        }
-        catch (Exception ex)
-        {
-            Log.Debug($"handoff close pc process: {ex.Message}");
-        }
     }
 
     /// <summary>Checks that a process id exists.</summary>
