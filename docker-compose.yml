@@ -1,0 +1,21 @@
+services:
+  pocketpilot:
+    build: .
+    image: pocketpilot
+    env_file:
+      - .env
+    environment:
+      # Paths inside the container. ALLOWED_ROOTS and data dir are fixed to the mounts below.
+      ALLOWED_ROOTS: /projects
+      AGENT_REMOTE_DATA: /data
+      CLAUDE_CONFIG_DIR: /home/ubuntu/.claude
+      APPROVAL_PORT: "8787"
+    volumes:
+      # Bot state (sessions, generated settings)
+      - ./data:/data
+      # Project folders the bot may open sessions in
+      - ${POCKETPILOT_PROJECTS:-~/Projects}:/projects
+      # Claude Code login and history so `claude` works inside the container
+      - ${HOME}/.claude:/home/ubuntu/.claude
+      - ${HOME}/.claude.json:/home/ubuntu/.claude.json
+    restart: unless-stopped

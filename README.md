@@ -72,6 +72,8 @@ No public server, no inbound port, no VPN, and no Anthropic or OpenAI remote-con
 
    Then run `./publish/PocketPilot` (or `.\publish\PocketPilot.exe`). For development you can still use `dotnet run`.
 
+   Or run it in Docker — see [Docker](#docker).
+
 5. In Telegram:
 
    ```text
@@ -137,6 +139,34 @@ Both directions resume the same Claude Code conversation, so the full history ca
 - **PC → Telegram**: in a Claude Code terminal, run `/to-telegram`. Claude closes and the bot attaches the session, makes it active, and continues it with the message "hi continuing from here". The slash command is installed to `~/.claude/commands/to-telegram.md` when the bot starts; set `HANDOFF_SEED_MESSAGE` to change the seed text.
 
 Handoff currently supports Claude sessions only. The bot and the terminal must be on the same machine.
+
+## Docker
+
+The image bundles the .NET runtime, `git`, and the `claude` and `codex` CLIs, so the host needs only Docker.
+
+1. Put your Telegram token and chat/user IDs in `.env` (see [Quick start](#quick-start)). The compose file overrides `ALLOWED_ROOTS` to `/projects`, so point `POCKETPILOT_PROJECTS` at the folder you want mounted there.
+
+2. Start it:
+
+   ```bash
+   docker compose up -d --build
+   ```
+
+   The container mounts `./data` for bot state, `${POCKETPILOT_PROJECTS:-~/Projects}` at `/projects`, and your host `~/.claude` and `~/.claude.json` so `claude` reuses your existing login.
+
+3. Pair from inside the container if you do not have IDs yet:
+
+   ```bash
+   docker compose run --rm pocketpilot dotnet PocketPilot.dll pair
+   ```
+
+4. In Telegram, use container paths under `/projects`, for example:
+
+   ```text
+   /new claude /projects/my-app
+   ```
+
+Note: `/pc` opens a terminal window on the host, so moving a session to a PC terminal is not available inside a container. `/to-telegram` works for Claude sessions running inside the container.
 
 ## How it works
 
