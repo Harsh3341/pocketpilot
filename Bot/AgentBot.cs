@@ -130,7 +130,7 @@ public sealed class AgentBot(
             return;
         }
 
-        _ = Task.Run(() => RunTurnAsync(chatId, runtime, text));
+        _ = Task.Run(() => RunTurnAsync(chatId, runtime, text, announce: false));
     }
 
     /// <summary>Runs the action for a main keyboard button.</summary>
@@ -690,8 +690,77 @@ public sealed class AgentBot(
             "It was removed from Telegram. To bring it back, use /attach " + engineSessionId, ct: ct);
     }
 
+    /// <summary>Hands a PC Claude session to Telegram and starts it with the seed message.</summary>
+    public async Task<HandoffResult> AcceptPcHandoffAsync(HandoffRequest request)
+    {
+        string sessionId = request.SessionId.Trim();
+        if (!ClaudeHistory.IsValidId(sessionId))
+            return new HandoffResult(false, "Invalid session id.");
+        if (!config.IsPathAllowed(request.Cwd) || !Directory.Exists(request.Cwd))
+            return new HandoffResult(false, "The project folder is outside ALLOWED_ROOTS or does not exist.");
+        if (request.Pid <= 0 || !IsRunningProcess(request.Pid))
+            return new HandoffResult(false, "The PC Claude process is not running.");
+
+        string chatId = config.TelegramChatId;
+        ChatState chat = store.ForChat(chatId);
+        string preview = ClaudeHistory.Find(sessionId, config)?.Preview ?? "";
+        string title = preview.Length > 60 ? preview[..60] : preview;
+        if (title.Length == 0) title = Path.GetFileName(request.Cwd.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+
+        SessionRecord? record = chat.Sessions.FirstOrDefault(s =>
+            s.Engine == "claude" && s.EngineSessionId == sessionId);
+        if (record is null)
+        {
+            record = CreateSessionRecord(chatId, "claude", request.Cwd, sessionId, title);
+        }
+        else
+        {
+            record.Cwd = request.Cwd;
+            chat.ActiveId = record.Id;
+            store.Save();
+        }
+
+        SessionRuntime runtime = GetRuntime(chatId, record);
+        await StopTurnAsync(runtime);
+
+        // Close the PC Claude process before the bot resumes the conversation.
+        ClosePcProcess(request.Pid);
+
+        _ = Task.Run(() => RunTurnAsync(chatId, runtime, config.HandoffSeedMessage, announce: true));
+        return new HandoffResult(true, "Continuing in Telegram.");
+    }
+
+    /// <summary>Kills the PC Claude process and waits briefly for it to exit.</summary>
+    private static void ClosePcProcess(int pid)
+    {
+        try
+        {
+            using Process process = Process.GetProcessById(pid);
+            if (!process.HasExited) process.Kill(entireProcessTree: false);
+            process.WaitForExit(10000);
+        }
+        catch (Exception ex)
+        {
+            Log.Debug($"handoff close pc process: {ex.Message}");
+        }
+    }
+
+    /// <summary>Checks that a process id exists.</summary>
+    private static bool IsRunningProcess(int pid)
+    {
+        try
+        {
+            using Process process = Process.GetProcessById(pid);
+            return !process.HasExited;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
     /// <summary>Runs one prompt turn and streams it to Telegram.</summary>
-    private async Task RunTurnAsync(string chatId, SessionRuntime runtime, string prompt)
+    private async Task RunTurnAsync(string chatId, SessionRuntime runtime, string prompt, bool announce)
     {
         lock (runtime.Sync)
         {
@@ -702,6 +771,8 @@ public sealed class AgentBot(
 
         TelegramStreamer streamer = new TelegramStreamer(telegram, chatId);
         ActivityFeed activity = new ActivityFeed(telegram, chatId);
+        if (announce)
+            streamer.Append($"Continuing from PC: {prompt}\n\n");
 
         try
         {
@@ -885,7 +956,8 @@ public sealed class AgentBot(
         "PC - move the active Claude session to a terminal on the PC\n\n" +
         "Commands also work: /new, /attach, /sessions, /use, /status, /stop, /pc, /menu.\n\n" +
         "Moving between devices:\n" +
-        "/pc - stop the active Claude session here and open it in a terminal on the PC\n\n" +
+        "/pc - stop the active Claude session here and open it in a terminal on the PC\n" +
+        "Inside a PC Claude Code session, run /to-telegram to hand it back to Telegram.\n\n" +
         "When a tool needs permission, a message with Approve / Deny buttons appears here. " +
         "If you do not answer before the timeout, the request is denied.";
 }

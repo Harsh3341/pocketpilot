@@ -146,7 +146,7 @@ public static class ClaudeHistory
     }
 
     /// <summary>Checks that a session id is safe to use as a filename.</summary>
-    private static bool IsValidId(string id)
+    public static bool IsValidId(string id)
         => id.Length is >= 8 and <= 80 &&
            id.All(c => char.IsLetterOrDigit(c) || c == '-' || c == '_');
 }

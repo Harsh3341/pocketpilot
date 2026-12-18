@@ -2,6 +2,7 @@ using PocketPilot.Approvals;
 using PocketPilot.Bot;
 using PocketPilot.Claude;
 using PocketPilot.Codex;
+using PocketPilot.Handoff;
 using PocketPilot.State;
 using PocketPilot.Telegram;
 
@@ -17,6 +18,8 @@ public static class Program
         {
             if (args.Length > 0 && args[0] == "hook")
                 return await HookCommand.RunAsync();
+            if (args.Length > 0 && args[0] == "handoff")
+                return await HandoffCommand.RunAsync(args);
             if (args.Length > 0 && args[0] == "pair")
                 return await PairAsync();
 
@@ -32,14 +35,18 @@ public static class Program
                 cts.Cancel();
             };
 
-            WebApplication server = await ApprovalServer.StartAsync(config, broker, cts.Token);
             SessionStore store = new SessionStore(config.DataDir);
             string settingsPath = ClaudeSettings.Write(config, config.DataDir);
             ClaudeEngine claude = new ClaudeEngine(config, settingsPath);
             CodexEngine codex = new CodexEngine(config, broker);
             AgentBot bot = new AgentBot(config, telegram, broker, store, claude, codex);
 
+            string? slashCommand = SlashCommand.EnsureInstalled(config);
+            WebApplication server = await ApprovalServer.StartAsync(config, broker, bot.AcceptPcHandoffAsync, cts.Token);
+
             Log.Info($"Approval server listening on {config.ApprovalHost}");
+            if (slashCommand is not null)
+                Log.Info($"Installed Claude slash command /to-telegram at {slashCommand}");
 
             try
             {

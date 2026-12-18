@@ -14,6 +14,7 @@ public sealed class AppConfig
     public string CodexBin { get; init; } = "codex";
     public string? CodexModel { get; init; }
     public string DataDir { get; init; } = ".data";
+    public string HandoffSeedMessage { get; init; } = "hi continuing from here";
     public string ApprovalHost => $"http://127.0.0.1:{ApprovalPort}";
 
     /// <summary>Loads configuration from the environment and an optional .env file.</summary>
@@ -48,6 +49,8 @@ public sealed class AppConfig
             CodexBin = Environment.GetEnvironmentVariable("CODEX_BIN") ?? "codex",
             CodexModel = NullIfEmpty(Environment.GetEnvironmentVariable("CODEX_MODEL")),
             DataDir = Path.GetFullPath(ExpandHome(Environment.GetEnvironmentVariable("AGENT_REMOTE_DATA") ?? ".data")),
+            HandoffSeedMessage = NullIfEmpty(Environment.GetEnvironmentVariable("HANDOFF_SEED_MESSAGE"))
+                ?? "hi continuing from here",
         };
     }
 

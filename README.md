@@ -130,9 +130,12 @@ Tap a conversation or send `/attach <id>` to continue it. PocketPilot resumes wi
 
 Stop the old terminal process before attaching so two processes do not write to the same conversation.
 
-## Move a session to the PC
+## Move a session between Telegram and the PC
 
-Send `/pc` (or `/desktop`) while a Claude session is active. PocketPilot stops any running turn, opens a terminal window on the PC in the project folder running `claude --resume <id>`, and removes the session from Telegram. Bring it back later with `/attach <id>`.
+Both directions resume the same Claude Code conversation, so the full history carries over.
+
+- **Telegram → PC**: send `/pc` (or `/desktop`) while a Claude session is active. PocketPilot stops any running turn, opens a terminal window on the PC in the project folder running `claude --resume <id>`, and removes the session from Telegram. Bring it back later with `/attach <id>`.
+- **PC → Telegram**: in a Claude Code terminal, run `/to-telegram`. Claude closes and the bot attaches the session, makes it active, and continues it with the message "hi continuing from here". The slash command is installed to `~/.claude/commands/to-telegram.md` when the bot starts; set `HANDOFF_SEED_MESSAGE` to change the seed text.
 
 Handoff currently supports Claude sessions only. The bot and the terminal must be on the same machine.
 
@@ -164,7 +167,7 @@ Loopback approval bridge (127.0.0.1)
 
 ## Limitations
 
-- PocketPilot owns its sessions. It can move a Claude session to a PC terminal with `/pc`, but it cannot take over a Claude or Codex TUI that is still running in a terminal.
+- PocketPilot owns its sessions. It can move a Claude session between Telegram and a PC terminal with `/pc` and `/to-telegram`, but it cannot take over a Claude or Codex TUI that is still running without that handoff.
 - Structured questions (`AskUserQuestion`, `request_user_input`) cannot be answered with buttons.
 - The laptop must stay powered on and connected; locking the screen is fine.
 - If Codex reports a 503 or unavailable model, set `CODEX_MODEL` in `.env` to a model your account or provider offers.

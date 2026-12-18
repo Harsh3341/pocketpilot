@@ -48,16 +48,17 @@ public static class ClaudeSettings
     }
 
     /// <summary>Builds the command Claude runs for permission hooks.</summary>
-    private static string BuildHookCommand()
+    private static string BuildHookCommand() => BuildSelfCommand("hook");
+
+    /// <summary>Builds a command line that invokes this PocketPilot executable.</summary>
+    public static string BuildSelfCommand(params string[] arguments)
     {
         string exe = Environment.ProcessPath ?? "PocketPilot";
         string name = Path.GetFileNameWithoutExtension(exe);
-        if (string.Equals(name, "dotnet", StringComparison.OrdinalIgnoreCase))
-        {
-            string dll = Assembly.GetExecutingAssembly().Location;
-            return $"\"{exe}\" \"{dll}\" hook";
-        }
-        return $"\"{exe}\" hook";
+        string prefix = string.Equals(name, "dotnet", StringComparison.OrdinalIgnoreCase)
+            ? $"\"{exe}\" \"{Assembly.GetExecutingAssembly().Location}\""
+            : $"\"{exe}\"";
+        return arguments.Length == 0 ? prefix : prefix + " " + string.Join(' ', arguments);
     }
 }
 

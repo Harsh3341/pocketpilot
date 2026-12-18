@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Logging;
+using PocketPilot.Handoff;
 
 namespace PocketPilot.Approvals;
 
@@ -21,9 +22,12 @@ public sealed class ApprovalPayload
 /// <summary>Loopback HTTP server used by the Claude permission hook.</summary>
 public static class ApprovalServer
 {
-    /// <summary>Starts the local approval endpoint and returns the web app.</summary>
+    /// <summary>Starts the local approval and handoff endpoints and returns the web app.</summary>
     public static async Task<WebApplication> StartAsync(
-        AppConfig config, ApprovalBroker broker, CancellationToken ct)
+        AppConfig config,
+        ApprovalBroker broker,
+        Func<HandoffRequest, Task<HandoffResult>> onHandoff,
+        CancellationToken ct)
     {
         WebApplicationBuilder builder = WebApplication.CreateSlimBuilder();
         builder.WebHost.UseUrls(config.ApprovalHost);
@@ -53,6 +57,29 @@ public static class ApprovalServer
 
             ApprovalDecision decision = await broker.RequestAsync(request, http.RequestAborted);
             return Results.Json(new { decision = decision == ApprovalDecision.Allow ? "allow" : "deny" });
+        });
+
+        app.MapPost("/handoff", async (HttpContext http) =>
+        {
+            HandoffRequest? payload;
+            try
+            {
+                payload = await JsonSerializer.DeserializeAsync<HandoffRequest>(
+                    http.Request.Body,
+                    new JsonSerializerOptions { PropertyNameCaseInsensitive = true },
+                    http.RequestAborted);
+            }
+            catch (JsonException)
+            {
+                return Results.BadRequest(new { ok = false, message = "invalid json" });
+            }
+            if (payload is null)
+                return Results.BadRequest(new { ok = false, message = "request body is required" });
+
+            HandoffResult result = await onHandoff(payload);
+            return result.Ok
+                ? Results.Json(new { ok = true, message = result.Message })
+                : Results.Json(new { ok = false, message = result.Message }, statusCode: 409);
         });
 
         await app.StartAsync(ct);
