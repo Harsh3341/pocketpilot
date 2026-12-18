@@ -23,6 +23,7 @@ public sealed class AgentBot(
     private const string ButtonAttach = "🔗 Attach";
     private const string ButtonStatus = "📊 Status";
     private const string ButtonStop = "⏹ Stop";
+    private const string ButtonPc = "💻 PC";
     private const string ButtonHelp = "❓ Help";
 
     private sealed record NewChoice(string Engine, string Path, DateTimeOffset CreatedAt);
@@ -151,6 +152,9 @@ public sealed class AgentBot(
                 return true;
             case ButtonStop:
                 await StopAsync(chatId, "", ct);
+                return true;
+            case ButtonPc:
+                await MoveToPcAsync(chatId, ct);
                 return true;
             case ButtonHelp:
                 await SendHelpAsync(chatId, ct);
@@ -862,7 +866,8 @@ public sealed class AgentBot(
             {
                 new[] { new { text = ButtonNew }, new { text = ButtonSessions } },
                 new[] { new { text = ButtonAttach }, new { text = ButtonStatus } },
-                new[] { new { text = ButtonStop }, new { text = ButtonHelp } },
+                new[] { new { text = ButtonStop }, new { text = ButtonPc } },
+                new[] { new { text = ButtonHelp } },
             },
             resize_keyboard = true,
             is_persistent = true,
@@ -876,7 +881,8 @@ public sealed class AgentBot(
         "Sessions - switch between sessions\n" +
         "Attach - resume a saved conversation\n" +
         "Status - show the active session\n" +
-        "Stop - stop the current turn\n\n" +
+        "Stop - stop the current turn\n" +
+        "PC - move the active Claude session to a terminal on the PC\n\n" +
         "Commands also work: /new, /attach, /sessions, /use, /status, /stop, /pc, /menu.\n\n" +
         "Moving between devices:\n" +
         "/pc - stop the active Claude session here and open it in a terminal on the PC\n\n" +
