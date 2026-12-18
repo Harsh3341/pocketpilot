@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using PocketPilot.Approvals;
 using PocketPilot.Claude;
 using PocketPilot.Codex;
+using PocketPilot.Handoff;
 using PocketPilot.State;
 using PocketPilot.Telegram;
 
@@ -128,30 +129,7 @@ public sealed class AgentBot(
             return;
         }
 
-        lock (runtime.Sync)
-        {
-            runtime.Busy = true;
-            runtime.StopRequested = false;
-        }
-        TelegramStreamer streamer = new TelegramStreamer(telegram, chatId);
-        ActivityFeed activity = new ActivityFeed(telegram, chatId);
-        _ = Task.Run(async () =>
-        {
-            try
-            {
-                if (runtime.Record.Engine == "claude")
-                    await claude.SendAsync(runtime, text, streamer, activity, CancellationToken.None);
-                else
-                    await codex.SendAsync(runtime, text, streamer, activity, CancellationToken.None);
-            }
-            catch (Exception ex)
-            {
-                streamer.Append($"Error: {ex.Message}");
-                lock (runtime.Sync) runtime.Busy = false;
-                await activity.FinishAsync();
-                await streamer.FinishAsync();
-            }
-        });
+        _ = Task.Run(() => RunTurnAsync(chatId, runtime, text));
     }
 
     /// <summary>Runs the action for a main keyboard button.</summary>
@@ -172,7 +150,7 @@ public sealed class AgentBot(
                 await StatusAsync(chatId, ct);
                 return true;
             case ButtonStop:
-                await StopAsync(chatId, ct);
+                await StopAsync(chatId, "", ct);
                 return true;
             case ButtonHelp:
                 await SendHelpAsync(chatId, ct);
@@ -223,7 +201,12 @@ public sealed class AgentBot(
                 return;
 
             case "/stop":
-                await StopAsync(chatId, ct);
+                await StopAsync(chatId, rest, ct);
+                return;
+
+            case "/pc":
+            case "/desktop":
+                await MoveToPcAsync(chatId, ct);
                 return;
 
             default:
@@ -584,11 +567,11 @@ public sealed class AgentBot(
         await telegram.SendMessageAsync(chatId, string.Join('\n', lines), ct: ct);
     }
 
-    /// <summary>Stops the current turn.</summary>
-    private async Task StopAsync(string chatId, CancellationToken ct)
+    /// <summary>Stops the active or named session's current turn.</summary>
+    private async Task StopAsync(string chatId, string rest, CancellationToken ct)
     {
         ChatState chat = store.ForChat(chatId);
-        SessionRecord? record = chat.Sessions.FirstOrDefault(s => s.Id == chat.ActiveId);
+        SessionRecord? record = ResolveSession(chat, rest);
         if (record is null)
         {
             await telegram.SendMessageAsync(chatId, "No active session.", ct: ct);
@@ -603,22 +586,132 @@ public sealed class AgentBot(
 
         try
         {
-            lock (runtime.Sync) runtime.StopRequested = true;
-            if (record.Engine == "claude")
-            {
-                Process? process = runtime.ClaudeProcess;
-                if (process is not null && !process.HasExited)
-                    process.Kill(entireProcessTree: true);
-            }
-            else
-            {
-                await codex.InterruptAsync(runtime);
-            }
+            await StopTurnAsync(runtime);
             await telegram.SendMessageAsync(chatId, "Stopping...", ct: ct);
         }
         catch (Exception ex)
         {
             await telegram.SendMessageAsync(chatId, $"Could not stop: {ex.Message}", ct: ct);
+        }
+    }
+
+    /// <summary>Stops a running turn and waits briefly for it to finish.</summary>
+    private async Task StopTurnAsync(SessionRuntime runtime, int timeoutMs = 15000)
+    {
+        lock (runtime.Sync)
+        {
+            if (!runtime.Busy) return;
+            runtime.StopRequested = true;
+        }
+
+        if (runtime.Record.Engine == "claude")
+        {
+            Process? process = runtime.ClaudeProcess;
+            try
+            {
+                if (process is not null && !process.HasExited)
+                    process.Kill(entireProcessTree: true);
+            }
+            catch (Exception ex)
+            {
+                Log.Debug($"stop claude: {ex.Message}");
+            }
+        }
+        else
+        {
+            await codex.InterruptAsync(runtime);
+        }
+
+        DateTime deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+        while (DateTime.UtcNow < deadline)
+        {
+            lock (runtime.Sync)
+            {
+                if (!runtime.Busy) return;
+            }
+            await Task.Delay(200);
+        }
+    }
+
+    /// <summary>Resolves the active session or the one given by short id.</summary>
+    private static SessionRecord? ResolveSession(ChatState chat, string rest)
+    {
+        string id = rest.Trim().TrimStart('#');
+        if (id.Length == 0)
+            return chat.Sessions.FirstOrDefault(s => s.Id == chat.ActiveId);
+        return chat.Sessions.FirstOrDefault(s => string.Equals(s.Id, id, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>Stops the active session in Telegram and opens it in a PC terminal.</summary>
+    private async Task MoveToPcAsync(string chatId, CancellationToken ct)
+    {
+        ChatState chat = store.ForChat(chatId);
+        SessionRecord? record = chat.Sessions.FirstOrDefault(s => s.Id == chat.ActiveId);
+        if (record is null)
+        {
+            await telegram.SendMessageAsync(chatId, "No active session.", ct: ct);
+            return;
+        }
+        if (record.Engine != "claude")
+        {
+            await telegram.SendMessageAsync(chatId, "Moving a session to the PC is only supported for Claude sessions.", ct: ct);
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(record.EngineSessionId))
+        {
+            await telegram.SendMessageAsync(chatId, "This session has no saved conversation yet. Send a message first.", ct: ct);
+            return;
+        }
+
+        SessionRuntime runtime = GetRuntime(chatId, record);
+        await StopTurnAsync(runtime);
+
+        string? error = TerminalLauncher.Launch(record.Cwd, config.ClaudeBin, record.EngineSessionId);
+        if (error is not null)
+        {
+            await telegram.SendMessageAsync(chatId, $"Could not open a terminal on the PC: {error}", ct: ct);
+            return;
+        }
+
+        string engineSessionId = record.EngineSessionId;
+        chat.Sessions.Remove(record);
+        if (chat.ActiveId == record.Id) chat.ActiveId = null;
+        store.Save();
+        lock (_runtimes) _runtimes.Remove(chatId + ":" + record.Id);
+
+        await telegram.SendMessageAsync(chatId,
+            $"Opened session #{record.Id} in a terminal on the PC.\n" +
+            $"Project: {record.Cwd}\n" +
+            $"Conversation: {engineSessionId}\n\n" +
+            "It was removed from Telegram. To bring it back, use /attach " + engineSessionId, ct: ct);
+    }
+
+    /// <summary>Runs one prompt turn and streams it to Telegram.</summary>
+    private async Task RunTurnAsync(string chatId, SessionRuntime runtime, string prompt)
+    {
+        lock (runtime.Sync)
+        {
+            if (runtime.Busy) return;
+            runtime.Busy = true;
+            runtime.StopRequested = false;
+        }
+
+        TelegramStreamer streamer = new TelegramStreamer(telegram, chatId);
+        ActivityFeed activity = new ActivityFeed(telegram, chatId);
+
+        try
+        {
+            if (runtime.Record.Engine == "claude")
+                await claude.SendAsync(runtime, prompt, streamer, activity, CancellationToken.None);
+            else
+                await codex.SendAsync(runtime, prompt, streamer, activity, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            streamer.Append($"Error: {ex.Message}");
+            lock (runtime.Sync) runtime.Busy = false;
+            await activity.FinishAsync();
+            await streamer.FinishAsync();
         }
     }
 
@@ -784,7 +877,9 @@ public sealed class AgentBot(
         "Attach - resume a saved conversation\n" +
         "Status - show the active session\n" +
         "Stop - stop the current turn\n\n" +
-        "Commands also work: /new, /attach, /sessions, /use, /status, /stop, /menu.\n\n" +
+        "Commands also work: /new, /attach, /sessions, /use, /status, /stop, /pc, /menu.\n\n" +
+        "Moving between devices:\n" +
+        "/pc - stop the active Claude session here and open it in a terminal on the PC\n\n" +
         "When a tool needs permission, a message with Approve / Deny buttons appears here. " +
         "If you do not answer before the timeout, the request is denied.";
 }

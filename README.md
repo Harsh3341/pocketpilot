@@ -130,6 +130,12 @@ Tap a conversation or send `/attach <id>` to continue it. PocketPilot resumes wi
 
 Stop the old terminal process before attaching so two processes do not write to the same conversation.
 
+## Move a session to the PC
+
+Send `/pc` (or `/desktop`) while a Claude session is active. PocketPilot stops any running turn, opens a terminal window on the PC in the project folder running `claude --resume <id>`, and removes the session from Telegram. Bring it back later with `/attach <id>`.
+
+Handoff currently supports Claude sessions only. The bot and the terminal must be on the same machine.
+
 ## How it works
 
 ```text
@@ -158,7 +164,7 @@ Loopback approval bridge (127.0.0.1)
 
 ## Limitations
 
-- PocketPilot owns its sessions. It can resume saved conversations, but it cannot take over a Claude or Codex TUI that is still running in a terminal.
+- PocketPilot owns its sessions. It can move a Claude session to a PC terminal with `/pc`, but it cannot take over a Claude or Codex TUI that is still running in a terminal.
 - Structured questions (`AskUserQuestion`, `request_user_input`) cannot be answered with buttons.
 - The laptop must stay powered on and connected; locking the screen is fine.
 - If Codex reports a 503 or unavailable model, set `CODEX_MODEL` in `.env` to a model your account or provider offers.
