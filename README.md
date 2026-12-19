@@ -180,6 +180,8 @@ PocketPilot on laptop ──> Claude Code (`claude -p` + PermissionRequest hook)
 Loopback approval bridge (127.0.0.1)
 ```
 
+For the full component diagram and sequence flows (turns, approvals, and session handoff), see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
 - **Claude Code** runs one turn with `claude -p`, resumes with `--resume <session-id>`, and uses a generated settings file to install a `PermissionRequest` hook.
 - **Codex** runs through `codex app-server` over stdio with `on-request` approvals and `workspace-write` sandboxing.
 - If nobody answers before `APPROVAL_TIMEOUT_SEC`, the request is denied.
