@@ -386,6 +386,64 @@ public sealed class CodexEngine(AppConfig config, ApprovalBroker broker) : IAsyn
             active.Streamer.Append($"\n\nError: {message}");
     }
 
+    /// <summary>
+    /// Sends a Codex request_user_input question to Telegram and converts the
+    /// selection into Codex's answer map (question id -> answers array).
+    /// </summary>
+    private async Task<JsonElement> RequestUserInputAsync(JsonElement p, ActiveTurn? active)
+    {
+        Dictionary<string, object> answers = new Dictionary<string, object>();
+
+        if (!p.TryGetProperty("questions", out JsonElement questions) || questions.ValueKind != JsonValueKind.Array)
+            return JsonSerializer.SerializeToElement(new { answers });
+
+        List<(string Id, string Text, bool Secret)> mapping = new List<(string, string, bool)>();
+        foreach (JsonElement q in questions.EnumerateArray())
+        {
+            if (q.ValueKind != JsonValueKind.Object) continue;
+            string id = Str(q, "id") ?? "";
+            string text = Str(q, "question") ?? "";
+            bool secret = q.TryGetProperty("isSecret", out JsonElement s) && s.ValueKind == JsonValueKind.True;
+            if (id.Length > 0) mapping.Add((id, text, secret));
+        }
+        if (mapping.Count == 0) return JsonSerializer.SerializeToElement(new { answers });
+
+        if (mapping.Any(m => m.Secret))
+        {
+            active?.Activity.Add("❓ secret question - cannot be answered from Telegram");
+            active?.Streamer.Append("\n\n(Codex asked for a secret value; Telegram stores chats in the cloud, so it was left blank.)");
+            return JsonSerializer.SerializeToElement(new { answers });
+        }
+
+        active?.Activity.Add("❓ waiting for answer");
+        ApprovalRequest request = new ApprovalRequest(
+            "codex",
+            active?.Session.Record.Cwd ?? "",
+            "request_user_input",
+            p,
+            active?.Session.Label);
+        QuestionOutcome? outcome = await broker.AskQuestionsAsync(request);
+        if (outcome is null || outcome.Answers.Count == 0)
+        {
+            active?.Activity.Add("  ✗ no answer");
+            return JsonSerializer.SerializeToElement(new { answers });
+        }
+
+        // The broker reports answers keyed by question text; match them back to Codex question ids.
+        List<(string Id, string Text)> remaining = mapping.Select(m => (m.Id, m.Text)).ToList();
+        foreach ((string question, string answer) in outcome.Answers)
+        {
+            int index = remaining.FindIndex(m => string.Equals(m.Text, question, StringComparison.Ordinal));
+            if (index < 0) index = 0;
+            (string id, _) = remaining[index];
+            remaining.RemoveAt(index);
+            answers[id] = new { answers = new[] { answer } };
+        }
+
+        active?.Activity.Add($"  ✓ answered ({answers.Count})");
+        return JsonSerializer.SerializeToElement(new { answers });
+    }
+
     /// <summary>Answers Codex approval and input requests from Telegram.</summary>
     private async Task<JsonElement?> OnServerRequest(string method, JsonElement p)
     {
@@ -469,10 +527,9 @@ public sealed class CodexEngine(AppConfig config, ApprovalBroker broker) : IAsyn
             }
             case "item/tool/requestUserInput":
             {
-                    string? threadId = Str(p, "threadId");
-                if (threadId is not null && _active.TryGetValue(threadId, out ActiveTurn? active))
-                    active.Streamer.Append("\n\n(Codex asked a structured question; Telegram cannot answer it, so it was left blank.)");
-                return JsonSerializer.SerializeToElement(new { answers = new Dictionary<string, object>() });
+                string? threadId = Str(p, "threadId");
+                _active.TryGetValue(threadId ?? "", out ActiveTurn? active);
+                return await RequestUserInputAsync(p, active);
             }
             case "mcpServer/elicitation/request":
                 return JsonSerializer.SerializeToElement(new { action = "decline", content = (object?)null });

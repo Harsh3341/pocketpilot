@@ -200,7 +200,7 @@ For the full component diagram and sequence flows (turns, approvals, and session
 ## Limitations
 
 - PocketPilot owns its sessions. It can move a Claude session between Telegram and a PC terminal with `/pc` and `/to-telegram`, but it cannot take over a Claude or Codex TUI that is still running without that handoff.
-- Codex structured questions (`request_user_input`) cannot be answered with buttons. Claude's `AskUserQuestion` prompts are sent to Telegram as option buttons (or as a typed answer via **Type answer**).
+- Claude `AskUserQuestion` and Codex `request_user_input` prompts are sent to Telegram as option buttons (or as a typed answer via **Type answer**). Codex secret questions (`isSecret`) are left unanswered because Telegram stores chats in its cloud.
 - The laptop must stay powered on and connected; locking the screen is fine.
 - If Codex reports a 503 or unavailable model, set `CODEX_MODEL` in `.env` to a model your account or provider offers.
 

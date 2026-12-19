@@ -124,7 +124,7 @@ public sealed class ApprovalBroker(
     public async Task<QuestionOutcome?> AskQuestionsAsync(ApprovalRequest request, CancellationToken ct = default)
     {
         List<QuestionItem> questions = QuestionFormatter.Parse(request.ToolInput);
-        if (questions.Count == 0 || questions.Any(q => q.Options.Count is 0 or > 12))
+        if (questions.Count == 0 || questions.Any(q => q.Options.Count > 12))
             return null;
 
         PendingQuestion pending = new PendingQuestion
