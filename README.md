@@ -15,6 +15,7 @@ No public server, no inbound port, no VPN, and no Anthropic or OpenAI remote-con
 ## Features
 
 - **Prompt from your phone** — send text to an active Claude Code or Codex session and read the reply in Telegram.
+- **Send photos and screenshots** — attach an image (or image document) with an optional caption; it is downloaded to the data directory, passed to the agent as an image, and removed after the turn.
 - **Approve tools remotely** — gated commands, file edits, and permission requests arrive with **Approve** / **Deny** buttons.
 - **Live terminal activity** — a compact trace shows commands, file edits, thinking, approval waits, exit codes, and command output.
 - **Telegram menu buttons** — start sessions, switch sessions, attach saved conversations, check status, and stop turns without typing commands.
