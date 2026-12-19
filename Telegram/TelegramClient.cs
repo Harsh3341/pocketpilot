@@ -22,11 +22,30 @@ public sealed record TelegramChat(
     [property: JsonPropertyName("type")] string? Type);
 
 /// <summary>Telegram message information.</summary>
+/// <summary>One size of a Telegram photo or an attached document.</summary>
+public sealed record TelegramPhotoSize(
+    [property: JsonPropertyName("file_id")] string FileId,
+    [property: JsonPropertyName("file_size")] long? FileSize,
+    [property: JsonPropertyName("width")] int Width,
+    [property: JsonPropertyName("height")] int Height);
+
+public sealed record TelegramDocument(
+    [property: JsonPropertyName("file_id")] string FileId,
+    [property: JsonPropertyName("file_name")] string? FileName,
+    [property: JsonPropertyName("mime_type")] string? MimeType,
+    [property: JsonPropertyName("file_size")] long? FileSize);
+
 public sealed record TelegramMessage(
     [property: JsonPropertyName("message_id")] long MessageId,
     [property: JsonPropertyName("from")] TelegramUser? From,
     [property: JsonPropertyName("chat")] TelegramChat Chat,
-    [property: JsonPropertyName("text")] string? Text);
+    [property: JsonPropertyName("text")] string? Text,
+    [property: JsonPropertyName("caption")] string? Caption = null,
+    [property: JsonPropertyName("photo")] IReadOnlyList<TelegramPhotoSize>? Photo = null,
+    [property: JsonPropertyName("document")] TelegramDocument? Document = null);
+
+/// <summary>A downloaded Telegram file.</summary>
+public sealed record TelegramFile(string FilePath, long FileSize);
 
 public sealed class TelegramCallbackQuery
 {
@@ -184,6 +203,45 @@ public sealed class TelegramClient
         catch (TelegramException)
         {
             // The callback may be too old to answer; the decision itself was already applied.
+        }
+    }
+
+    /// <summary>Resolves the server-side path and size of a file by id.</summary>
+    public async Task<TelegramFile> GetFileAsync(string fileId, CancellationToken ct = default)
+    {
+        JsonElement result = await CallAsync<JsonElement>("getFile", new { file_id = fileId }, ct, TimeSpan.FromSeconds(20));
+        string? path = result.TryGetProperty("file_path", out JsonElement p) ? p.GetString() : null;
+        if (string.IsNullOrWhiteSpace(path))
+            throw new TelegramException("Telegram getFile returned no file_path.");
+        long size = result.TryGetProperty("file_size", out JsonElement s) && s.TryGetInt64(out long n) ? n : 0;
+        return new TelegramFile(path, size);
+    }
+
+    /// <summary>Downloads a Telegram file to a stream, failing if it exceeds the size limit.</summary>
+    public async Task DownloadFileAsync(string filePath, Stream destination, long maxBytes, CancellationToken ct = default)
+    {
+        using CancellationTokenSource timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(TimeSpan.FromMinutes(2));
+
+        string url = $"{_baseUrl}/file/bot{_token}/{filePath.TrimStart('/')}";
+        using HttpResponseMessage response = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token);
+        if (!response.IsSuccessStatusCode)
+            throw new TelegramException($"Telegram file download failed ({response.StatusCode}).");
+
+        if (response.Content.Headers.ContentLength is { } length && length > maxBytes)
+            throw new TelegramException($"File is larger than {maxBytes / (1024 * 1024)} MB.");
+
+        await using Stream source = await response.Content.ReadAsStreamAsync(timeoutCts.Token);
+        byte[] buffer = new byte[81920];
+        long total = 0;
+        while (true)
+        {
+            int read = await source.ReadAsync(buffer, timeoutCts.Token);
+            if (read == 0) break;
+            total += read;
+            if (total > maxBytes)
+                throw new TelegramException($"File is larger than {maxBytes / (1024 * 1024)} MB.");
+            await destination.WriteAsync(buffer.AsMemory(0, read), timeoutCts.Token);
         }
     }
 
