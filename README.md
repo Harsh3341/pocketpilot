@@ -152,7 +152,7 @@ The image bundles the .NET runtime, `git`, and the `claude` and `codex` CLIs, so
    docker compose up -d --build
    ```
 
-   The container mounts `./data` for bot state, `${POCKETPILOT_PROJECTS:-~/Projects}` at `/projects`, and your host `~/.claude` and `~/.claude.json` so `claude` reuses your existing login.
+   The container mounts `./data` for bot state, `${POCKETPILOT_PROJECTS:-~/Projects}` at `/projects`, and your host `~/.claude`, `~/.claude.json`, and `~/.codex` so `claude` and `codex` reuse your existing logins.
 
 3. Pair from inside the container if you do not have IDs yet:
 

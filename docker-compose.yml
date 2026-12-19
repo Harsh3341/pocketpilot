@@ -18,4 +18,6 @@ services:
       # Claude Code login and history so `claude` works inside the container
       - ${HOME}/.claude:/home/ubuntu/.claude
       - ${HOME}/.claude.json:/home/ubuntu/.claude.json
+      # Codex login and config so `codex` works inside the container
+      - ${HOME}/.codex:/home/ubuntu/.codex
     restart: unless-stopped
