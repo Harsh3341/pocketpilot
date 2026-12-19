@@ -44,11 +44,14 @@ public static class Program
             AgentBot bot = new AgentBot(config, telegram, broker, store, claude, codex);
 
             string? slashCommand = SlashCommand.EnsureInstalled(config);
+            string? codexSkill = CodexSkill.EnsureInstalled(config);
             WebApplication server = await ApprovalServer.StartAsync(config, broker, bot.AcceptPcHandoffAsync, cts.Token);
 
             Log.Info($"Approval server listening on {config.ApprovalHost}");
             if (slashCommand is not null)
                 Log.Info($"Installed Claude slash command /to-telegram at {slashCommand}");
+            if (codexSkill is not null)
+                Log.Info($"Installed Codex skill to-telegram at {codexSkill}");
 
             try
             {
