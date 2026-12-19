@@ -711,9 +711,9 @@ public sealed class AgentBot(
             await telegram.SendMessageAsync(chatId, "No active session.", ct: ct);
             return;
         }
-        if (record.Engine != "claude")
+        if (record.Engine is not ("claude" or "codex"))
         {
-            await telegram.SendMessageAsync(chatId, "Moving a session to the PC is only supported for Claude sessions.", ct: ct);
+            await telegram.SendMessageAsync(chatId, "Moving a session to the PC is only supported for Claude and Codex sessions.", ct: ct);
             return;
         }
         if (string.IsNullOrWhiteSpace(record.EngineSessionId))
@@ -725,7 +725,9 @@ public sealed class AgentBot(
         SessionRuntime runtime = GetRuntime(chatId, record);
         await StopTurnAsync(runtime);
 
-        string? error = TerminalLauncher.Launch(record.Cwd, config.ClaudeBin, record.EngineSessionId);
+        string? error = record.Engine == "codex"
+            ? TerminalLauncher.LaunchCodex(record.Cwd, config.CodexBin, record.EngineSessionId)
+            : TerminalLauncher.Launch(record.Cwd, config.ClaudeBin, record.EngineSessionId);
         if (error is not null)
         {
             await telegram.SendMessageAsync(chatId, $"Could not open a terminal on the PC: {error}", ct: ct);
@@ -745,28 +747,42 @@ public sealed class AgentBot(
             "It was removed from Telegram. To bring it back, use /attach " + engineSessionId, ct: ct);
     }
 
-    /// <summary>Hands a PC Claude session to Telegram and starts it with the seed message.</summary>
+    /// <summary>Hands a PC Claude or Codex session to Telegram and starts it with the seed message.</summary>
     public async Task<HandoffResult> AcceptPcHandoffAsync(HandoffRequest request)
     {
         string sessionId = request.SessionId.Trim();
+        string engine = string.Equals(request.Engine, "codex", StringComparison.OrdinalIgnoreCase) ? "codex" : "claude";
         if (!ClaudeHistory.IsValidId(sessionId))
             return new HandoffResult(false, "Invalid session id.");
         if (!config.IsPathAllowed(request.Cwd) || !Directory.Exists(request.Cwd))
             return new HandoffResult(false, "The project folder is outside ALLOWED_ROOTS or does not exist.");
         if (request.Pid <= 0 || !IsRunningProcess(request.Pid))
-            return new HandoffResult(false, "The PC Claude process is not running.");
+            return new HandoffResult(false, $"The PC {engine} process is not running.");
 
         string chatId = config.TelegramChatId;
         ChatState chat = store.ForChat(chatId);
-        string preview = ClaudeHistory.Find(sessionId, config)?.Preview ?? "";
+        string preview;
+        if (engine == "codex")
+        {
+            CodexThreadInfo? info = await codex.ReadThreadAsync(sessionId);
+            if (info is null)
+                return new HandoffResult(false, "No saved Codex thread with that id was found.");
+            if (!config.IsPathAllowed(info.Cwd) || !Directory.Exists(info.Cwd))
+                return new HandoffResult(false, "The Codex thread folder is outside ALLOWED_ROOTS or does not exist.");
+            preview = info.Title;
+        }
+        else
+        {
+            preview = ClaudeHistory.Find(sessionId, config)?.Preview ?? "";
+        }
         string title = preview.Length > 60 ? preview[..60] : preview;
         if (title.Length == 0) title = Path.GetFileName(request.Cwd.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
 
         SessionRecord? record = chat.Sessions.FirstOrDefault(s =>
-            s.Engine == "claude" && s.EngineSessionId == sessionId);
+            s.Engine == engine && s.EngineSessionId == sessionId);
         if (record is null)
         {
-            record = CreateSessionRecord(chatId, "claude", request.Cwd, sessionId, title);
+            record = CreateSessionRecord(chatId, engine, request.Cwd, sessionId, title);
         }
         else
         {
@@ -778,8 +794,8 @@ public sealed class AgentBot(
         SessionRuntime runtime = GetRuntime(chatId, record);
         await StopTurnAsync(runtime);
 
-        // Close the PC Claude process and restore the terminal before the bot resumes the conversation.
-        TerminalReset.CloseClaudeProcess(request.Pid);
+        // Close the PC agent process and restore the terminal before the bot resumes the conversation.
+        TerminalReset.CloseProcess(request.Pid);
 
         _ = Task.Run(() => RunTurnAsync(chatId, runtime, config.HandoffSeedMessage, announce: true));
         return new HandoffResult(true, "Continuing in Telegram.");
@@ -1000,11 +1016,12 @@ public sealed class AgentBot(
         "Attach - resume a saved conversation\n" +
         "Status - show the active session\n" +
         "Stop - stop the current turn\n" +
-        "PC - move the active Claude session to a terminal on the PC\n\n" +
+        "PC - move the active session to a terminal on the PC\n\n" +
         "Commands also work: /new, /attach, /sessions, /use, /status, /stop, /pc, /menu.\n\n" +
         "Moving between devices:\n" +
-        "/pc - stop the active Claude session here and open it in a terminal on the PC\n" +
-        "Inside a PC Claude Code session, run /to-telegram to hand it back to Telegram.\n\n" +
+        "/pc - stop the active session here and open it in a terminal on the PC\n" +
+        "Inside a PC Claude Code session, run /to-telegram to hand it back to Telegram.\n" +
+        "For a Codex session on the PC, run: PocketPilot.exe handoff --codex --session <thread-id>\n\n" +
         "When a tool needs permission, a message with Approve / Deny buttons appears here. " +
         "If you do not answer before the timeout, the request is denied.";
 }

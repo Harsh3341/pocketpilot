@@ -13,8 +13,8 @@ public static class TerminalReset
     private const string Sequence =
         "\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1015l\x1b[?1004l\x1b[?2004l\x1b[?25h";
 
-    /// <summary>Stops the PC Claude process and resets the terminal it was running in.</summary>
-    public static void CloseClaudeProcess(int pid)
+    /// <summary>Stops the PC agent process and resets the terminal it was running in.</summary>
+    public static void CloseProcess(int pid)
     {
         try
         {
@@ -27,7 +27,10 @@ public static class TerminalReset
         }
     }
 
-    /// <summary>Waits for the Claude process to exit, then resets terminal modes from the attached console.</summary>
+    /// <summary>Stops the PC Claude process and resets the terminal it was running in.</summary>
+    public static void CloseClaudeProcess(int pid) => CloseProcess(pid);
+
+    /// <summary>Waits for the agent process to exit, then resets terminal modes from the attached console.</summary>
     public static int RunHelper(string[] args)
     {
         int pid = ParsePid(args);

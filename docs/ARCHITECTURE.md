@@ -25,8 +25,8 @@ flowchart LR
         CodexProc["codex app-server<br/>on-request approvals, workspace-write"]
         Transcripts[("~/.claude/projects/*.jsonl<br/>Claude transcripts")]
         StateFiles[("data dir<br/>state.json, claude-settings.json")]
-        PCClaude["PC Claude terminal<br/>claude --resume &lt;id&gt;"]
-        SlashCmd[("~/.claude/commands/to-telegram.md<br/>installed by bot on start")]
+        PCClaude["PC terminal<br/>claude --resume &lt;id&gt; / codex resume &lt;id&gt;"]
+        SlashCmd[("~/.claude/commands/to-telegram.md<br/>~/.codex/skills/to-telegram/SKILL.md<br/>installed by bot on start")]
     end
 
     TelegramAPI["Telegram Bot API<br/>api.telegram.org (outbound HTTPS)"]
@@ -155,40 +155,40 @@ sequenceDiagram
     participant Terminal as PC terminal
 
     User->>Bot: /pc
-    Bot->>Runtime: StopTurnAsync (kill running claude, if any)
-    Bot->>Launcher: Launch(cwd, claudeBin, engineSessionId)
-    Launcher->>Terminal: wt / terminal / xterm running claude --resume id
+    Bot->>Runtime: StopTurnAsync (stop running turn, if any)
+    Bot->>Launcher: Launch(cwd, claudeBin, id) or LaunchCodex(cwd, codexBin, id)
+    Launcher->>Terminal: wt / terminal / xterm running claude --resume id or codex resume id
     Bot->>Bot: remove session from chat, clear activeId, save state
     Bot->>User: "Opened session in a terminal on the PC ... /attach <id> to bring it back"
 ```
 
-Claude sessions only. The same conversation is resumed on the PC via `claude --resume <session-id>`.
+Claude sessions resume on the PC via `claude --resume <session-id>`; Codex sessions via `codex resume <thread-id>`.
 
 ### PC → Telegram (`/to-telegram`)
 
 ```mermaid
 sequenceDiagram
-    actor Dev as PC Claude terminal
-    participant Slash as /to-telegram slash command
+    actor Dev as PC terminal (Claude or Codex)
+    participant Slash as /to-telegram or Codex skill
     participant Shim as PocketPilot handoff shim
     participant Server as ApprovalServer
     participant Bot as AgentBot
     participant Reset as TerminalReset
     participant User as Phone (Telegram)
 
-    Dev->>Slash: user runs /to-telegram
-    Slash->>Shim: PocketPilot handoff --port 8787
-    Shim->>Shim: resolve CLAUDE_CODE_SESSION_ID / CLAUDE_PID
-    Shim->>Server: POST /handoff {sessionId, cwd, pid}
+    Dev->>Slash: user runs /to-telegram or asks for the to-telegram skill
+    Slash->>Shim: PocketPilot handoff --port 8787 [--codex]
+    Shim->>Shim: resolve session id and agent pid (args, env, parent process)
+    Shim->>Server: POST /handoff {sessionId, cwd, pid, engine?}
     Server->>Bot: AcceptPcHandoffAsync
-    Bot->>Bot: validate id, ALLOWED_ROOTS, process alive
-    Bot->>Reset: CloseClaudeProcess(pid), restore terminal modes
+    Bot->>Bot: validate id, ALLOWED_ROOTS, process alive, Codex thread exists
+    Bot->>Reset: CloseProcess(pid), restore terminal modes
     Bot->>Bot: create/attach SessionRecord, set active, start seed turn
     Bot->>User: activity + reply (HANDOFF_SEED_MESSAGE, default "hi continuing from here")
     Server->>Shim: {ok: true}
 ```
 
-The slash command file `~/.claude/commands/to-telegram.md` is installed by `SlashCommand.EnsureInstalled` on bot start (user-owned files without the PocketPilot marker are left untouched). The bot and the PC terminal must be on the same machine, and the feature is unavailable inside Docker because `/pc` needs to open a terminal on the host.
+The slash command file `~/.claude/commands/to-telegram.md` and the Codex skill `~/.codex/skills/to-telegram/SKILL.md` are installed on bot start (user-owned files without the PocketPilot marker are left untouched). The bot and the PC terminal must be on the same machine, and `/pc` is unavailable inside Docker because it needs to open a terminal on the host.
 
 ## Process entry points
 
@@ -199,5 +199,5 @@ The slash command file `~/.claude/commands/to-telegram.md` is installed by `Slas
 | *(none)* | Long-running bot: config, Telegram client, broker, store, engines, approval server, `AgentBot.RunAsync` |
 | `pair` | Prints `TELEGRAM_ALLOWED_CHAT_ID` / `TELEGRAM_ALLOWED_USER_ID` from the next incoming DM |
 | `hook` | Claude `PermissionRequest` shim (stdin → `POST /approval` → stdout decision) |
-| `handoff [--port N]` | PC → Telegram shim (`POST /handoff`) |
+| `handoff [--port N] [--codex] [--session ID] [--cwd DIR] [--pid PID]` | PC → Telegram shim (`POST /handoff`) for Claude and Codex |
 | `reset-tty` | Helper used by the handoff flow to restore terminal modes |

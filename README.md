@@ -134,12 +134,14 @@ Stop the old terminal process before attaching so two processes do not write to 
 
 ## Move a session between Telegram and the PC
 
-Both directions resume the same Claude Code conversation, so the full history carries over.
+Both directions resume the same Claude Code conversation or Codex thread, so the full history carries over.
 
-- **Telegram → PC**: send `/pc` (or `/desktop`) while a Claude session is active. PocketPilot stops any running turn, opens a terminal window on the PC in the project folder running `claude --resume <id>`, and removes the session from Telegram. Bring it back later with `/attach <id>`.
-- **PC → Telegram**: in a Claude Code terminal, run `/to-telegram`. Claude closes and the bot attaches the session, makes it active, and continues it with the message "hi continuing from here". The slash command is installed to `~/.claude/commands/to-telegram.md` when the bot starts; set `HANDOFF_SEED_MESSAGE` to change the seed text.
+- **Telegram → PC (Claude)**: send `/pc` (or `/desktop`) while a Claude session is active. PocketPilot stops any running turn, opens a terminal window on the PC in the project folder running `claude --resume <id>`, and removes the session from Telegram. Bring it back later with `/attach <id>`.
+- **Telegram → PC (Codex)**: send `/pc` while a Codex session is active. PocketPilot opens a terminal running `codex resume <thread-id>` and removes the session from Telegram; bring it back with `/attach <thread-id>`.
+- **PC → Telegram (Claude)**: in a Claude Code terminal, run `/to-telegram`. Claude closes and the bot attaches the session, makes it active, and continues it with the message "hi continuing from here". The slash command is installed to `~/.claude/commands/to-telegram.md` when the bot starts; set `HANDOFF_SEED_MESSAGE` to change the seed text.
+- **PC → Telegram (Codex)**: in a Codex session, tell it to use the `to-telegram` skill (for example `$to-telegram` or "move this session to Telegram"). Codex runs `PocketPilot handoff --codex`, closes, and the bot attaches and continues the thread. The skill is installed to `~/.codex/skills/to-telegram/SKILL.md` when the bot starts. You can also run `PocketPilot handoff --codex --session <thread-id>` yourself from the project folder.
 
-Handoff currently supports Claude sessions only. The bot and the terminal must be on the same machine.
+The bot and the terminal must be on the same machine.
 
 ## Docker
 
@@ -167,7 +169,7 @@ The image bundles the .NET runtime, `git`, and the `claude` and `codex` CLIs, so
    /new claude /projects/my-app
    ```
 
-Note: `/pc` opens a terminal window on the host, so moving a session to a PC terminal is not available inside a container. `/to-telegram` works for Claude sessions running inside the container.
+Note: `/pc` opens a terminal window on the host, so moving a session to a PC terminal is not available inside a container. `/to-telegram` and the Codex `to-telegram` skill work for sessions running inside the container.
 
 ## How it works
 
@@ -199,7 +201,7 @@ For the full component diagram and sequence flows (turns, approvals, and session
 
 ## Limitations
 
-- PocketPilot owns its sessions. It can move a Claude session between Telegram and a PC terminal with `/pc` and `/to-telegram`, but it cannot take over a Claude or Codex TUI that is still running without that handoff.
+- PocketPilot owns its sessions. It can move a Claude or Codex session between Telegram and a PC terminal with `/pc` and `/to-telegram` (or the Codex `to-telegram` skill), but it cannot take over a Claude or Codex TUI that is still running without that handoff.
 - Claude `AskUserQuestion` and Codex `request_user_input` prompts are sent to Telegram as option buttons (or as a typed answer via **Type answer**). Codex secret questions (`isSecret`) are left unanswered because Telegram stores chats in its cloud.
 - The laptop must stay powered on and connected; locking the screen is fine.
 - If Codex reports a 503 or unavailable model, set `CODEX_MODEL` in `.env` to a model your account or provider offers.
