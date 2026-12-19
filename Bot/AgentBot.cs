@@ -89,7 +89,7 @@ public sealed class AgentBot(
             await HandleMessageAsync(update.Message, ct);
     }
 
-    /// <summary>Handles a text message or menu button.</summary>
+    /// <summary>Handles a text, image, or menu button message.</summary>
     private async Task HandleMessageAsync(TelegramMessage message, CancellationToken ct)
     {
         if (message.From is null) return;
@@ -101,7 +101,20 @@ public sealed class AgentBot(
             return;
         }
 
+        (ImageSource? imageSource, string? imageError) = ImageInput.Describe(message);
+        if (imageError is not null)
+        {
+            await telegram.SendMessageAsync(chatId, imageError, ct: ct);
+            return;
+        }
+
         string? text = message.Text?.Trim();
+        if (imageSource is not null)
+        {
+            string caption = message.Caption?.Trim() ?? "";
+            if (await TryHandleImageAsync(chatId, imageSource, caption, ct)) return;
+            return;
+        }
         if (string.IsNullOrEmpty(text)) return;
 
         if (broker.TryHandleTextInput(message)) return;
@@ -134,6 +147,45 @@ public sealed class AgentBot(
         }
 
         _ = Task.Run(() => RunTurnAsync(chatId, runtime, text, announce: false));
+    }
+
+    /// <summary>Downloads an image attachment and starts a turn with it. Returns false when no turn was started.</summary>
+    private async Task<bool> TryHandleImageAsync(string chatId, ImageSource source, string caption, CancellationToken ct)
+    {
+        ChatState chat = store.ForChat(chatId);
+        if (chat.ActiveId is null || chat.Sessions.All(s => s.Id != chat.ActiveId))
+        {
+            await telegram.SendMessageAsync(chatId,
+                "No active session. Tap New to start one or Attach to resume a saved session, then resend the image.",
+                replyMarkup: MainKeyboard(), ct: ct);
+            return false;
+        }
+
+        SessionRuntime runtime = GetRuntime(chatId, chat.Sessions.First(s => s.Id == chat.ActiveId));
+        bool busy;
+        lock (runtime.Sync) busy = runtime.Busy;
+        if (busy)
+        {
+            await telegram.SendMessageAsync(chatId,
+                "Still working on the previous message. Wait for it to finish or tap Stop.", ct: ct);
+            return false;
+        }
+
+        ImageAttachment attachment;
+        try
+        {
+            attachment = await ImageInput.DownloadAsync(telegram, source, config.DataDir, ct);
+        }
+        catch (Exception ex)
+        {
+            Log.Error($"Image download failed: {ex.Message}");
+            await telegram.SendMessageAsync(chatId, $"Could not download the image: {ex.Message}", ct: ct);
+            return false;
+        }
+
+        string prompt = string.IsNullOrWhiteSpace(caption) ? ImageInput.DefaultPrompt : caption;
+        _ = Task.Run(() => RunTurnAsync(chatId, runtime, prompt, announce: false, attachment));
+        return true;
     }
 
     /// <summary>Runs the action for a main keyboard button.</summary>
@@ -748,11 +800,12 @@ public sealed class AgentBot(
     }
 
     /// <summary>Runs one prompt turn and streams it to Telegram.</summary>
-    private async Task RunTurnAsync(string chatId, SessionRuntime runtime, string prompt, bool announce)
+    private async Task RunTurnAsync(
+        string chatId, SessionRuntime runtime, string prompt, bool announce, ImageAttachment? image = null)
     {
         lock (runtime.Sync)
         {
-            if (runtime.Busy) return;
+            if (runtime.Busy) { ImageInput.Cleanup(image); return; }
             runtime.Busy = true;
             runtime.StopRequested = false;
         }
@@ -761,13 +814,15 @@ public sealed class AgentBot(
         ActivityFeed activity = new ActivityFeed(telegram, chatId);
         if (announce)
             streamer.Append($"Continuing from PC: {prompt}\n\n");
+        if (image is not null)
+            activity.Add($"🖼 image: {ShortName(image.FileName, 60)} · {image.SizeLabel}");
 
         try
         {
             if (runtime.Record.Engine == "claude")
-                await claude.SendAsync(runtime, prompt, streamer, activity, CancellationToken.None);
+                await claude.SendAsync(runtime, prompt, streamer, activity, image, CancellationToken.None);
             else
-                await codex.SendAsync(runtime, prompt, streamer, activity, CancellationToken.None);
+                await codex.SendAsync(runtime, prompt, streamer, activity, image, CancellationToken.None);
         }
         catch (Exception ex)
         {
@@ -775,6 +830,10 @@ public sealed class AgentBot(
             lock (runtime.Sync) runtime.Busy = false;
             await activity.FinishAsync();
             await streamer.FinishAsync();
+        }
+        finally
+        {
+            ImageInput.Cleanup(image);
         }
     }
 

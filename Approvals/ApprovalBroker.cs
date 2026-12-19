@@ -163,6 +163,7 @@ public sealed class ApprovalBroker(
     /// </summary>
     public bool TryHandleTextInput(TelegramMessage message)
     {
+        if (message.Photo is { Count: > 0 } || message.Document is not null) return false;
         string? text = message.Text?.Trim();
         if (message.From is null || string.IsNullOrEmpty(text)) return false;
         if (text.StartsWith('/')) return false;

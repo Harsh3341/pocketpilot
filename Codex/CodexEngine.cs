@@ -25,7 +25,8 @@ public sealed class CodexEngine(AppConfig config, ApprovalBroker broker) : IAsyn
 
     /// <summary>Starts a Codex turn for one prompt.</summary>
     public async Task SendAsync(
-        SessionRuntime session, string text, TelegramStreamer streamer, Telegram.ActivityFeed activity, CancellationToken ct)
+        SessionRuntime session, string text, TelegramStreamer streamer, Telegram.ActivityFeed activity,
+        ImageAttachment? image = null, CancellationToken ct = default)
     {
         CodexRpcClient rpc = await EnsureRpcAsync(ct);
         string threadId = await EnsureThreadAsync(session, rpc, ct);
@@ -33,13 +34,17 @@ public sealed class CodexEngine(AppConfig config, ApprovalBroker broker) : IAsyn
 
         try
         {
+            List<object> input = new List<object>
+            {
+                new { type = "text", text, text_elements = Array.Empty<object>() },
+            };
+            if (image is not null)
+                input.Add(new { type = "localImage", path = image.Path });
+
             JsonElement result = await rpc.RequestAsync("turn/start", new
             {
                 threadId,
-                input = new[]
-                {
-                    new { type = "text", text, text_elements = Array.Empty<object>() },
-                },
+                input,
             }, TimeSpan.FromSeconds(60), ct);
 
             if (result.ValueKind == JsonValueKind.Object &&
