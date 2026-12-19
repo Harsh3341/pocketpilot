@@ -115,7 +115,7 @@ sequenceDiagram
     Bot->>Engine: SendAsync(prompt)
     Engine->>Codex: thread/start or thread/resume<br/>(approvalPolicy=on-request, sandbox=workspace-write)
     Engine->>Codex: turn/start {threadId, input}
-    Codex-->>Engine: item/commandExecution/requestApproval<br/>or fileChange / permissions request
+    Codex-->>Engine: item/commandExecution/requestApproval<br/>fileChange / permissions / requestUserInput
     Engine->>Broker: RequestAsync(source=codex, tool, input)
     Broker->>User: approval message with Approve / Deny buttons
     User->>Bot: callback a:id or d:id
