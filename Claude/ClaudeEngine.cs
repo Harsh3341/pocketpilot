@@ -67,7 +67,8 @@ public sealed class ClaudeEngine(AppConfig config, string settingsPath)
 {
     /// <summary>Runs one prompt through the Claude CLI and streams the result.</summary>
     public async Task SendAsync(
-        SessionRuntime session, string prompt, TelegramStreamer streamer, ActivityFeed activity, CancellationToken ct)
+        SessionRuntime session, string prompt, TelegramStreamer streamer, ActivityFeed activity,
+        ImageAttachment? image = null, CancellationToken ct = default)
     {
         ProcessStartInfo psi = new ProcessStartInfo
         {
@@ -75,12 +76,21 @@ public sealed class ClaudeEngine(AppConfig config, string settingsPath)
             WorkingDirectory = session.Record.Cwd,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
-            RedirectStandardInput = false,
+            RedirectStandardInput = image is not null,
             UseShellExecute = false,
             CreateNoWindow = true,
         };
-        psi.ArgumentList.Add("-p");
-        psi.ArgumentList.Add(prompt);
+        if (image is null)
+        {
+            psi.ArgumentList.Add("-p");
+            psi.ArgumentList.Add(prompt);
+        }
+        else
+        {
+            psi.ArgumentList.Add("-p");
+            psi.ArgumentList.Add("--input-format");
+            psi.ArgumentList.Add("stream-json");
+        }
         psi.ArgumentList.Add("--output-format");
         psi.ArgumentList.Add("stream-json");
         psi.ArgumentList.Add("--verbose");
@@ -107,6 +117,32 @@ public sealed class ClaudeEngine(AppConfig config, string settingsPath)
         {
             if (!process.Start())
                 throw new InvalidOperationException("Could not start the Claude CLI.");
+
+            if (image is not null)
+            {
+                string base64 = Convert.ToBase64String(await File.ReadAllBytesAsync(image.Path, ct));
+                string line = JsonSerializer.Serialize(new
+                {
+                    type = "user",
+                    message = new
+                    {
+                        role = "user",
+                        content = new object[]
+                        {
+                            new { type = "text", text = prompt },
+                            new
+                            {
+                                type = "image",
+                                source = new { type = "base64", media_type = image.MediaType, data = base64 },
+                            },
+                        },
+                    },
+                    parent_tool_use_id = (string?)null,
+                });
+                await process.StandardInput.WriteLineAsync(line);
+                await process.StandardInput.FlushAsync();
+                process.StandardInput.Close();
+            }
 
             using CancellationTokenRegistration registration = ct.Register(() =>
             {
