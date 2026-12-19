@@ -55,6 +55,18 @@ public static class ApprovalServer
             ApprovalRequest request = new ApprovalRequest(
                 payload.Source, payload.Cwd, payload.ToolName, payload.ToolInput, payload.SessionLabel);
 
+            if (string.Equals(payload.ToolName, "AskUserQuestion", StringComparison.Ordinal))
+            {
+                QuestionOutcome? outcome = await broker.AskQuestionsAsync(request, http.RequestAborted);
+                return Results.Json(outcome is null
+                    ? new { behavior = "deny", message = "Question was not answered in Telegram." }
+                    : new
+                    {
+                        behavior = "answer",
+                        answers = outcome.Answers.Select(a => new { question = a.Question, answer = a.Answer }).ToArray(),
+                    });
+            }
+
             ApprovalDecision decision = await broker.RequestAsync(request, http.RequestAborted);
             return Results.Json(new { decision = decision == ApprovalDecision.Allow ? "allow" : "deny" });
         });
