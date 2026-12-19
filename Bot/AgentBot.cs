@@ -78,7 +78,8 @@ public sealed class AgentBot(
     {
         if (update.CallbackQuery is { } query)
         {
-            if (query.Data is { } data && (data.StartsWith("a:") || data.StartsWith("d:")))
+            if (query.Data is { } data && (data.StartsWith("a:") || data.StartsWith("d:") ||
+                data.StartsWith("q:") || data.StartsWith("qd:") || data.StartsWith("qs:") || data.StartsWith("qt:")))
                 await broker.HandleCallbackAsync(query);
             else
                 await HandleUiCallbackAsync(query, ct);
@@ -102,6 +103,8 @@ public sealed class AgentBot(
 
         string? text = message.Text?.Trim();
         if (string.IsNullOrEmpty(text)) return;
+
+        if (broker.TryHandleTextInput(message)) return;
 
         if (await TryHandleMainButtonAsync(chatId, text, ct)) return;
 
