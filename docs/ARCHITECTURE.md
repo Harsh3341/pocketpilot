@@ -83,7 +83,7 @@ sequenceDiagram
     Bot->>Engine: SendAsync(prompt)
     Engine->>Claude: spawn claude -p prompt --output-format stream-json --settings claude-settings.json [--resume id]
     Claude->>Hook: PermissionRequest hook (stdin JSON)
-    Note over Hook: AskUserQuestion is denied locally<br/>(no buttons for structured questions)
+    Note over Hook: AskUserQuestion is routed to the broker,<br/>answered with option buttons or typed text
     Hook->>Server: POST /approval {cwd, tool_name, tool_input, session_id}
     Server->>Broker: RequestAsync(request)
     Broker->>User: approval message with Approve / Deny buttons
