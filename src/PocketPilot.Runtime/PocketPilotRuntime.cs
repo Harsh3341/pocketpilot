@@ -92,6 +92,12 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
             Log.Info($"Recovered runtime state: {interruptedTurns} interrupted turn(s), {cancelledDecisions} cancelled decision(s).");
 
         LegacyJsonMigrator.MigrateIfNeeded(config.DataDir, _store);
+
+        if (!config.HasExplicitAllowedRoots)
+        {
+            foreach (WorkspaceDto ws in _store.ListWorkspaces())
+                _config.AddAllowedRoot(ws.RootPath);
+        }
     }
 
     public void RegisterChannelName(string name)

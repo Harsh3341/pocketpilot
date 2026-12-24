@@ -40,6 +40,9 @@ public sealed class WorkspaceService(AppConfig config, SqliteSessionStore store)
 
     public Task<WorkspaceDto> EnsureWorkspaceAsync(string path, CancellationToken ct = default)
     {
+        if (!config.HasExplicitAllowedRoots)
+            config.AddAllowedRoot(path);
+
         string resolved = config.ResolveProjectPath(path);
         return Task.FromResult(store.EnsureWorkspace(resolved));
     }

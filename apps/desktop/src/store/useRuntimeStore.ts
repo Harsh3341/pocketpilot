@@ -177,6 +177,7 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => ({
 
   createSession: async (provider, cwd, title) => {
     try {
+      await bridge().call<WorkspaceDto>('workspaces.ensure', { path: cwd });
       const session = await bridge().call<SessionDto>('sessions.create', {
         provider,
         cwd,

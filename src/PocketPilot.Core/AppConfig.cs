@@ -32,12 +32,34 @@ public sealed record AcpProviderConfig(
 /// <summary>Application settings loaded from environment variables and optional .env file.</summary>
 public sealed class AppConfig
 {
+    private readonly object _rootsLock = new();
+    private List<string> _allowedRoots = new();
+
     public TelegramConfig? Telegram { get; init; }
     public DiscordConfig? Discord { get; init; }
     public SlackConfig? Slack { get; init; }
     public IReadOnlyList<AcpProviderConfig> AcpProviders { get; init; } = Array.Empty<AcpProviderConfig>();
     public bool AwayModeDefault { get; init; }
-    public required IReadOnlyList<string> AllowedRoots { get; init; }
+    public bool HasExplicitAllowedRoots { get; init; } = true;
+    public required IReadOnlyList<string> AllowedRoots
+    {
+        get
+        {
+            lock (_rootsLock) return _allowedRoots.ToArray();
+        }
+        init
+        {
+            lock (_rootsLock)
+            {
+                _allowedRoots = value
+                    .Where(static r => !string.IsNullOrWhiteSpace(r))
+                    .Select(ExpandHome)
+                    .Select(Path.GetFullPath)
+                    .Distinct(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal)
+                    .ToList();
+            }
+        }
+    }
     public int ApprovalPort { get; init; } = 8787;
     public int ApprovalTimeoutSec { get; init; } = 1800;
     public string ClaudeBin { get; init; } = "claude";
@@ -67,14 +89,15 @@ public sealed class AppConfig
         string dataDir = Path.GetFullPath(ExpandHome(Environment.GetEnvironmentVariable("AGENT_REMOTE_DATA") ?? ".data"));
 
         string? rootsRaw = Environment.GetEnvironmentVariable("ALLOWED_ROOTS");
+        bool hasExplicitAllowedRoots = !string.IsNullOrWhiteSpace(rootsRaw);
         List<string> roots;
-        if (string.IsNullOrWhiteSpace(rootsRaw))
+        if (!hasExplicitAllowedRoots)
         {
             roots = new List<string> { Path.GetFullPath(Directory.GetCurrentDirectory()) };
         }
         else
         {
-            roots = rootsRaw
+            roots = rootsRaw!
                 .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                 .Select(ExpandHome)
                 .Select(Path.GetFullPath)
@@ -94,6 +117,7 @@ public sealed class AppConfig
             Slack = slack,
             AcpProviders = acpProviders,
             AwayModeDefault = awayModeDefault,
+            HasExplicitAllowedRoots = hasExplicitAllowedRoots,
             AllowedRoots = roots,
             ApprovalPort = ParseInt("APPROVAL_PORT", 8787, 1, 65535),
             ApprovalTimeoutSec = ParseInt("APPROVAL_TIMEOUT_SEC", 1800, 10, 86400),
@@ -143,6 +167,30 @@ public sealed class AppConfig
             $"Path is outside ALLOWED_ROOTS ({string.Join(", ", AllowedRoots)}): {full}");
     }
 
+    /// <summary>
+    /// Adds a directory to the allowed roots list at runtime (used when the local user
+    /// opens a project folder in the Desktop IDE without an explicit ALLOWED_ROOTS restriction).
+    /// </summary>
+    public bool AddAllowedRoot(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        string full;
+        try { full = Path.GetFullPath(ExpandHome(path.Trim().Trim('"'))); }
+        catch { return false; }
+
+        if (!Directory.Exists(full)) return false;
+
+        StringComparison comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        lock (_rootsLock)
+        {
+            if (IsPathAllowedLocked(full, comparison))
+                return false;
+
+            _allowedRoots.Add(full);
+            return true;
+        }
+    }
+
     /// <summary>Checks whether a path is inside one of the allowed roots.</summary>
     public bool IsPathAllowed(string path)
     {
@@ -152,7 +200,13 @@ public sealed class AppConfig
         catch { return false; }
 
         StringComparison comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        foreach (string root in AllowedRoots)
+        lock (_rootsLock)
+            return IsPathAllowedLocked(full, comparison);
+    }
+
+    private bool IsPathAllowedLocked(string full, StringComparison comparison)
+    {
+        foreach (string root in _allowedRoots)
         {
             string trimmed = root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
             if (string.Equals(full, trimmed, comparison) ||

@@ -1,4 +1,6 @@
 using PocketPilot.Core;
+using PocketPilot.Runtime;
+using PocketPilot.Runtime.Persistence;
 using Xunit;
 
 namespace PocketPilot.Runtime.Tests;
@@ -22,11 +24,80 @@ public sealed class AppConfigTests
 
             Assert.Null(config.Telegram);
             Assert.NotEmpty(config.AllowedRoots);
+            Assert.False(config.HasExplicitAllowedRoots);
             Assert.NotEmpty(config.IpcEndpoint);
         }
         finally
         {
             RestoreEnv(prev);
+        }
+    }
+
+    [Fact]
+    public async Task EnsureWorkspace_AutoTrustsDirectory_WhenAllowedRootsNotExplicit()
+    {
+        string tempBase = Path.Combine(Path.GetTempPath(), $"pp-roots-{Guid.NewGuid():N}");
+        string initialRoot = Path.Combine(tempBase, "home");
+        string externalProject = Path.Combine(tempBase, "other-drive-project");
+        string dataDir = Path.Combine(tempBase, "data");
+        Directory.CreateDirectory(initialRoot);
+        Directory.CreateDirectory(externalProject);
+        Directory.CreateDirectory(dataDir);
+
+        try
+        {
+            AppConfig config = new()
+            {
+                AllowedRoots = [initialRoot],
+                HasExplicitAllowedRoots = false,
+                DataDir = dataDir,
+            };
+
+            using SqliteSessionStore store = new(dataDir);
+            WorkspaceService service = new(config, store);
+
+            Assert.False(config.IsPathAllowed(externalProject));
+
+            var ws = await service.EnsureWorkspaceAsync(externalProject);
+            Assert.Equal(Path.GetFullPath(externalProject), ws.RootPath);
+            Assert.True(config.IsPathAllowed(externalProject));
+            Assert.Equal(Path.GetFullPath(externalProject), config.ResolveProjectPath(externalProject));
+        }
+        finally
+        {
+            try { Directory.Delete(tempBase, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task EnsureWorkspace_RejectsOutsidePath_WhenAllowedRootsExplicit()
+    {
+        string tempBase = Path.Combine(Path.GetTempPath(), $"pp-roots-strict-{Guid.NewGuid():N}");
+        string allowedRoot = Path.Combine(tempBase, "allowed");
+        string outsideProject = Path.Combine(tempBase, "outside");
+        string dataDir = Path.Combine(tempBase, "data");
+        Directory.CreateDirectory(allowedRoot);
+        Directory.CreateDirectory(outsideProject);
+        Directory.CreateDirectory(dataDir);
+
+        try
+        {
+            AppConfig config = new()
+            {
+                AllowedRoots = [allowedRoot],
+                HasExplicitAllowedRoots = true,
+                DataDir = dataDir,
+            };
+
+            using SqliteSessionStore store = new(dataDir);
+            WorkspaceService service = new(config, store);
+
+            await Assert.ThrowsAsync<ConfigException>(() => service.EnsureWorkspaceAsync(outsideProject));
+            Assert.False(config.IsPathAllowed(outsideProject));
+        }
+        finally
+        {
+            try { Directory.Delete(tempBase, recursive: true); } catch { }
         }
     }
 

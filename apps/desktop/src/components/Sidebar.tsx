@@ -37,8 +37,8 @@ export function Sidebar() {
   const handleOpenFolder = async () => {
     const folder = await window.pocketpilot?.pickFolder();
     if (!folder) return;
-    await ensureWorkspace(folder);
-    setShowNewTaskModal(true);
+    const ws = await ensureWorkspace(folder);
+    if (ws) setShowNewTaskModal(true);
   };
 
   return (
