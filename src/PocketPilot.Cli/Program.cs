@@ -1,4 +1,6 @@
 using Microsoft.AspNetCore.Builder;
+using PocketPilot.Channels.Discord;
+using PocketPilot.Channels.Slack;
 using PocketPilot.Channels.Telegram;
 using PocketPilot.Contracts;
 using PocketPilot.Core;
@@ -38,6 +40,8 @@ public static class Program
                         return await ResolveApprovalCommandAsync(args, ApprovalDecision.Allow);
                     case "deny":
                         return await ResolveApprovalCommandAsync(args, ApprovalDecision.Deny);
+                    case "away":
+                        return await AwayCommandAsync(args);
                 }
             }
 
@@ -101,9 +105,21 @@ public static class Program
             channels.Add(telegram);
             await telegram.StartAsync(cts.Token);
         }
-        else
+        if (config.Discord is not null)
         {
-            Log.Info("Telegram not configured — running in local-only mode.");
+            DiscordChannelAdapter discord = new(runtime, config.Discord);
+            channels.Add(discord);
+            await discord.StartAsync(cts.Token);
+        }
+        if (config.Slack is not null)
+        {
+            SlackChannelAdapter slack = new(runtime, config.Slack);
+            channels.Add(slack);
+            await slack.StartAsync(cts.Token);
+        }
+        if (channels.Count == 0)
+        {
+            Log.Info("No remote messaging channels configured — running in local-only mode.");
         }
 
         try
@@ -143,6 +159,7 @@ public static class Program
             Console.WriteLine($"IPC: {config.IpcEndpoint}");
             Console.WriteLine($"Providers: {string.Join(", ", status.Providers)}");
             Console.WriteLine($"Channels: {(status.Channels.Count == 0 ? "(none)" : string.Join(", ", status.Channels))}");
+            Console.WriteLine($"Away Mode: {(status.AwayModeEnabled ? "ON" : "OFF")}");
             Console.WriteLine($"Workspaces: {status.WorkspaceCount} | Sessions: {status.SessionCount} | Active turns: {status.ActiveTurnCount} | Pending decisions: {status.PendingDecisionCount}");
 
             if (sessions.Count > 0)
@@ -180,6 +197,50 @@ public static class Program
         DecisionResolutionResult result = await client.ResolveApprovalAsync(args[1].Trim(), decision, "CLI");
         Console.WriteLine($"{result.Status}: {result.Message}");
         return result.Status == DecisionResolutionStatus.Resolved ? 0 : 1;
+    }
+
+    private static async Task<int> AwayCommandAsync(string[] args)
+    {
+        AppConfig config = AppConfig.Load(args);
+        await using RuntimeIpcClient client = new(config.IpcEndpoint);
+        try
+        {
+            if (args.Length < 2)
+            {
+                AwaySummaryDto summary = await client.GetAwaySummaryAsync();
+                Console.WriteLine($"Away Mode: {(summary.AwayModeEnabled ? "ON" : "OFF")}");
+                if (summary.Since is not null)
+                    Console.WriteLine($"Since: {summary.Since:O}");
+                Console.WriteLine($"Queued summary items: {summary.Items.Count}");
+                foreach (AwaySummaryItemDto item in summary.Items)
+                    Console.WriteLine($"  [{item.Timestamp:HH:mm:ss}] ({item.Kind}) {item.SessionLabel ?? "-"}: {item.Summary}");
+                return 0;
+            }
+
+            string arg = args[1].Trim().ToLowerInvariant();
+            if (arg is "clear" or "reset")
+            {
+                AwaySummaryDto cleared = await client.GetAwaySummaryAsync(clear: true);
+                Console.WriteLine($"Cleared {cleared.Items.Count} away summary item(s).");
+                return 0;
+            }
+
+            bool enable = arg is "on" or "true" or "1";
+            if (!enable && arg is not ("off" or "false" or "0"))
+            {
+                Console.Error.WriteLine("Usage: PocketPilot away [on|off|clear]");
+                return 2;
+            }
+
+            AwayModeStateDto state = await client.SetAwayModeAsync(enable);
+            Console.WriteLine($"Away Mode is now {(state.Enabled ? "ON" : "OFF")} ({state.QueuedSummaryCount} queued summary item(s)).");
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"Could not reach PocketPilot runtime at {config.IpcEndpoint}: {ex.Message}");
+            return 1;
+        }
     }
 
     private static async Task<int> PairAsync()
