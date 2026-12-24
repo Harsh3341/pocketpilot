@@ -13,10 +13,18 @@ import {
 } from 'lucide-react';
 import { useRuntimeStore } from '../store/useRuntimeStore';
 
+interface ShellProfile {
+  id: string;
+  label: string;
+  shell: string;
+  kind: string;
+}
+
 interface TerminalTab {
   id: string;
   label: string;
   cwd: string;
+  profileId?: string;
 }
 
 export function TerminalPanel() {
@@ -27,8 +35,11 @@ export function TerminalPanel() {
   const [collapsed, setCollapsed] = useState(false);
   const [panelHeight, setPanelHeight] = useState(210);
   const [activeBottomTab, setActiveBottomTab] = useState<'terminal' | 'activity'>('terminal');
+  const [profiles, setProfiles] = useState<ShellProfile[]>([]);
+  const [defaultProfileId, setDefaultProfileId] = useState<string | undefined>(undefined);
+  const [showProfileMenu, setShowProfileMenu] = useState(false);
   const [tabs, setTabs] = useState<TerminalTab[]>([
-    { id: 'terminal-1', label: 'Terminal 1', cwd: '' },
+    { id: 'terminal-1', label: 'PowerShell', cwd: '' },
   ]);
   const [activeTerminalId, setActiveTerminalId] = useState('terminal-1');
   const [restartCounter, setRestartCounter] = useState(0);
@@ -39,6 +50,26 @@ export function TerminalPanel() {
   const fitRef = useRef<FitAddon | null>(null);
 
   const activeTabObj = tabs.find((t) => t.id === activeTerminalId) ?? tabs[0];
+
+  useEffect(() => {
+    const api = window.pocketpilot?.terminal as
+      | (typeof window.pocketpilot extends { terminal: infer T } ? T : never)
+      | undefined;
+    if (!api || typeof (api as { listProfiles?: () => Promise<ShellProfile[]> }).listProfiles !== 'function') return;
+    void (api as { listProfiles: () => Promise<ShellProfile[]> }).listProfiles().then((list) => {
+      if (list.length > 0) {
+        setProfiles(list);
+        setDefaultProfileId((prev) => prev ?? list[0].id);
+        setTabs((prev) =>
+          prev.map((t, idx) =>
+            idx === 0 && !t.profileId
+              ? { ...t, profileId: list[0].id, label: list[0].label }
+              : t,
+          ),
+        );
+      }
+    });
+  }, []);
 
   useEffect(() => {
     if (collapsed || activeBottomTab !== 'terminal' || !containerRef.current || !activeTabObj) return;
@@ -66,8 +97,14 @@ export function TerminalPanel() {
     const api = window.pocketpilot?.terminal;
     if (api) {
       const targetCwd = activeTabObj.cwd || defaultCwd;
-      void api.create(activeTabObj.id, targetCwd).then((res) => {
-        if (res && 'scrollback' in res && typeof res.scrollback === 'string' && res.scrollback.length > 0) {
+      const createFn = api.create as (
+        id: string,
+        cwd: string,
+        profileId?: string,
+      ) => Promise<{ id: string; cwd: string; profileLabel?: string; scrollback?: string }>;
+
+      void createFn(activeTabObj.id, targetCwd, activeTabObj.profileId ?? defaultProfileId).then((res) => {
+        if (res?.scrollback && res.scrollback.length > 0) {
           term.write(res.scrollback);
         }
       });
@@ -108,17 +145,23 @@ export function TerminalPanel() {
     }
   }, [panelHeight, collapsed, activeBottomTab]);
 
-  const handleNewTerminal = () => {
+  const handleNewTerminal = (profile?: ShellProfile) => {
+    const chosen =
+      profile ??
+      profiles.find((p) => p.id === defaultProfileId) ??
+      profiles[0];
     const num = nextNumRef.current++;
     const newTab: TerminalTab = {
       id: `terminal-${num}`,
-      label: `Terminal ${num}`,
+      label: chosen ? chosen.label : `Terminal ${num}`,
       cwd: defaultCwd,
+      profileId: chosen?.id,
     };
     setTabs((prev) => [...prev, newTab]);
     setActiveTerminalId(newTab.id);
     setActiveBottomTab('terminal');
     setCollapsed(false);
+    setShowProfileMenu(false);
   };
 
   const handleCloseTerminal = (id: string) => {
@@ -126,8 +169,14 @@ export function TerminalPanel() {
     setTabs((prev) => {
       const next = prev.filter((t) => t.id !== id);
       if (next.length === 0) {
+        const chosen = profiles.find((p) => p.id === defaultProfileId) ?? profiles[0];
         const num = nextNumRef.current++;
-        const replacement = { id: `terminal-${num}`, label: `Terminal ${num}`, cwd: defaultCwd };
+        const replacement: TerminalTab = {
+          id: `terminal-${num}`,
+          label: chosen ? chosen.label : `Terminal ${num}`,
+          cwd: defaultCwd,
+          profileId: chosen?.id,
+        };
         setActiveTerminalId(replacement.id);
         return [replacement];
       }
@@ -172,7 +221,7 @@ export function TerminalPanel() {
   return (
     <section
       style={collapsed ? undefined : { height: `${panelHeight}px` }}
-      className={`flex flex-col border-t border-zinc-800 bg-zinc-950 ${
+      className={`relative flex flex-col border-t border-zinc-800 bg-zinc-950 ${
         collapsed ? 'h-8' : ''
       }`}
     >
@@ -191,7 +240,7 @@ export function TerminalPanel() {
             return (
               <div
                 key={tab.id}
-                className={`group inline-flex items-center gap-1 rounded px-2 py-0.5 text-xs ${
+                className={`group inline-flex items-center gap-1 rounded px-2 py-0.5 text-xs shrink-0 ${
                   isActive
                     ? 'bg-zinc-800 text-zinc-100'
                     : 'text-zinc-400 hover:text-zinc-200'
@@ -221,20 +270,30 @@ export function TerminalPanel() {
             );
           })}
 
-          <button
-            onClick={handleNewTerminal}
-            title="New terminal tab"
-            className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
-          >
-            <Plus className="h-3.5 w-3.5" />
-          </button>
+          {/* VS Code-style + and Shell Profile picker */}
+          <div className="inline-flex items-center rounded border border-zinc-800 bg-zinc-900/70">
+            <button
+              onClick={() => handleNewTerminal()}
+              title="New terminal (default shell)"
+              className="px-1.5 py-0.5 text-zinc-300 hover:bg-zinc-800 hover:text-zinc-100 rounded-l"
+            >
+              <Plus className="h-3 w-3" />
+            </button>
+            <button
+              onClick={() => setShowProfileMenu((v) => !v)}
+              title="Launch specific shell profile (PowerShell, CMD, Git Bash, WSL...)"
+              className="border-l border-zinc-800 px-1 py-0.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100 rounded-r"
+            >
+              <ChevronDown className="h-3 w-3" />
+            </button>
+          </div>
 
           <button
             onClick={() => {
               setActiveBottomTab('activity');
               setCollapsed(false);
             }}
-            className={`ml-1 inline-flex items-center gap-1.5 rounded px-2 py-0.5 text-xs ${
+            className={`ml-1 inline-flex items-center gap-1.5 rounded px-2 py-0.5 text-xs shrink-0 ${
               activeBottomTab === 'activity' && !collapsed
                 ? 'bg-zinc-800 text-zinc-100'
                 : 'text-zinc-400 hover:text-zinc-200'
@@ -273,6 +332,46 @@ export function TerminalPanel() {
           </button>
         </div>
       </div>
+
+      {showProfileMenu && (
+        <div className="absolute left-3 bottom-full mb-1 z-40 w-56 rounded-lg border border-zinc-700 bg-zinc-950 p-1 shadow-2xl">
+          <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+            Select Shell Profile
+          </div>
+          {profiles.length === 0 ? (
+            <div className="px-2 py-1.5 text-xs text-zinc-500">Loading shells…</div>
+          ) : (
+            profiles.map((p) => (
+              <div
+                key={p.id}
+                className="flex items-center justify-between rounded hover:bg-zinc-900"
+              >
+                <button
+                  onClick={() => handleNewTerminal(p)}
+                  className="flex flex-1 items-center gap-2 px-2 py-1.5 text-left text-xs text-zinc-200"
+                >
+                  <TerminalIcon className="h-3 w-3 text-indigo-400" />
+                  <span>{p.label}</span>
+                </button>
+                <button
+                  onClick={() => {
+                    setDefaultProfileId(p.id);
+                    setShowProfileMenu(false);
+                  }}
+                  title="Set as default shell"
+                  className={`mr-1 rounded px-1.5 py-0.5 text-[10px] ${
+                    defaultProfileId === p.id
+                      ? 'bg-indigo-600/30 text-indigo-300'
+                      : 'text-zinc-500 hover:bg-zinc-800 hover:text-zinc-300'
+                  }`}
+                >
+                  {defaultProfileId === p.id ? 'Default' : 'Set default'}
+                </button>
+              </div>
+            ))
+          )}
+        </div>
+      )}
 
       {!collapsed && (
         <div className="flex-1 overflow-hidden">

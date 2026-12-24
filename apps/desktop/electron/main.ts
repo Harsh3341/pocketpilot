@@ -122,8 +122,12 @@ function registerIpcHandlers(): void {
     return result.canceled || result.filePaths.length === 0 ? null : result.filePaths[0];
   });
 
-  ipcMain.handle('terminal:create', (_event, id: string, cwd: string) => {
-    return terminalManager.create(id, cwd);
+  ipcMain.handle('terminal:profiles', () => {
+    return terminalManager.listProfiles();
+  });
+
+  ipcMain.handle('terminal:create', (_event, id: string, cwd: string, profileId?: string) => {
+    return terminalManager.create(id, cwd, profileId);
   });
 
   ipcMain.handle('terminal:write', (_event, id: string, data: string) => {

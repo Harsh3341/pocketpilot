@@ -1,9 +1,20 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import path from 'node:path';
+
+export interface ShellProfile {
+  id: string;
+  label: string;
+  shell: string;
+  args: string[];
+  kind: 'powershell' | 'cmd' | 'posix';
+}
 
 interface TerminalSession {
   id: string;
   cwd: string;
+  profile: ShellProfile;
   proc: ChildProcessWithoutNullStreams;
   lineBuffer: string;
   cursor: number;
@@ -14,29 +25,150 @@ interface TerminalSession {
 
 const MAX_SCROLLBACK = 64 * 1024;
 
+function findExecutable(candidates: string[]): string | null {
+  const pathEnv = process.env.PATH || '';
+  const dirs = pathEnv.split(path.delimiter).filter(Boolean);
+
+  for (const candidate of candidates) {
+    if (path.isAbsolute(candidate)) {
+      if (fs.existsSync(candidate)) return candidate;
+      continue;
+    }
+    for (const dir of dirs) {
+      const full = path.join(dir, candidate);
+      if (fs.existsSync(full)) return full;
+    }
+  }
+  return null;
+}
+
 /**
  * Hosts interactive shell processes in Electron's main process so
  * terminals stay alive when the IDE window hides to the system tray.
- * Provides full VT100 line-editing, backspace, history, clear/cls, and
- * newline normalization over standard stdio pipes without native PTY addons.
+ * Supports VS Code-style selectable shell profiles and full VT100 line-editing.
  */
 export class TerminalManager extends EventEmitter {
   private sessions = new Map<string, TerminalSession>();
 
-  create(id: string, cwd: string): { id: string; cwd: string; scrollback?: string } {
-    const existing = this.sessions.get(id);
-    if (existing && !existing.proc.killed) {
-      return { id: existing.id, cwd: existing.cwd, scrollback: existing.scrollback };
+  listProfiles(): ShellProfile[] {
+    const profiles: ShellProfile[] = [];
+
+    if (process.platform === 'win32') {
+      profiles.push({
+        id: 'powershell',
+        label: 'Windows PowerShell',
+        shell: 'powershell.exe',
+        args: ['-NoLogo', '-NoExit', '-Command', '-'],
+        kind: 'powershell',
+      });
+
+      const pwsh = findExecutable([
+        'pwsh.exe',
+        'C:\\Program Files\\PowerShell\\7\\pwsh.exe',
+        'C:\\Program Files (x86)\\PowerShell\\7\\pwsh.exe',
+      ]);
+      if (pwsh) {
+        profiles.push({
+          id: 'pwsh',
+          label: 'PowerShell 7',
+          shell: pwsh,
+          args: ['-NoLogo', '-NoExit', '-Command', '-'],
+          kind: 'powershell',
+        });
+      }
+
+      profiles.push({
+        id: 'cmd',
+        label: 'Command Prompt',
+        shell: process.env.ComSpec || 'cmd.exe',
+        args: ['/Q', '/K'],
+        kind: 'cmd',
+      });
+
+      const gitBash = findExecutable([
+        'C:\\Program Files\\Git\\bin\\bash.exe',
+        'C:\\Program Files\\Git\\usr\\bin\\bash.exe',
+        'C:\\Program Files (x86)\\Git\\bin\\bash.exe',
+        'bash.exe',
+      ]);
+      if (gitBash) {
+        profiles.push({
+          id: 'git-bash',
+          label: 'Git Bash',
+          shell: gitBash,
+          args: ['--login', '-i'],
+          kind: 'posix',
+        });
+      }
+
+      const wsl = findExecutable([
+        'wsl.exe',
+        'C:\\Windows\\System32\\wsl.exe',
+      ]);
+      if (wsl) {
+        profiles.push({
+          id: 'wsl',
+          label: 'WSL',
+          shell: wsl,
+          args: [],
+          kind: 'posix',
+        });
+      }
+    } else {
+      const defaultShell = process.env.SHELL || '/bin/bash';
+      profiles.push({
+        id: 'default',
+        label: path.basename(defaultShell),
+        shell: defaultShell,
+        args: ['-i'],
+        kind: 'posix',
+      });
+
+      for (const candidate of [
+        { id: 'zsh', label: 'Zsh', bins: ['/bin/zsh', '/usr/bin/zsh', 'zsh'] },
+        { id: 'bash', label: 'Bash', bins: ['/bin/bash', '/usr/bin/bash', 'bash'] },
+        { id: 'fish', label: 'Fish', bins: ['/usr/bin/fish', '/opt/homebrew/bin/fish', 'fish'] },
+        { id: 'pwsh', label: 'PowerShell', bins: ['pwsh'] },
+      ]) {
+        const found = findExecutable(candidate.bins);
+        if (found && found !== defaultShell) {
+          profiles.push({
+            id: candidate.id,
+            label: candidate.label,
+            shell: found,
+            args: candidate.id === 'pwsh' ? ['-NoLogo', '-NoExit', '-Command', '-'] : ['-i'],
+            kind: candidate.id === 'pwsh' ? 'powershell' : 'posix',
+          });
+        }
+      }
     }
 
-    const resolvedCwd = cwd || process.cwd();
-    const isWin = process.platform === 'win32';
-    const shell = isWin ? 'powershell.exe' : process.env.SHELL || '/bin/bash';
-    const args = isWin
-      ? ['-NoLogo', '-NoExit', '-Command', '-']
-      : ['-i'];
+    return profiles;
+  }
 
-    const proc = spawn(shell, args, {
+  create(
+    id: string,
+    cwd: string,
+    profileId?: string,
+  ): { id: string; cwd: string; profileId: string; profileLabel: string; scrollback?: string } {
+    const existing = this.sessions.get(id);
+    if (existing && !existing.proc.killed) {
+      return {
+        id: existing.id,
+        cwd: existing.cwd,
+        profileId: existing.profile.id,
+        profileLabel: existing.profile.label,
+        scrollback: existing.scrollback,
+      };
+    }
+
+    const profiles = this.listProfiles();
+    const profile =
+      (profileId ? profiles.find((p) => p.id === profileId) : undefined) ??
+      profiles[0];
+
+    const resolvedCwd = cwd || process.cwd();
+    const proc = spawn(profile.shell, profile.args, {
       cwd: resolvedCwd,
       env: { ...process.env, TERM: 'xterm-256color' },
       windowsHide: true,
@@ -45,6 +177,7 @@ export class TerminalManager extends EventEmitter {
     const session: TerminalSession = {
       id,
       cwd: resolvedCwd,
+      profile,
       proc,
       lineBuffer: '',
       cursor: 0,
@@ -72,31 +205,32 @@ export class TerminalManager extends EventEmitter {
       this.emit('exit', { id, code });
     });
 
-    if (isWin) {
-      // Emit an initial prompt cleanly since `-Command -` does not print one automatically.
+    if (profile.kind === 'powershell' || profile.kind === 'cmd') {
       this.emitPrompt(session);
     }
 
-    return { id, cwd: resolvedCwd, scrollback: session.scrollback };
+    return {
+      id,
+      cwd: resolvedCwd,
+      profileId: profile.id,
+      profileLabel: profile.label,
+      scrollback: session.scrollback,
+    };
   }
 
   write(id: string, data: string): void {
     const session = this.sessions.get(id);
     if (!session || session.proc.killed) return;
 
-    // Handle multi-byte ANSI escape sequences first
     if (data === '\x1b[A') {
-      // Up arrow -> previous history
       this.navigateHistory(session, -1);
       return;
     }
     if (data === '\x1b[B') {
-      // Down arrow -> next history
       this.navigateHistory(session, 1);
       return;
     }
     if (data === '\x1b[D') {
-      // Left arrow
       if (session.cursor > 0) {
         session.cursor--;
         this.emitRaw(session, '\x1b[D');
@@ -104,7 +238,6 @@ export class TerminalManager extends EventEmitter {
       return;
     }
     if (data === '\x1b[C') {
-      // Right arrow
       if (session.cursor < session.lineBuffer.length) {
         session.cursor++;
         this.emitRaw(session, '\x1b[C');
@@ -112,7 +245,6 @@ export class TerminalManager extends EventEmitter {
       return;
     }
     if (data === '\x1b[3~') {
-      // Delete key
       if (session.cursor < session.lineBuffer.length) {
         const before = session.lineBuffer.slice(0, session.cursor);
         const after = session.lineBuffer.slice(session.cursor + 1);
@@ -122,7 +254,6 @@ export class TerminalManager extends EventEmitter {
       return;
     }
     if (data === '\x1b[H' || data === '\x01') {
-      // Home / Ctrl+A
       if (session.cursor > 0) {
         this.emitRaw(session, `\x1b[${session.cursor}D`);
         session.cursor = 0;
@@ -130,7 +261,6 @@ export class TerminalManager extends EventEmitter {
       return;
     }
     if (data === '\x1b[F' || data === '\x05') {
-      // End / Ctrl+E
       const delta = session.lineBuffer.length - session.cursor;
       if (delta > 0) {
         this.emitRaw(session, `\x1b[${delta}C`);
@@ -139,14 +269,12 @@ export class TerminalManager extends EventEmitter {
       return;
     }
 
-    // Ignore other unhandled escape sequences
     if (data.startsWith('\x1b')) return;
 
     for (let i = 0; i < data.length; i++) {
       const ch = data[i];
 
       if (ch === '\x7f' || ch === '\b') {
-        // Backspace
         if (session.cursor > 0) {
           const before = session.lineBuffer.slice(0, session.cursor - 1);
           const after = session.lineBuffer.slice(session.cursor);
@@ -162,7 +290,6 @@ export class TerminalManager extends EventEmitter {
       }
 
       if (ch === '\x03') {
-        // Ctrl+C: cancel current input line and show fresh prompt
         session.lineBuffer = '';
         session.cursor = 0;
         session.historyIndex = -1;
@@ -172,13 +299,11 @@ export class TerminalManager extends EventEmitter {
       }
 
       if (ch === '\x15') {
-        // Ctrl+U: clear current line
         this.replaceCurrentLine(session, '');
         continue;
       }
 
       if (ch === '\x0c') {
-        // Ctrl+L: clear screen
         session.scrollback = '';
         this.emitRaw(session, '\x1b[2J\x1b[H');
         this.emitPrompt(session);
@@ -191,7 +316,6 @@ export class TerminalManager extends EventEmitter {
       }
 
       if (ch === '\r' || ch === '\n') {
-        // Skip LF immediately following CR in pasted CRLF
         if (ch === '\n' && i > 0 && data[i - 1] === '\r') continue;
 
         const command = session.lineBuffer;
@@ -217,7 +341,7 @@ export class TerminalManager extends EventEmitter {
         }
 
         if (trimmed.length === 0) {
-          if (process.platform === 'win32') {
+          if (session.profile.kind === 'powershell' || session.profile.kind === 'cmd') {
             this.emitPrompt(session);
           } else {
             session.proc.stdin.write('\n');
@@ -225,16 +349,18 @@ export class TerminalManager extends EventEmitter {
           continue;
         }
 
-        if (process.platform === 'win32') {
-          // Run command and print a clean prompt marker after completion
-          session.proc.stdin.write(`${command}; Write-Host -NoNewline ("PS " + (Get-Location).Path + "> ")\r\n`);
+        if (session.profile.kind === 'powershell') {
+          session.proc.stdin.write(
+            `${command}; Write-Host -NoNewline ("PS " + (Get-Location).Path + "> ")\r\n`,
+          );
+        } else if (session.profile.kind === 'cmd') {
+          session.proc.stdin.write(`${command}\r\necho %CD%^>\r\n`);
         } else {
           session.proc.stdin.write(`${command}\n`);
         }
         continue;
       }
 
-      // Printable character (ignore other control chars)
       if (ch >= ' ' || ch === '\t') {
         const insert = ch === '\t' ? '  ' : ch;
         const before = session.lineBuffer.slice(0, session.cursor);
@@ -299,8 +425,12 @@ export class TerminalManager extends EventEmitter {
   }
 
   private emitPrompt(session: TerminalSession): void {
-    if (process.platform === 'win32') {
+    if (session.profile.kind === 'powershell') {
       this.emitRaw(session, `PS ${session.cwd}> `);
+    } else if (session.profile.kind === 'cmd') {
+      this.emitRaw(session, `${session.cwd}> `);
+    } else {
+      this.emitRaw(session, `$ `);
     }
   }
 

@@ -7,7 +7,8 @@ export interface PocketPilotBridgeApi {
   onRuntimeEvent(cb: (event: unknown) => void): () => void;
   onConnectionChanged(cb: (state: { connected: boolean; endpoint: string }) => void): () => void;
   terminal: {
-    create(id: string, cwd: string): Promise<{ id: string; cwd: string; scrollback?: string }>;
+    listProfiles(): Promise<Array<{ id: string; label: string; shell: string; kind: string }>>;
+    create(id: string, cwd: string, profileId?: string): Promise<{ id: string; cwd: string; profileId: string; profileLabel: string; scrollback?: string }>;
     write(id: string, data: string): Promise<void>;
     kill(id: string): Promise<void>;
     onData(cb: (payload: { id: string; data: string }) => void): () => void;
@@ -30,7 +31,8 @@ const api: PocketPilotBridgeApi = {
     return () => ipcRenderer.off('runtime:connection-changed', listener);
   },
   terminal: {
-    create: (id, cwd) => ipcRenderer.invoke('terminal:create', id, cwd),
+    listProfiles: () => ipcRenderer.invoke('terminal:profiles'),
+    create: (id, cwd, profileId) => ipcRenderer.invoke('terminal:create', id, cwd, profileId),
     write: (id, data) => ipcRenderer.invoke('terminal:write', id, data),
     kill: (id) => ipcRenderer.invoke('terminal:kill', id),
     onData: (cb) => {
