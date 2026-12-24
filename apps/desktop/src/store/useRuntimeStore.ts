@@ -16,7 +16,7 @@ import type {
   WorkspaceDto,
 } from '../types';
 
-export type CenterTab = 'chat' | 'editor' | 'diff' | 'inbox' | 'connections';
+export type CenterTab = 'chat' | 'editor' | 'diff' | 'inbox' | 'agents' | 'connections';
 
 interface RuntimeState {
   connected: boolean;

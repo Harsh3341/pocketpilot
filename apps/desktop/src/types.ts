@@ -135,6 +135,43 @@ export interface GitFileDiffDto {
   modifiedContent: string;
 }
 
+export interface GitWorktreeDto {
+  path: string;
+  branch?: string | null;
+  headSha?: string | null;
+  isMain: boolean;
+}
+
+export interface CrossAgentReviewResultDto {
+  reviewerSession: SessionDto;
+  reviewTurn: TurnDto;
+  diffSummaryPreview: string;
+}
+
+export interface TeamMemberSpecDto {
+  role: string;
+  provider: string;
+  prompt: string;
+  useWorktree?: boolean;
+  branchName?: string;
+}
+
+export interface TeamMemberRunDto {
+  role: string;
+  provider: string;
+  session: SessionDto;
+  turn: TurnDto;
+  worktreeBranch?: string | null;
+}
+
+export interface AgentTeamRunDto {
+  id: string;
+  teamName: string;
+  workspacePath: string;
+  members: TeamMemberRunDto[];
+  createdAt: string;
+}
+
 export interface ActivityEntry {
   id: string;
   sessionId?: string | null;

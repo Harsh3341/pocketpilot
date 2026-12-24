@@ -19,6 +19,7 @@ import { CodeEditorPane, DiffViewerPane } from './components/EditorPane';
 import { RightPanel } from './components/RightPanel';
 import { TerminalPanel } from './components/TerminalPanel';
 import { InboxPane } from './components/InboxPane';
+import { AgentsPane } from './components/AgentsPane';
 import { ConnectionsPane } from './components/ConnectionsPane';
 import { NewTaskModal, SearchModal } from './components/Modals';
 
@@ -177,7 +178,7 @@ export function App() {
         <Sidebar />
 
         <div className="flex flex-1 flex-col min-w-0">
-          {activeTab !== 'inbox' && activeTab !== 'connections' && (
+          {activeTab !== 'inbox' && activeTab !== 'agents' && activeTab !== 'connections' && (
             <div className="flex h-9 shrink-0 items-center gap-1 border-b border-zinc-800 bg-zinc-950/80 px-3">
               <button
                 onClick={() => setActiveTab('chat')}
@@ -220,6 +221,7 @@ export function App() {
             {activeTab === 'editor' && <CodeEditorPane />}
             {activeTab === 'diff' && <DiffViewerPane />}
             {activeTab === 'inbox' && <InboxPane />}
+            {activeTab === 'agents' && <AgentsPane />}
             {activeTab === 'connections' && <ConnectionsPane />}
           </main>
 

@@ -98,6 +98,7 @@ export function Sidebar() {
                       const isActive =
                         session.id === activeSessionId &&
                         activeTab !== 'inbox' &&
+                        activeTab !== 'agents' &&
                         activeTab !== 'connections';
                       const hasPending = pendingBySession.has(session.id);
                       const dotClass = hasPending
@@ -153,8 +154,12 @@ export function Sidebar() {
         </button>
 
         <button
-          onClick={() => setShowNewTaskModal(true)}
-          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200"
+          onClick={() => setActiveTab('agents')}
+          className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium transition ${
+            activeTab === 'agents'
+              ? 'bg-zinc-800 text-zinc-100'
+              : 'text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200'
+          }`}
         >
           <Bot className="h-3.5 w-3.5" />
           Agents
