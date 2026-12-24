@@ -38,5 +38,9 @@ public interface IRuntimeClient
     Task<CrossAgentReviewResultDto> StartCrossAgentReviewAsync(CrossAgentReviewRequest request, CancellationToken ct = default);
     Task<AgentTeamRunDto> StartAgentTeamAsync(StartAgentTeamRequest request, CancellationToken ct = default);
 
+    Task<CredentialStoreStatusDto> GetCredentialStatusAsync(CancellationToken ct = default);
+    Task SetCredentialAsync(string key, string value, CancellationToken ct = default);
+    Task<bool> DeleteCredentialAsync(string key, CancellationToken ct = default);
+
     IAsyncEnumerable<RuntimeEvent> SubscribeEventsAsync(string? sessionId = null, CancellationToken ct = default);
 }

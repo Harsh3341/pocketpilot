@@ -161,6 +161,10 @@ public sealed record AwaySummaryDto(
     DateTimeOffset? Since,
     IReadOnlyList<AwaySummaryItemDto> Items);
 
+public sealed record CredentialStoreStatusDto(
+    string Backend,
+    IReadOnlyList<string> ConfiguredKeys);
+
 public sealed record CreateSessionRequest(
     string Provider,
     string Cwd,

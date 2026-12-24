@@ -377,6 +377,16 @@ public sealed class RuntimeIpcServer(PocketPilotRuntime runtime, string endpoint
                 return await runtime.StartAgentTeamAsync(req, ct);
             }
 
+            case IpcJson.CredentialsStatus:
+                return await runtime.GetCredentialStatusAsync(ct);
+
+            case IpcJson.CredentialsSet:
+                await runtime.SetCredentialAsync(RequireString(p, "key"), RequireString(p, "value"), ct);
+                return new { ok = true };
+
+            case IpcJson.CredentialsDelete:
+                return await runtime.DeleteCredentialAsync(RequireString(p, "key"), ct);
+
             default:
                 throw new InvalidOperationException($"Unknown IPC method '{method}'.");
         }

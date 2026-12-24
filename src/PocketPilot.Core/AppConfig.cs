@@ -48,14 +48,19 @@ public sealed class AppConfig
     public string IpcEndpoint { get; init; } = DefaultIpcEndpoint(".data");
     public string ApprovalHost => $"http://127.0.0.1:{ApprovalPort}";
 
-    /// <summary>Loads configuration from the environment and an optional .env file.</summary>
-    public static AppConfig Load(string[] args, bool loadDotEnv = true)
+    /// <summary>Loads configuration from environment variables, optional .env file, and OS credential store.</summary>
+    public static AppConfig Load(string[] args, bool loadDotEnv = true, OsCredentialStore? credentialStore = null)
     {
         if (loadDotEnv) LoadDotEnv();
 
-        TelegramConfig? telegram = LoadTelegramConfig();
-        DiscordConfig? discord = LoadDiscordConfig();
-        SlackConfig? slack = LoadSlackConfig();
+        OsCredentialStore? store = credentialStore
+            ?? (Environment.GetEnvironmentVariable("AGENT_REMOTE_NO_CREDENTIAL_STORE") == "1"
+                ? null
+                : new OsCredentialStore());
+
+        TelegramConfig? telegram = LoadTelegramConfig(store);
+        DiscordConfig? discord = LoadDiscordConfig(store);
+        SlackConfig? slack = LoadSlackConfig(store);
         IReadOnlyList<AcpProviderConfig> acpProviders = LoadAcpProviders();
         bool awayModeDefault = ParseBool("POCKETPILOT_AWAY_MODE", false);
 
@@ -157,11 +162,14 @@ public sealed class AppConfig
         return false;
     }
 
-    private static TelegramConfig? LoadTelegramConfig()
+    private static string? GetSecretSetting(string name, OsCredentialStore? store)
+        => NullIfEmpty(Environment.GetEnvironmentVariable(name)) ?? NullIfEmpty(store?.Get(name));
+
+    private static TelegramConfig? LoadTelegramConfig(OsCredentialStore? store)
     {
-        string? token = NullIfEmpty(Environment.GetEnvironmentVariable("TELEGRAM_BOT_TOKEN"));
-        string? chat = NullIfEmpty(Environment.GetEnvironmentVariable("TELEGRAM_ALLOWED_CHAT_ID"));
-        string? user = NullIfEmpty(Environment.GetEnvironmentVariable("TELEGRAM_ALLOWED_USER_ID"));
+        string? token = GetSecretSetting("TELEGRAM_BOT_TOKEN", store);
+        string? chat = GetSecretSetting("TELEGRAM_ALLOWED_CHAT_ID", store);
+        string? user = GetSecretSetting("TELEGRAM_ALLOWED_USER_ID", store);
 
         if (token is null && chat is null && user is null)
             return null;
@@ -182,11 +190,11 @@ public sealed class AppConfig
         return new TelegramConfig(token!, chat!, user!, apiBase);
     }
 
-    private static DiscordConfig? LoadDiscordConfig()
+    private static DiscordConfig? LoadDiscordConfig(OsCredentialStore? store)
     {
-        string? token = NullIfEmpty(Environment.GetEnvironmentVariable("DISCORD_BOT_TOKEN"));
-        string? channel = NullIfEmpty(Environment.GetEnvironmentVariable("DISCORD_ALLOWED_CHANNEL_ID"));
-        string? user = NullIfEmpty(Environment.GetEnvironmentVariable("DISCORD_ALLOWED_USER_ID"));
+        string? token = GetSecretSetting("DISCORD_BOT_TOKEN", store);
+        string? channel = GetSecretSetting("DISCORD_ALLOWED_CHANNEL_ID", store);
+        string? user = GetSecretSetting("DISCORD_ALLOWED_USER_ID", store);
 
         if (token is null && channel is null && user is null)
             return null;
@@ -209,12 +217,12 @@ public sealed class AppConfig
         return new DiscordConfig(token!, channel!, user!, apiBase, gatewayUrl);
     }
 
-    private static SlackConfig? LoadSlackConfig()
+    private static SlackConfig? LoadSlackConfig(OsCredentialStore? store)
     {
-        string? botToken = NullIfEmpty(Environment.GetEnvironmentVariable("SLACK_BOT_TOKEN"));
-        string? appToken = NullIfEmpty(Environment.GetEnvironmentVariable("SLACK_APP_TOKEN"));
-        string? channel = NullIfEmpty(Environment.GetEnvironmentVariable("SLACK_ALLOWED_CHANNEL_ID"));
-        string? user = NullIfEmpty(Environment.GetEnvironmentVariable("SLACK_ALLOWED_USER_ID"));
+        string? botToken = GetSecretSetting("SLACK_BOT_TOKEN", store);
+        string? appToken = GetSecretSetting("SLACK_APP_TOKEN", store);
+        string? channel = GetSecretSetting("SLACK_ALLOWED_CHANNEL_ID", store);
+        string? user = GetSecretSetting("SLACK_ALLOWED_USER_ID", store);
 
         if (botToken is null && appToken is null && channel is null && user is null)
             return null;

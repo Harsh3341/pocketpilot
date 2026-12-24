@@ -51,6 +51,7 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
     private readonly ApprovalManager _approvals;
     private readonly NotificationRouter _notifications;
     private readonly TaskCoordinator _coordinator;
+    private readonly OsCredentialStore _credentials;
     private readonly Dictionary<string, IAgentProvider> _providers;
     private readonly List<string> _channelNames = new();
     private readonly object _turnsLock = new();
@@ -69,7 +70,8 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
         SqliteSessionStore store,
         RuntimeEventBus eventBus,
         ApprovalManager approvals,
-        IEnumerable<IAgentProvider> providers)
+        IEnumerable<IAgentProvider> providers,
+        OsCredentialStore? credentialStore = null)
     {
         _config = config;
         _store = store;
@@ -82,6 +84,7 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
             sessionId => _store.GetSession(sessionId)?.Label,
             config.AwayModeDefault);
         _coordinator = new TaskCoordinator(this, _fileGit);
+        _credentials = credentialStore ?? new OsCredentialStore();
         _providers = providers.ToDictionary(p => p.Name, StringComparer.OrdinalIgnoreCase);
 
         (int interruptedTurns, int cancelledDecisions) = _store.RecoverInterruptedState();
@@ -136,6 +139,18 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
 
     public Task<AgentTeamRunDto> StartAgentTeamAsync(StartAgentTeamRequest request, CancellationToken ct = default)
         => _coordinator.StartAgentTeamAsync(request, ct);
+
+    public Task<CredentialStoreStatusDto> GetCredentialStatusAsync(CancellationToken ct = default)
+        => Task.FromResult(new CredentialStoreStatusDto(_credentials.BackendName, _credentials.ListKeys()));
+
+    public Task SetCredentialAsync(string key, string value, CancellationToken ct = default)
+    {
+        _credentials.Set(key, value);
+        return Task.CompletedTask;
+    }
+
+    public Task<bool> DeleteCredentialAsync(string key, CancellationToken ct = default)
+        => Task.FromResult(_credentials.Delete(key));
 
     public Task<IReadOnlyList<WorkspaceDto>> ListWorkspacesAsync(CancellationToken ct = default)
         => _workspaces.ListWorkspacesAsync(ct);

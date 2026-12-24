@@ -147,6 +147,15 @@ public sealed class RuntimeIpcClient(string endpoint) : IRuntimeClient, IAsyncDi
     public Task<AgentTeamRunDto> StartAgentTeamAsync(StartAgentTeamRequest request, CancellationToken ct = default)
         => CallAsync<AgentTeamRunDto>(IpcJson.OrchestrationTeam, request, ct);
 
+    public Task<CredentialStoreStatusDto> GetCredentialStatusAsync(CancellationToken ct = default)
+        => CallAsync<CredentialStoreStatusDto>(IpcJson.CredentialsStatus, null, ct);
+
+    public async Task SetCredentialAsync(string key, string value, CancellationToken ct = default)
+        => await CallAsync<JsonElement>(IpcJson.CredentialsSet, new { key, value }, ct);
+
+    public Task<bool> DeleteCredentialAsync(string key, CancellationToken ct = default)
+        => CallAsync<bool>(IpcJson.CredentialsDelete, new { key }, ct);
+
     public async IAsyncEnumerable<RuntimeEvent> SubscribeEventsAsync(
         string? sessionId = null,
         [EnumeratorCancellation] CancellationToken ct = default)

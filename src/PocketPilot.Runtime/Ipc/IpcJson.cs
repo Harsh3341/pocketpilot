@@ -41,6 +41,9 @@ public static class IpcJson
     public const string AwaySummary = "away.summary";
     public const string OrchestrationReview = "orchestration.review";
     public const string OrchestrationTeam = "orchestration.team";
+    public const string CredentialsStatus = "credentials.status";
+    public const string CredentialsSet = "credentials.set";
+    public const string CredentialsDelete = "credentials.delete";
     public const string EventsSubscribe = "events.subscribe";
     public const string EventNotification = "runtime.event";
 }

@@ -43,6 +43,8 @@ public static class Program
                         return await ResolveApprovalCommandAsync(args, ApprovalDecision.Deny);
                     case "away":
                         return await AwayCommandAsync(args);
+                    case "credentials":
+                        return CredentialsCommand(args);
                 }
             }
 
@@ -247,6 +249,47 @@ public static class Program
             Console.Error.WriteLine($"Could not reach PocketPilot runtime at {config.IpcEndpoint}: {ex.Message}");
             return 1;
         }
+    }
+
+    private static int CredentialsCommand(string[] args)
+    {
+        OsCredentialStore store = new();
+        if (args.Length < 2 || args[1].Equals("list", StringComparison.OrdinalIgnoreCase))
+        {
+            IReadOnlyList<string> keys = store.ListKeys();
+            Console.WriteLine($"Credential Store: {store.BackendName}");
+            if (keys.Count == 0)
+            {
+                Console.WriteLine("No credentials stored yet.");
+            }
+            else
+            {
+                Console.WriteLine("Configured keys:");
+                foreach (string k in keys)
+                    Console.WriteLine($"  - {k}");
+            }
+            return 0;
+        }
+
+        string action = args[1].ToLowerInvariant();
+        if (action == "set" && args.Length >= 4)
+        {
+            store.Set(args[2], args[3]);
+            Console.WriteLine($"Saved '{args[2].ToUpperInvariant()}' in {store.BackendName}.");
+            return 0;
+        }
+
+        if (action == "delete" && args.Length >= 3)
+        {
+            bool removed = store.Delete(args[2]);
+            Console.WriteLine(removed
+                ? $"Deleted '{args[2].ToUpperInvariant()}' from {store.BackendName}."
+                : $"Key '{args[2].ToUpperInvariant()}' was not found.");
+            return removed ? 0 : 1;
+        }
+
+        Console.Error.WriteLine("Usage: PocketPilot credentials [list | set <KEY> <VALUE> | delete <KEY>]");
+        return 2;
     }
 
     private static async Task<int> PairAsync()
