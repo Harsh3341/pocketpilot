@@ -1,0 +1,111 @@
+# AGENTS.md — PocketPilot 2.0 Project Context
+
+This file provides authoritative project context for coding agents (**Codex**, **Claude Code**, **Antigravity**, and ACP agents) working in this repository.
+
+## 1. Product Overview
+
+**PocketPilot 2.0** is a **local-first, cross-platform Agentic IDE with optional universal remote control**.
+- **Runtime first, IDE second, messaging third**: Everything runs locally on the user's machine with **no cloud account, hosted relay, VPN, or publicly exposed port**.
+- **Agents**: Native adapters for **Claude Code** and **OpenAI Codex**, plus generic **ACP (Agent Client Protocol)** stdio JSON-RPC providers (`POCKETPILOT_ACP_PROVIDERS`).
+- **Remote Channels (all optional, outbound-only)**:
+  - **Telegram** (outbound long polling)
+  - **Discord** (outbound Gateway v10 WebSocket + REST API + interactive approval buttons)
+  - **Slack** (outbound Socket Mode WebSocket + Block Kit approval actions)
+- **Desktop IDE**: Electron + React 19 + TypeScript + Vite + Tailwind CSS v4 + Monaco Editor + xterm.js + Zustand, communicating with the local `.NET 10` runtime over NDJSON JSON-RPC 2.0 (Windows Named Pipes / Unix Domain Sockets). Closing the IDE window minimizes to the system tray without stopping agents or messaging adapters.
+
+## 2. Repository Structure
+
+```text
+PocketPilot/
+├── PocketPilot.sln
+├── Directory.Build.props                # Shared .NET 10 / C# settings
+├── src/
+│   ├── PocketPilot.Contracts/           # Wire-safe DTOs, polymorphic RuntimeEvent, IRuntimeClient
+│   ├── PocketPilot.Core/                # AppConfig, Interfaces, OsCredentialStore (DPAPI/Keychain), QuestionParser
+│   ├── PocketPilot.Runtime/             # Authoritative local runtime:
+│   │   ├── PocketPilotRuntime.cs        #   Core runtime coordinator
+│   │   ├── Persistence/                 #   SqliteSessionStore + LegacyJsonMigrator (.data/state.json -> SQLite)
+│   │   ├── Events/                      #   RuntimeEventBus (multi-subscriber pub/sub)
+│   │   ├── Approvals/                   #   ApprovalManager (single-resolution across IDE/CLI/Telegram/Discord/Slack)
+│   │   ├── Notifications/               #   NotificationRouter (Away Mode + "While You Were Away" summary)
+│   │   ├── Orchestration/               #   TaskCoordinator (Cross-Agent Review + parallel Agent Teams)
+│   │   ├── WorkspaceFileGitService.cs   #   Safe file explorer + native Git status/diff/worktrees
+│   │   ├── LocalBridgeServer.cs         #   Loopback HTTP bridge for Claude hooks & PC handoff
+│   │   └── Ipc/                         #   NDJSON JSON-RPC 2.0 over Named Pipes / Unix Domain Sockets
+│   ├── PocketPilot.Providers.Claude/    # Claude Code CLI adapter
+│   ├── PocketPilot.Providers.Codex/     # Codex JSON-RPC adapter
+│   ├── PocketPilot.Providers.Acp/       # Generic ACP stdio JSON-RPC adapter
+│   ├── PocketPilot.Channels.Telegram/   # Optional Telegram adapter
+│   ├── PocketPilot.Channels.Discord/    # Optional Discord Gateway adapter
+│   ├── PocketPilot.Channels.Slack/      # Optional Slack Socket Mode adapter
+│   └── PocketPilot.Cli/                 # Entry point (<AssemblyName>PocketPilot</AssemblyName>)
+├── tests/
+│   └── PocketPilot.Runtime.Tests/       # xUnit suite (13 tests covering config, SQLite, IPC, approvals, Away Mode, worktrees, teams, DPAPI)
+├── apps/
+│   └── desktop/                         # Electron + React + Vite + Monaco + xterm.js Desktop IDE
+│       ├── electron/                    #   main.ts, preload.ts, runtimeBridge.ts, terminalManager.ts
+│       ├── src/                         #   store/useRuntimeStore.ts, components/*, types.ts
+│       ├── build/                       #   icon.ico, icon.png, installer.nsh (NSIS hooks)
+│       └── package.json                 #   electron-builder config (Windows NSIS, macOS DMG, Linux AppImage)
+├── scripts/
+│   ├── package-desktop.ps1              # Publishes self-contained .NET runtime + builds Windows NSIS installer
+│   ├── package-desktop.sh               # macOS/Linux desktop packaging script
+│   ├── publish.cmd / publish.sh         # Standalone CLI/runtime publish scripts
+└── docs/
+    └── ARCHITECTURE.md                  # Detailed architecture & IPC reference
+```
+
+## 3. Build, Test, Run & Packaging Commands
+
+### .NET 10 Runtime & Tests
+```powershell
+$env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
+dotnet build PocketPilot.sln -c Release
+dotnet test PocketPilot.sln -c Release --no-build
+```
+- **Target**: `net10.0`. Keep C# compiler warnings at **0** (note: transitive `NU1903` from `Microsoft.Data.Sqlite` -> `SQLitePCLRaw.lib.e_sqlite3` is a known upstream NuGet advisory).
+
+### Desktop IDE (Windows PowerShell)
+Always use `npm.cmd` / `npx.cmd` on Windows PowerShell (execution policy may block `npm.ps1`).
+```powershell
+cd apps\desktop
+npm.cmd install
+npm.cmd run typecheck
+npm.cmd run build
+npm.cmd start           # Launches Electron IDE (auto-starts detached PocketPilot.exe runtime)
+```
+
+### Build Windows Setup Installer (`PocketPilot-Setup-0.3.0.exe`)
+```powershell
+.\scripts\package-desktop.ps1
+```
+- Produces `apps/desktop/release/PocketPilot-Setup-0.3.0.exe` (bundles self-contained `PocketPilot.exe` in `resources/runtime/`).
+- Uses `"electronDist": "node_modules/electron/dist"` and `"signAndEditExecutable": false` with `CSC_IDENTITY_AUTO_DISCOVERY=false` so packaging succeeds on Windows without Developer Mode symlink privileges.
+
+### Useful CLI Commands
+```powershell
+PocketPilot                         # Start local runtime (+ any configured channels)
+PocketPilot status                  # Query running runtime over local IPC
+PocketPilot approve <decision-id>   # Approve a pending tool decision via IPC
+PocketPilot deny <decision-id>      # Deny a pending tool decision via IPC
+PocketPilot away [on|off|clear]     # Toggle Away Mode or inspect/clear "While You Were Away" summary
+PocketPilot credentials [list|set <KEY> <VAL>|delete <KEY>]
+PocketPilot pair                    # Interactive Telegram chat/user ID pairing
+```
+
+## 4. Key Architectural Invariants
+
+1. **Do NOT rewrite the `.NET 10` runtime in TypeScript or Rust.** All session state, SQLite persistence, approvals, providers, Git operations, and messaging channels live in C# / `.NET 10`.
+2. **Fail-closed approvals & single-resolution**: Every approval/question is coordinated by `ApprovalManager`. The first surface (Desktop IDE, CLI, Telegram, Discord, Slack) to resolve a decision wins; all other surfaces receive `ApprovalResolvedEvent` / `QuestionResolvedEvent` and update their UI/buttons. Unanswered approvals time out as `Deny`.
+3. **Never leak secrets over IPC or remote channels**:
+   - `OsCredentialStore` (`credentials.status`) returns only backend name and configured key names — never raw values.
+   - Secret question fields (`QuestionItemDto.IsSecret`) are masked in Desktop IDE and must not be echoed to remote chat platforms.
+4. **Local-only IPC**: NDJSON JSON-RPC 2.0 over `\\.\pipe\pocketpilot-runtime-{user}` (Windows) or `{DataDir}/runtime.sock` (macOS/Linux).
+5. **No cloud dependencies**: Telegram uses outbound long polling, Discord uses outbound Gateway WebSocket, Slack uses outbound Socket Mode WebSocket.
+
+## 5. Git & Commit Conventions (Strict)
+
+- Work in **separate feature branches** using the naming convention: `F-<word>-<word>` (e.g., `F-runtime-extraction`, `F-desktop-ide`, `F-remote-channels`, `F-multi-agent`, `F-credentials-packaging`, `F-desktop-installer`).
+- Commit **feature by feature** in small, clean, compiling commits.
+- **No AI traces in commit messages**: Never include `Co-Authored-By`, model names, or AI attribution lines in git commits.
+- Always run `dotnet build PocketPilot.sln -c Release`, `dotnet test PocketPilot.sln -c Release --no-build`, and (for UI changes) `npm.cmd run typecheck` + `npm.cmd run build` before committing.
