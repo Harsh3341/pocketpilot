@@ -4,6 +4,7 @@ import {
   Inbox,
   Landmark,
   Link2,
+  Loader2,
   Plus,
   ChevronDown,
   Bot,
@@ -13,7 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { useRuntimeStore } from '../store/useRuntimeStore';
-import type { SessionDto } from '../types';
+import type { SessionDto, WorkspaceDto } from '../types';
 import { formatProviderBadge } from '../utils/providers';
 
 const SIDEBAR_WIDTH_STORAGE_KEY = 'pocketpilot.sidebar.width';
@@ -52,17 +53,20 @@ export function Sidebar() {
   const {
     workspaces,
     sessions,
+    status,
     activeSessionId,
     activeTab,
     pendingDecisions,
     selectSession,
     deleteSession,
+    createSession,
     setActiveTab,
     setShowNewTaskModal,
     ensureWorkspace,
   } = useRuntimeStore();
 
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [creatingInWorkspace, setCreatingInWorkspace] = useState<string | null>(null);
   const [width, setWidth] = useState<number>(() => loadSavedSidebarWidth());
   const [isResizing, setIsResizing] = useState(false);
   const widthRef = useRef(width);
@@ -157,6 +161,17 @@ export function Sidebar() {
     if (ws) setShowNewTaskModal(true);
   };
 
+  const handleNewChatInWorkspace = async (ws: WorkspaceDto) => {
+    if (creatingInWorkspace) return;
+    setCreatingInWorkspace(ws.id);
+    const provider = status?.providers?.[0] ?? 'claude';
+    try {
+      await createSession(provider, ws.rootPath);
+    } finally {
+      setCreatingInWorkspace(null);
+    }
+  };
+
   return (
     <aside
       style={{ width: `${width}px` }}
@@ -201,11 +216,24 @@ export function Sidebar() {
             const wsSessions = sessionsByWorkspace.get(ws.id) ?? [];
             return (
               <div key={ws.id} className="mb-3">
-                <div className="flex items-center gap-1.5 px-1.5 py-1 text-xs font-medium text-zinc-300">
-                  <ChevronDown className="h-3.5 w-3.5 text-zinc-500" />
-                  <span className="truncate" title={ws.rootPath}>
+                <div className="group flex items-center gap-1.5 px-1.5 py-1 text-xs font-medium text-zinc-300">
+                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
+                  <span className="min-w-0 flex-1 truncate" title={ws.rootPath}>
                     {ws.name}
                   </span>
+                  <button
+                    onClick={() => void handleNewChatInWorkspace(ws)}
+                    disabled={creatingInWorkspace !== null}
+                    title={`New chat in ${ws.name}`}
+                    aria-label={`New chat in ${ws.name}`}
+                    className="shrink-0 rounded p-0.5 text-zinc-500 transition hover:bg-zinc-800 hover:text-zinc-100 disabled:opacity-50"
+                  >
+                    {creatingInWorkspace === ws.id ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Plus className="h-3.5 w-3.5" />
+                    )}
+                  </button>
                 </div>
                 <div className="mt-0.5 space-y-0.5 pl-2">
                   {wsSessions.length === 0 ? (
