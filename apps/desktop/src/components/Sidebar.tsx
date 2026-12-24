@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  BarChart3,
   FolderOpen,
   Inbox,
   Landmark,
@@ -371,6 +372,18 @@ export function Sidebar() {
         >
           <Bot className="h-3.5 w-3.5" />
           Agents
+        </button>
+
+        <button
+          onClick={() => setActiveTab('usage')}
+          className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium transition ${
+            activeTab === 'usage'
+              ? 'bg-zinc-800 text-zinc-100'
+              : 'text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200'
+          }`}
+        >
+          <BarChart3 className="h-3.5 w-3.5" />
+          Usage
         </button>
 
         <button

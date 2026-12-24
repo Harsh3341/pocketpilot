@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import {
+  BarChart3,
   Bell,
   BellOff,
   FileCode2,
@@ -22,6 +23,7 @@ import { InboxPane } from './components/InboxPane';
 import { AgentsPane } from './components/AgentsPane';
 import { VillagePane } from './components/VillagePane';
 import { ConnectionsPane } from './components/ConnectionsPane';
+import { UsagePane } from './components/UsagePane';
 import { NewTaskModal, SearchModal } from './components/Modals';
 
 export function App() {
@@ -225,6 +227,17 @@ export function App() {
                 <GitCompare className="h-3.5 w-3.5" />
                 Diff
               </button>
+              <button
+                onClick={() => setActiveTab('usage')}
+                className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium ${
+                  activeTab === 'usage'
+                    ? 'bg-zinc-800 text-zinc-100'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                <BarChart3 className="h-3.5 w-3.5" />
+                Usage
+              </button>
             </div>
           )}
 
@@ -236,6 +249,7 @@ export function App() {
             {activeTab === 'agents' && <AgentsPane />}
             {activeTab === 'village' && <VillagePane />}
             {activeTab === 'connections' && <ConnectionsPane />}
+            {activeTab === 'usage' && <UsagePane />}
           </main>
 
           <TerminalPanel />
