@@ -102,6 +102,11 @@ export interface AwaySummaryDto {
   items: AwaySummaryItemDto[];
 }
 
+export interface CredentialStoreStatusDto {
+  backend: string;
+  configuredKeys: string[];
+}
+
 export interface FileEntryDto {
   name: string;
   relativePath: string;

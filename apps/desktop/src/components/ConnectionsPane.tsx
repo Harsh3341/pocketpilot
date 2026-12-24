@@ -1,5 +1,20 @@
-import { Bell, CheckCircle2, Circle, Cpu, MessageSquare, Radio } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Bell, CheckCircle2, Circle, Cpu, KeyRound, MessageSquare, Radio, Trash2 } from 'lucide-react';
 import { useRuntimeStore } from '../store/useRuntimeStore';
+import type { CredentialStoreStatusDto } from '../types';
+
+const CREDENTIAL_KEY_OPTIONS = [
+  'TELEGRAM_BOT_TOKEN',
+  'TELEGRAM_ALLOWED_CHAT_ID',
+  'TELEGRAM_ALLOWED_USER_ID',
+  'DISCORD_BOT_TOKEN',
+  'DISCORD_ALLOWED_CHANNEL_ID',
+  'DISCORD_ALLOWED_USER_ID',
+  'SLACK_BOT_TOKEN',
+  'SLACK_APP_TOKEN',
+  'SLACK_ALLOWED_CHANNEL_ID',
+  'SLACK_ALLOWED_USER_ID',
+];
 
 export function ConnectionsPane() {
   const { connected, ipcEndpoint, status, awayMode, toggleAwayMode } = useRuntimeStore();
@@ -7,21 +22,75 @@ export function ConnectionsPane() {
   const hasDiscord = status?.channels.includes('discord') ?? false;
   const hasSlack = status?.channels.includes('slack') ?? false;
 
+  const [credStatus, setCredStatus] = useState<CredentialStoreStatusDto | null>(null);
+  const [selectedKey, setSelectedKey] = useState(CREDENTIAL_KEY_OPTIONS[0]);
+  const [secretValue, setSecretValue] = useState('');
+  const [credNotice, setCredNotice] = useState<string | null>(null);
+  const [credBusy, setCredBusy] = useState(false);
+
+  const loadCredentials = async () => {
+    if (!connected || !window.pocketpilot) return;
+    try {
+      const res = await window.pocketpilot.call<CredentialStoreStatusDto>('credentials.status');
+      setCredStatus(res);
+    } catch {
+      setCredStatus(null);
+    }
+  };
+
+  useEffect(() => {
+    void loadCredentials();
+  }, [connected]);
+
+  const handleSaveCredential = async () => {
+    if (!window.pocketpilot || !secretValue.trim()) return;
+    setCredBusy(true);
+    setCredNotice(null);
+    try {
+      await window.pocketpilot.call('credentials.set', {
+        key: selectedKey,
+        value: secretValue.trim(),
+      });
+      setSecretValue('');
+      setCredNotice(`Saved ${selectedKey} in OS credential store. Restart runtime to activate newly configured channels.`);
+      await loadCredentials();
+    } catch (err) {
+      setCredNotice(err instanceof Error ? err.message : String(err));
+    } finally {
+      setCredBusy(false);
+    }
+  };
+
+  const handleDeleteCredential = async (key: string) => {
+    if (!window.pocketpilot) return;
+    setCredBusy(true);
+    setCredNotice(null);
+    try {
+      await window.pocketpilot.call('credentials.delete', { key });
+      setCredNotice(`Deleted ${key} from OS credential store.`);
+      await loadCredentials();
+    } catch (err) {
+      setCredNotice(err instanceof Error ? err.message : String(err));
+    } finally {
+      setCredBusy(false);
+    }
+  };
+
   const channels = [
     {
       name: 'Telegram',
       connected: hasTelegram,
-      transport: 'Outbound long polling · TELEGRAM_BOT_TOKEN in .env',
+      transport: 'Outbound long polling · TELEGRAM_BOT_TOKEN in OS store or .env',
     },
     {
       name: 'Discord',
       connected: hasDiscord,
-      transport: 'Outbound Gateway WebSocket · DISCORD_BOT_TOKEN in .env',
+      transport: 'Outbound Gateway WebSocket · DISCORD_BOT_TOKEN in OS store or .env',
     },
     {
       name: 'Slack',
       connected: hasSlack,
-      transport: 'Outbound Socket Mode WebSocket · SLACK_BOT_TOKEN + SLACK_APP_TOKEN in .env',
+      transport: 'Outbound Socket Mode WebSocket · SLACK_BOT_TOKEN + SLACK_APP_TOKEN in OS store or .env',
     },
   ];
 
@@ -89,7 +158,7 @@ export function ConnectionsPane() {
             Coding Agent Providers
           </div>
           <div className="grid grid-cols-2 gap-3">
-            {['claude', 'codex'].map((p) => {
+            {(status?.providers?.length ? status.providers : ['claude', 'codex']).map((p) => {
               const active = status?.providers.includes(p) ?? false;
               return (
                 <div
@@ -98,9 +167,11 @@ export function ConnectionsPane() {
                 >
                   <div>
                     <div className="text-xs font-semibold text-zinc-100">
-                      {p === 'claude' ? 'Claude Code' : 'Codex'}
+                      {p === 'claude' ? 'Claude Code' : p === 'codex' ? 'Codex' : p}
                     </div>
-                    <div className="text-[11px] text-zinc-500">Local CLI adapter</div>
+                    <div className="text-[11px] text-zinc-500">
+                      {p === 'claude' || p === 'codex' ? 'Native CLI adapter' : 'ACP provider'}
+                    </div>
                   </div>
                   <span
                     className={`text-[11px] font-medium ${
@@ -143,6 +214,78 @@ export function ConnectionsPane() {
               </div>
             ))}
           </div>
+        </div>
+
+        {/* OS Credential Store */}
+        <div className="rounded-xl border border-zinc-800 bg-zinc-900/50 p-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2 text-sm font-medium text-zinc-100">
+              <KeyRound className="h-4 w-4 text-emerald-400" />
+              OS Credential Store
+            </div>
+            <span className="text-[11px] font-mono text-zinc-400">
+              {credStatus?.backend ?? 'Connecting…'}
+            </span>
+          </div>
+          <p className="text-xs text-zinc-400">
+            Store Telegram, Discord, or Slack tokens encrypted in your OS credential store instead of plain-text <code>.env</code> files. Values are never echoed back to the UI.
+          </p>
+
+          {credNotice && (
+            <div className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs text-emerald-200">
+              {credNotice}
+            </div>
+          )}
+
+          <div className="flex gap-2">
+            <select
+              value={selectedKey}
+              onChange={(e) => setSelectedKey(e.target.value)}
+              className="rounded-md border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100"
+            >
+              {CREDENTIAL_KEY_OPTIONS.map((k) => (
+                <option key={k} value={k}>
+                  {k}
+                </option>
+              ))}
+            </select>
+            <input
+              type="password"
+              value={secretValue}
+              onChange={(e) => setSecretValue(e.target.value)}
+              placeholder="Paste token or ID…"
+              className="flex-1 rounded-md border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-500"
+            />
+            <button
+              onClick={() => void handleSaveCredential()}
+              disabled={!connected || !secretValue.trim() || credBusy}
+              className="rounded-md bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-40"
+            >
+              Save
+            </button>
+          </div>
+
+          {credStatus && credStatus.configuredKeys.length > 0 && (
+            <div className="space-y-1 pt-1">
+              <div className="text-[11px] font-medium text-zinc-400">Stored Keys</div>
+              {credStatus.configuredKeys.map((k) => (
+                <div
+                  key={k}
+                  className="flex items-center justify-between rounded-md border border-zinc-800 bg-zinc-950/70 px-2.5 py-1.5 text-xs"
+                >
+                  <span className="font-mono text-zinc-200">{k}</span>
+                  <button
+                    onClick={() => void handleDeleteCredential(k)}
+                    disabled={credBusy}
+                    className="rounded p-1 text-zinc-400 hover:bg-rose-500/15 hover:text-rose-300"
+                    title={`Delete ${k}`}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
     </div>
