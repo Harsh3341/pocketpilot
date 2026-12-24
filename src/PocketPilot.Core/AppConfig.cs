@@ -64,6 +64,7 @@ public sealed class AppConfig
     public int ApprovalTimeoutSec { get; init; } = 1800;
     public string ClaudeBin { get; init; } = "claude";
     public string CodexBin { get; init; } = "codex";
+    public string AntigravityBin { get; init; } = "agy";
     public string? CodexModel { get; init; }
     public string DataDir { get; init; } = ".data";
     public string HandoffSeedMessage { get; init; } = "hi continuing from here";
@@ -123,6 +124,9 @@ public sealed class AppConfig
             ApprovalTimeoutSec = ParseInt("APPROVAL_TIMEOUT_SEC", 1800, 10, 86400),
             ClaudeBin = Environment.GetEnvironmentVariable("CLAUDE_BIN") ?? "claude",
             CodexBin = Environment.GetEnvironmentVariable("CODEX_BIN") ?? "codex",
+            AntigravityBin = NullIfEmpty(Environment.GetEnvironmentVariable("ANTIGRAVITY_BIN"))
+                ?? NullIfEmpty(Environment.GetEnvironmentVariable("ANTIGRAVITY_CLI"))
+                ?? "agy",
             CodexModel = NullIfEmpty(Environment.GetEnvironmentVariable("CODEX_MODEL")),
             DataDir = dataDir,
             HandoffSeedMessage = NullIfEmpty(Environment.GetEnvironmentVariable("HANDOFF_SEED_MESSAGE"))

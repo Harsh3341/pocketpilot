@@ -27,6 +27,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PocketPilot.Channels.Slack"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PocketPilot.Providers.Acp", "src\PocketPilot.Providers.Acp\PocketPilot.Providers.Acp.csproj", "{A957C4C4-2BF2-4C44-83E4-8BBD7EED169C}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PocketPilot.Providers.Antigravity", "src\PocketPilot.Providers.Antigravity\PocketPilot.Providers.Antigravity.csproj", "{20057821-4DD2-46EE-960D-22C03BEC7F78}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -169,11 +171,24 @@ Global
 		{A957C4C4-2BF2-4C44-83E4-8BBD7EED169C}.Release|x64.Build.0 = Release|Any CPU
 		{A957C4C4-2BF2-4C44-83E4-8BBD7EED169C}.Release|x86.ActiveCfg = Release|Any CPU
 		{A957C4C4-2BF2-4C44-83E4-8BBD7EED169C}.Release|x86.Build.0 = Release|Any CPU
+		{20057821-4DD2-46EE-960D-22C03BEC7F78}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{20057821-4DD2-46EE-960D-22C03BEC7F78}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{20057821-4DD2-46EE-960D-22C03BEC7F78}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{20057821-4DD2-46EE-960D-22C03BEC7F78}.Debug|x64.Build.0 = Debug|Any CPU
+		{20057821-4DD2-46EE-960D-22C03BEC7F78}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{20057821-4DD2-46EE-960D-22C03BEC7F78}.Debug|x86.Build.0 = Debug|Any CPU
+		{20057821-4DD2-46EE-960D-22C03BEC7F78}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{20057821-4DD2-46EE-960D-22C03BEC7F78}.Release|Any CPU.Build.0 = Release|Any CPU
+		{20057821-4DD2-46EE-960D-22C03BEC7F78}.Release|x64.ActiveCfg = Release|Any CPU
+		{20057821-4DD2-46EE-960D-22C03BEC7F78}.Release|x64.Build.0 = Release|Any CPU
+		{20057821-4DD2-46EE-960D-22C03BEC7F78}.Release|x86.ActiveCfg = Release|Any CPU
+		{20057821-4DD2-46EE-960D-22C03BEC7F78}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
 		{5A3BF450-0BFF-4270-932F-BDFD56428046} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
+		{20057821-4DD2-46EE-960D-22C03BEC7F78} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 	EndGlobalSection
 EndGlobal

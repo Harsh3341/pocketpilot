@@ -1,16 +1,21 @@
 import { useState } from 'react';
 import { FolderOpen, Search, X } from 'lucide-react';
 import { useRuntimeStore } from '../store/useRuntimeStore';
+import { formatProviderName } from '../utils/providers';
 
 export function NewTaskModal() {
   const {
     showNewTaskModal,
     setShowNewTaskModal,
+    status,
     workspaces,
     createSession,
   } = useRuntimeStore();
 
-  const [provider, setProvider] = useState<'claude' | 'codex'>('claude');
+  const availableProviders = status?.providers?.length
+    ? status.providers
+    : ['claude', 'codex', 'antigravity'];
+  const [provider, setProvider] = useState<string>(availableProviders[0] ?? 'claude');
   const [cwd, setCwd] = useState(workspaces[0]?.rootPath ?? '');
   const [title, setTitle] = useState('');
   const [creating, setCreating] = useState(false);
@@ -53,8 +58,8 @@ export function NewTaskModal() {
 
         <div className="space-y-1.5">
           <label className="text-xs font-medium text-zinc-400">Agent Provider</label>
-          <div className="grid grid-cols-2 gap-2">
-            {(['claude', 'codex'] as const).map((p) => (
+          <div className="grid grid-cols-3 gap-2">
+            {availableProviders.map((p) => (
               <button
                 key={p}
                 type="button"
@@ -65,7 +70,7 @@ export function NewTaskModal() {
                     : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:border-zinc-700'
                 }`}
               >
-                {p === 'claude' ? 'Claude Code' : 'Codex'}
+                {formatProviderName(p)}
               </button>
             ))}
           </div>

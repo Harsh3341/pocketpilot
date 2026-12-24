@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { useRuntimeStore } from '../store/useRuntimeStore';
 import type { SessionDto } from '../types';
+import { formatProviderBadge } from '../utils/providers';
 
 export function Sidebar() {
   const {
@@ -120,7 +121,7 @@ export function Sidebar() {
                           <Circle className={`h-2 w-2 shrink-0 ${dotClass}`} />
                           <span className="flex-1 truncate">{session.title}</span>
                           <span className="rounded bg-zinc-900 px-1 py-0.5 text-[10px] uppercase text-zinc-500">
-                            {session.provider === 'claude' ? 'CL' : 'CX'}
+                            {formatProviderBadge(session.provider)}
                           </span>
                         </button>
                       );

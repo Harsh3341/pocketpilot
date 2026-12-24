@@ -5,6 +5,7 @@ using PocketPilot.Channels.Telegram;
 using PocketPilot.Contracts;
 using PocketPilot.Core;
 using PocketPilot.Providers.Acp;
+using PocketPilot.Providers.Antigravity;
 using PocketPilot.Providers.Claude;
 using PocketPilot.Providers.Codex;
 using PocketPilot.Runtime;
@@ -82,6 +83,7 @@ public static class Program
         [
             new ClaudeProvider(config, claudeSettingsPath),
             new CodexProvider(config, approvalManager),
+            new AntigravityProvider(config, approvalManager),
         ];
         foreach (AcpProviderConfig acp in config.AcpProviders)
         {

@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { useRuntimeStore } from '../store/useRuntimeStore';
 import { DecisionCard } from './DecisionCard';
+import { formatProviderName } from '../utils/providers';
 
 export function ChatPane() {
   const {
@@ -82,7 +83,7 @@ export function ChatPane() {
               {session.title}
             </h2>
             <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] font-medium uppercase text-zinc-300">
-              {session.provider === 'claude' ? 'Claude Code' : 'Codex'}
+              {formatProviderName(session.provider)}
             </span>
             <span className="text-[11px] text-zinc-500">#{session.shortId}</span>
           </div>

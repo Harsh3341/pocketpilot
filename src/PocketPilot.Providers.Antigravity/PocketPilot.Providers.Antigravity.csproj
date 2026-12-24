@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>PocketPilot.Providers.Antigravity</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\PocketPilot.Core\PocketPilot.Core.csproj" />
+    <ProjectReference Include="..\PocketPilot.Providers.Acp\PocketPilot.Providers.Acp.csproj" />
+  </ItemGroup>
+</Project>
