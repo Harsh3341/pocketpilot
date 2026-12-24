@@ -13,5 +13,6 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\PocketPilot.Runtime\PocketPilot.Runtime.csproj" />
     <ProjectReference Include="..\..\src\PocketPilot.Providers.Antigravity\PocketPilot.Providers.Antigravity.csproj" />
+    <ProjectReference Include="..\..\src\PocketPilot.Providers.Claude\PocketPilot.Providers.Claude.csproj" />
   </ItemGroup>
 </Project>

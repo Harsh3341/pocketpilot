@@ -59,6 +59,8 @@ public sealed class ClaudeProvider(AppConfig config, string settingsPath) : IAge
         StringBuilder stderr = new();
         bool sawText = false;
         bool sawResult = false;
+        bool finalUsagePublished = false;
+        ClaudeUsageAccumulator usageAcc = new();
         Dictionary<string, string> toolNames = new();
 
         try
@@ -127,6 +129,10 @@ public sealed class ClaudeProvider(AppConfig config, string settingsPath) : IAge
                     else if (type == "assistant")
                     {
                         ProcessAssistant(root, context, sink, toolNames, ref sawText);
+                        if (usageAcc.ObserveAssistant(root) is { } liveUsage)
+                        {
+                            sink.Publish(new TurnUsageEvent(context.Session.Id, context.TurnId, liveUsage, DateTimeOffset.UtcNow));
+                        }
                     }
                     else if (type == "user")
                     {
@@ -135,6 +141,11 @@ public sealed class ClaudeProvider(AppConfig config, string settingsPath) : IAge
                     else if (type == "result")
                     {
                         sawResult = true;
+                        if (usageAcc.ObserveResult(root) is { } finalUsage)
+                        {
+                            sink.Publish(new TurnUsageEvent(context.Session.Id, context.TurnId, finalUsage, DateTimeOffset.UtcNow));
+                            finalUsagePublished = true;
+                        }
                         if (root.TryGetProperty("session_id", out JsonElement rid) &&
                             rid.GetString() is { Length: > 0 } ridValue)
                         {
@@ -172,6 +183,11 @@ public sealed class ClaudeProvider(AppConfig config, string settingsPath) : IAge
 
             if (ct.IsCancellationRequested || context.IsStopRequested())
             {
+                if (!finalUsagePublished && usageAcc.Latest is { } latestUsage)
+                {
+                    sink.Publish(new TurnUsageEvent(context.Session.Id, context.TurnId, latestUsage, DateTimeOffset.UtcNow));
+                    finalUsagePublished = true;
+                }
                 sink.Publish(new TextDeltaEvent(
                     context.Session.Id,
                     context.TurnId,
@@ -180,6 +196,8 @@ public sealed class ClaudeProvider(AppConfig config, string settingsPath) : IAge
             }
             else if (!sawResult && process.ExitCode != 0)
             {
+                if (!finalUsagePublished && usageAcc.Latest is { } latestUsage)
+                    sink.Publish(new TurnUsageEvent(context.Session.Id, context.TurnId, latestUsage, DateTimeOffset.UtcNow));
                 string err;
                 lock (stderr) err = stderr.ToString().Trim();
                 throw new InvalidOperationException(
