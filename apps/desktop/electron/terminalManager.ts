@@ -25,6 +25,53 @@ interface TerminalSession {
 
 const MAX_SCROLLBACK = 64 * 1024;
 
+// Windows PowerShell 5.1 defaults to the console OEM/ANSI code page for redirected
+// stdio and for Get-Content on BOM-less files. Force UTF-8 so typed Unicode and
+// UTF-8 file output survive round-trips through the terminal.
+const POWERSHELL_UTF8_PRELUDE =
+  '$u = [System.Text.UTF8Encoding]::new($false); ' +
+  '[Console]::InputEncoding = $u; [Console]::OutputEncoding = $u; $OutputEncoding = $u; ' +
+  "$PSDefaultParameterValues['Get-Content:Encoding'] = 'UTF8'; " +
+  "$PSDefaultParameterValues['Select-String:Encoding'] = 'UTF8'; " +
+  "$PSDefaultParameterValues['Import-Csv:Encoding'] = 'UTF8'";
+
+function resolveLaunch(profile: ShellProfile): { shell: string; args: string[]; verbatim?: boolean } {
+  if (process.platform === 'win32' && profile.kind === 'powershell') {
+    // chcp must run before PowerShell starts: ConsoleHost captures Console.In's
+    // encoding at startup, so setting InputEncoding from stdin is too late.
+    const comspec = process.env.ComSpec || 'cmd.exe';
+    const argLine = profile.args
+      .map((arg) => (/\s/.test(arg) ? `"${arg}"` : arg))
+      .join(' ');
+    const command = `chcp 65001>nul & "${profile.shell}"${argLine ? ` ${argLine}` : ''}`;
+    // windowsVerbatimArguments keeps cmd's quotes intact (Node otherwise
+    // backslash-escapes them, which cmd.exe does not understand).
+    return { shell: comspec, args: ['/d', '/s', '/c', command], verbatim: true };
+  }
+  return { shell: profile.shell, args: profile.args };
+}
+
+function killProcessTree(proc: ChildProcessWithoutNullStreams): void {
+  if (process.platform === 'win32' && proc.pid) {
+    try {
+      // Shells may be wrapped (cmd -> powershell) or fork children (Git Bash),
+      // so terminate the whole tree instead of only the direct child.
+      spawn('taskkill', ['/PID', String(proc.pid), '/T', '/F'], {
+        windowsHide: true,
+        stdio: 'ignore',
+      });
+      return;
+    } catch {
+      // fall back to proc.kill below
+    }
+  }
+  try {
+    proc.kill();
+  } catch {
+    // already exited
+  }
+}
+
 function findExecutable(candidates: string[], excludePattern?: RegExp): string | null {
   const pathEnv = process.env.PATH || '';
   const dirs = pathEnv.split(path.delimiter).filter(Boolean);
@@ -206,7 +253,8 @@ export class TerminalManager extends EventEmitter {
       profiles[0];
 
     const resolvedCwd = cwd || process.cwd();
-    const proc = spawn(profile.shell, profile.args, {
+    const launch = resolveLaunch(profile);
+    const proc = spawn(launch.shell, launch.args, {
       cwd: resolvedCwd,
       env: {
         ...process.env,
@@ -214,6 +262,7 @@ export class TerminalManager extends EventEmitter {
         ...(profile.id === 'git-bash' ? { CHERE_INVOKING: '1' } : {}),
       },
       windowsHide: true,
+      windowsVerbatimArguments: launch.verbatim,
     });
 
     const session: TerminalSession = {
@@ -251,6 +300,10 @@ export class TerminalManager extends EventEmitter {
       this.sessions.delete(id);
       this.emit('exit', { id, code });
     });
+
+    if (process.platform === 'win32' && profile.kind === 'powershell') {
+      proc.stdin.write(`${POWERSHELL_UTF8_PRELUDE}\r\n`);
+    }
 
     this.emitPrompt(session);
 
@@ -421,11 +474,7 @@ export class TerminalManager extends EventEmitter {
     const session = this.sessions.get(id);
     if (!session) return;
     this.sessions.delete(id);
-    try {
-      session.proc.kill();
-    } catch {
-      // already exited
-    }
+    killProcessTree(session.proc);
   }
 
   disposeAll(): void {

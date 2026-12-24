@@ -25,6 +25,9 @@ public sealed class ClaudeProvider(AppConfig config, string settingsPath) : IAge
             RedirectStandardInput = context.Attachment is not null,
             UseShellExecute = false,
             CreateNoWindow = true,
+            StandardInputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
         };
 
         if (context.Attachment is null)

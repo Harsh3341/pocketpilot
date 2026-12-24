@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
+  ArrowDown,
   CheckCircle2,
   Landmark,
   Loader2,
@@ -27,6 +28,16 @@ interface ComposerAttachment {
   content?: string;
   filePath?: string;
   isLargePaste?: boolean;
+}
+
+const BOTTOM_THRESHOLD_PX = 48;
+
+function isNearBottom(el: HTMLElement): boolean {
+  return el.scrollHeight - el.scrollTop - el.clientHeight <= BOTTOM_THRESHOLD_PX;
+}
+
+function scrollToBottom(el: HTMLElement | null): void {
+  if (el) el.scrollTop = el.scrollHeight;
 }
 
 export function ChatPane() {
@@ -58,11 +69,24 @@ export function ChatPane() {
   const [workspaceFiles, setWorkspaceFiles] = useState<FileEntryDto[]>([]);
   const [dragOver, setDragOver] = useState(false);
   const [villageHint, setVillageHint] = useState<VillageRouteResultDto | null>(null);
-  const bottomRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const stickToBottomRef = useRef(true);
+  const lastSessionIdRef = useRef<string | null>(null);
+  const lastTurnCountRef = useRef(0);
+  const [showJumpToLatest, setShowJumpToLatest] = useState(false);
 
   const session = sessions.find((s) => s.id === activeSessionId) ?? null;
   const turns = session ? turnsBySession[session.id] ?? [] : [];
   const queuedTurns = session ? queuedTurnsBySession[session.id] ?? [] : [];
+
+  const handleScroll = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const nearBottom = isNearBottom(el);
+    stickToBottomRef.current = nearBottom;
+    setShowJumpToLatest(!nearBottom);
+  };
 
   useEffect(() => {
     if (!session?.cwd) {
@@ -104,9 +128,32 @@ export function ChatPane() {
     ? activities.filter((a) => a.sessionId === session.id).slice(-25)
     : [];
 
+  useLayoutEffect(() => {
+    const sessionId = session?.id ?? null;
+    const sessionChanged = lastSessionIdRef.current !== sessionId;
+    const turnAdded = !sessionChanged && turns.length > lastTurnCountRef.current;
+    if (sessionChanged || turnAdded) {
+      lastSessionIdRef.current = sessionId;
+      stickToBottomRef.current = true;
+      setShowJumpToLatest(false);
+    }
+    lastTurnCountRef.current = turns.length;
+    if (stickToBottomRef.current) {
+      scrollToBottom(scrollRef.current);
+    }
+  });
+
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [turns.length, streamingTextByTurn, sessionDecisions.length]);
+    const content = contentRef.current;
+    if (!content || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      if (stickToBottomRef.current) {
+        scrollToBottom(scrollRef.current);
+      }
+    });
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, [session?.id]);
 
   if (!session) {
     return (
@@ -304,78 +351,99 @@ export function ChatPane() {
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto px-5 py-4 space-y-5">
-        {turns.length === 0 && (
-          <div className="rounded-lg border border-zinc-800/80 bg-zinc-900/40 p-4 text-xs text-zinc-400">
-            Session ready in <code className="text-zinc-200">{session.cwd}</code>.
-            Send a prompt below to begin.
-          </div>
-        )}
-
-        {turns.map((turn) => {
-          const text =
-            turn.status === 'Running'
-              ? streamingTextByTurn[turn.id] ?? turn.assistantText ?? ''
-              : turn.assistantText ?? streamingTextByTurn[turn.id] ?? '';
-          const turnActivities = sessionActivities.filter((a) => a.turnId === turn.id);
-
-          return (
-            <div key={turn.id} className="space-y-3">
-              <div className="flex justify-end">
-                <div className="max-w-[80%] rounded-xl bg-indigo-600/20 border border-indigo-500/30 px-3.5 py-2.5 text-sm text-zinc-100 whitespace-pre-wrap">
-                  {turn.prompt}
-                </div>
+      <div className="relative flex-1 overflow-hidden">
+        <div
+          ref={scrollRef}
+          onScroll={handleScroll}
+          className="h-full overflow-y-auto px-5 py-4 space-y-5"
+        >
+          <div ref={contentRef} className="space-y-5">
+            {turns.length === 0 && (
+              <div className="rounded-lg border border-zinc-800/80 bg-zinc-900/40 p-4 text-xs text-zinc-400">
+                Session ready in <code className="text-zinc-200">{session.cwd}</code>.
+                Send a prompt below to begin.
               </div>
+            )}
 
-              <div className="space-y-2">
-                {turnActivities.length > 0 && (
-                  <div className="rounded-lg border border-zinc-800/80 bg-zinc-900/50 px-3 py-2 space-y-1">
-                    {turnActivities.map((act) => (
-                      <div key={act.id} className="flex items-start gap-2 text-xs text-zinc-400 font-mono">
-                        {act.status === 'done' && <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" />}
-                        {act.status === 'error' && <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />}
-                        {act.status === 'running' && <Loader2 className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-indigo-400" />}
-                        {act.status === 'info' && <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />}
-                        <span className="break-all">{act.text}</span>
+            {turns.map((turn) => {
+              const text =
+                turn.status === 'Running'
+                  ? streamingTextByTurn[turn.id] ?? turn.assistantText ?? ''
+                  : turn.assistantText ?? streamingTextByTurn[turn.id] ?? '';
+              const turnActivities = sessionActivities.filter((a) => a.turnId === turn.id);
+
+              return (
+                <div key={turn.id} className="space-y-3">
+                  <div className="flex justify-end">
+                    <div className="max-w-[80%] rounded-xl bg-indigo-600/20 border border-indigo-500/30 px-3.5 py-2.5 text-sm text-zinc-100 whitespace-pre-wrap">
+                      {turn.prompt}
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    {turnActivities.length > 0 && (
+                      <div className="rounded-lg border border-zinc-800/80 bg-zinc-900/50 px-3 py-2 space-y-1">
+                        {turnActivities.map((act) => (
+                          <div key={act.id} className="flex items-start gap-2 text-xs text-zinc-400 font-mono">
+                            {act.status === 'done' && <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" />}
+                            {act.status === 'error' && <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />}
+                            {act.status === 'running' && <Loader2 className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-indigo-400" />}
+                            {act.status === 'info' && <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />}
+                            <span className="break-all">{act.text}</span>
+                          </div>
+                        ))}
                       </div>
-                    ))}
+                    )}
+
+                    {text && (
+                      <div className="rounded-xl border border-zinc-800/80 bg-zinc-900/60 px-4 py-3">
+                        <MarkdownMessage content={text} cwd={session.cwd} />
+                      </div>
+                    )}
+
+                    {turn.status === 'Running' && !text && (
+                      <div className="flex items-center gap-2 text-xs text-zinc-400 px-1">
+                        <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-400" />
+                        Thinking...
+                      </div>
+                    )}
+
+                    {turn.status === 'Failed' && turn.error && (
+                      <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+                        {turn.error}
+                      </div>
+                    )}
+
+                    {turn.status === 'Interrupted' && (
+                      <div className="text-xs italic text-zinc-500 px-1">
+                        Turn interrupted
+                      </div>
+                    )}
                   </div>
-                )}
+                </div>
+              );
+            })}
 
-                {text && (
-                  <div className="rounded-xl border border-zinc-800/80 bg-zinc-900/60 px-4 py-3">
-                    <MarkdownMessage content={text} cwd={session.cwd} />
-                  </div>
-                )}
+            {sessionDecisions.map((decision) => (
+              <DecisionCard key={decision.id} decision={decision} />
+            ))}
+          </div>
+        </div>
 
-                {turn.status === 'Running' && !text && (
-                  <div className="flex items-center gap-2 text-xs text-zinc-400 px-1">
-                    <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-400" />
-                    Thinking...
-                  </div>
-                )}
-
-                {turn.status === 'Failed' && turn.error && (
-                  <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
-                    {turn.error}
-                  </div>
-                )}
-
-                {turn.status === 'Interrupted' && (
-                  <div className="text-xs italic text-zinc-500 px-1">
-                    Turn interrupted
-                  </div>
-                )}
-              </div>
-            </div>
-          );
-        })}
-
-        {sessionDecisions.map((decision) => (
-          <DecisionCard key={decision.id} decision={decision} />
-        ))}
-
-        <div ref={bottomRef} />
+        {showJumpToLatest && (
+          <button
+            type="button"
+            onClick={() => {
+              stickToBottomRef.current = true;
+              setShowJumpToLatest(false);
+              scrollToBottom(scrollRef.current);
+            }}
+            className="absolute bottom-3 left-1/2 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-indigo-500/40 bg-zinc-900/95 px-3 py-1.5 text-[11px] font-medium text-indigo-200 shadow-lg backdrop-blur hover:bg-zinc-800"
+          >
+            <ArrowDown className="h-3.5 w-3.5" />
+            Jump to latest
+          </button>
+        )}
       </div>
 
       <form
