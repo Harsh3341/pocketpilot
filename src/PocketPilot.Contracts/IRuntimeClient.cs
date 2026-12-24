@@ -23,6 +23,8 @@ public interface IRuntimeClient
     Task<bool> CancelQueuedTurnAsync(string sessionId, string queuedTurnId, CancellationToken ct = default);
     Task<IReadOnlyList<TurnDto>> ListTurnsAsync(string sessionId, int limit = 50, CancellationToken ct = default);
     Task StopTurnAsync(string sessionId, CancellationToken ct = default);
+    Task<SessionUsageDto?> GetSessionUsageAsync(string sessionId, CancellationToken ct = default);
+    Task<WorkspaceUsageDto?> GetWorkspaceUsageAsync(string workspaceId, int days = 14, CancellationToken ct = default);
 
     Task<IReadOnlyList<FileEntryDto>> ListFilesAsync(string cwd, string? relativePath = null, CancellationToken ct = default);
     Task<FileContentDto> ReadFileAsync(string cwd, string relativePath, CancellationToken ct = default);

@@ -131,6 +131,62 @@ public sealed class RuntimeIpcTests : IDisposable
         try { await subTask; } catch (OperationCanceledException) { }
     }
 
+    private sealed class UsageReportingProvider : IAgentProvider
+    {
+        public string Name => "claude";
+        public Task RunTurnAsync(ProviderTurnContext context, ITurnEventSink sink, CancellationToken ct)
+        {
+            sink.Publish(new TurnUsageEvent(context.Session.Id, context.TurnId,
+                new TurnUsageDto(100, 20, 50, 0, 0.25m, "m1", 170, 200000), DateTimeOffset.UtcNow));
+            sink.Publish(new TextDeltaEvent(context.Session.Id, context.TurnId, "done", DateTimeOffset.UtcNow));
+            return Task.CompletedTask;
+        }
+        public Task InterruptAsync(SessionDto session, string? providerTurnId, CancellationToken ct = default) => Task.CompletedTask;
+        public Task<IReadOnlyList<SavedSessionInfoDto>> ListSavedSessionsAsync(int limit = 10, CancellationToken ct = default)
+            => Task.FromResult<IReadOnlyList<SavedSessionInfoDto>>([]);
+        public Task<SavedSessionInfoDto?> FindSavedSessionAsync(string engineSessionId, CancellationToken ct = default)
+            => Task.FromResult<SavedSessionInfoDto?>(null);
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    [Fact]
+    public async Task IpcClientAndServer_RoundTripsUsageSessionAndWorkspace()
+    {
+        string endpoint = OperatingSystem.IsWindows()
+            ? "pocketpilot-usage-test-" + Guid.NewGuid().ToString("N")
+            : Path.Combine(_tempDir, "usage.sock");
+        AppConfig config = new() { AllowedRoots = [_tempDir], DataDir = _tempDir, IpcEndpoint = endpoint };
+        using SqliteSessionStore store = new SqliteSessionStore(_tempDir);
+        RuntimeEventBus bus = new();
+        ApprovalManager approvals = new(store, bus, 30);
+        await using PocketPilotRuntime runtime = new(config, store, bus, approvals, [new UsageReportingProvider()]);
+        await using RuntimeIpcServer server = new(runtime, endpoint);
+        await server.StartAsync();
+        await using RuntimeIpcClient client = new RuntimeIpcClient(endpoint);
+
+        SessionDto session = await client.CreateSessionAsync(new CreateSessionRequest("claude", _projectDir));
+        using CancellationTokenSource cts = new(TimeSpan.FromSeconds(10));
+        TaskCompletionSource<TurnCompletedEvent> done = new();
+        Task sub = Task.Run(async () =>
+        {
+            await foreach (RuntimeEvent ev in client.SubscribeEventsAsync(session.Id, cts.Token))
+                if (ev is TurnCompletedEvent c) { done.TrySetResult(c); break; }
+        });
+        await Task.Delay(100);
+        await client.StartTurnAsync(new StartTurnRequest(session.Id, "hi"));
+        TurnCompletedEvent completed = await done.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await sub;
+
+        Assert.Equal(100, completed.Usage!.InputTokens);
+        SessionUsageDto? sessionUsage = await client.GetSessionUsageAsync(session.Id);
+        Assert.Equal(20, sessionUsage!.Totals.OutputTokens);
+        WorkspaceDto ws = (await client.ListWorkspacesAsync()).Single();
+        WorkspaceUsageDto? wsUsage = await client.GetWorkspaceUsageAsync(ws.Id, 7);
+        Assert.Equal(7, wsUsage!.Days);
+        Assert.Equal(0.25m, wsUsage.Totals.CostUsd);
+        Assert.Null(await client.GetSessionUsageAsync("does-not-exist"));
+    }
+
     public void Dispose()
     {
         try { Directory.Delete(_tempDir, recursive: true); } catch { }

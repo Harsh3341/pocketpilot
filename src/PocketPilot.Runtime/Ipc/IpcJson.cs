@@ -31,6 +31,8 @@ public static class IpcJson
     public const string TurnsQueueCancel = "turns.queue.cancel";
     public const string TurnsList = "turns.list";
     public const string TurnsStop = "turns.stop";
+    public const string UsageSession = "usage.session";
+    public const string UsageWorkspace = "usage.workspace";
     public const string FilesTree = "files.tree";
     public const string FilesRead = "files.read";
     public const string FilesWrite = "files.write";

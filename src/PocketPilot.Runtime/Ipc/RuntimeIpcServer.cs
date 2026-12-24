@@ -314,6 +314,20 @@ public sealed class RuntimeIpcServer(PocketPilotRuntime runtime, string endpoint
                 await runtime.StopTurnAsync(RequireString(p, "sessionId"), ct);
                 return new { ok = true };
 
+            case IpcJson.UsageSession:
+                return await runtime.GetSessionUsageAsync(RequireString(p, "sessionId"), ct);
+
+            case IpcJson.UsageWorkspace:
+            {
+                int days = p.ValueKind == JsonValueKind.Object &&
+                           p.TryGetProperty("days", out JsonElement usageDays) &&
+                           usageDays.TryGetInt32(out int n)
+                    ? n
+                    : 14;
+                WorkspaceUsageDto? usage = await runtime.GetWorkspaceUsageAsync(RequireString(p, "workspaceId"), days, ct);
+                return usage ?? throw new InvalidOperationException("Unknown workspace.");
+            }
+
             case IpcJson.FilesTree:
                 return await runtime.ListFilesAsync(RequireString(p, "cwd"), OptionalString(p, "relativePath"), ct);
 

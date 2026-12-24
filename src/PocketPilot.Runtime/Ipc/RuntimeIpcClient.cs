@@ -109,6 +109,12 @@ public sealed class RuntimeIpcClient(string endpoint) : IRuntimeClient, IAsyncDi
     public async Task StopTurnAsync(string sessionId, CancellationToken ct = default)
         => await CallAsync<JsonElement>(IpcJson.TurnsStop, new { sessionId }, ct);
 
+    public Task<SessionUsageDto?> GetSessionUsageAsync(string sessionId, CancellationToken ct = default)
+        => CallAsync<SessionUsageDto?>(IpcJson.UsageSession, new { sessionId }, ct);
+
+    public Task<WorkspaceUsageDto?> GetWorkspaceUsageAsync(string workspaceId, int days = 14, CancellationToken ct = default)
+        => CallAsync<WorkspaceUsageDto?>(IpcJson.UsageWorkspace, new { workspaceId, days }, ct);
+
     public Task<IReadOnlyList<FileEntryDto>> ListFilesAsync(string cwd, string? relativePath = null, CancellationToken ct = default)
         => CallAsync<IReadOnlyList<FileEntryDto>>(IpcJson.FilesTree, new { cwd, relativePath }, ct);
 
