@@ -23,12 +23,19 @@ public sealed record SlackConfig(
     string AllowedUserId,
     string ApiBase = "https://slack.com/api");
 
+/// <summary>Optional ACP (Agent Client Protocol) external agent definition.</summary>
+public sealed record AcpProviderConfig(
+    string Name,
+    string Command,
+    IReadOnlyList<string> Args);
+
 /// <summary>Application settings loaded from environment variables and optional .env file.</summary>
 public sealed class AppConfig
 {
     public TelegramConfig? Telegram { get; init; }
     public DiscordConfig? Discord { get; init; }
     public SlackConfig? Slack { get; init; }
+    public IReadOnlyList<AcpProviderConfig> AcpProviders { get; init; } = Array.Empty<AcpProviderConfig>();
     public bool AwayModeDefault { get; init; }
     public required IReadOnlyList<string> AllowedRoots { get; init; }
     public int ApprovalPort { get; init; } = 8787;
@@ -49,6 +56,7 @@ public sealed class AppConfig
         TelegramConfig? telegram = LoadTelegramConfig();
         DiscordConfig? discord = LoadDiscordConfig();
         SlackConfig? slack = LoadSlackConfig();
+        IReadOnlyList<AcpProviderConfig> acpProviders = LoadAcpProviders();
         bool awayModeDefault = ParseBool("POCKETPILOT_AWAY_MODE", false);
 
         string dataDir = Path.GetFullPath(ExpandHome(Environment.GetEnvironmentVariable("AGENT_REMOTE_DATA") ?? ".data"));
@@ -79,6 +87,7 @@ public sealed class AppConfig
             Telegram = telegram,
             Discord = discord,
             Slack = slack,
+            AcpProviders = acpProviders,
             AwayModeDefault = awayModeDefault,
             AllowedRoots = roots,
             ApprovalPort = ParseInt("APPROVAL_PORT", 8787, 1, 65535),
@@ -234,6 +243,29 @@ public sealed class AppConfig
         return raw.Equals("1", StringComparison.OrdinalIgnoreCase)
             || raw.Equals("true", StringComparison.OrdinalIgnoreCase)
             || raw.Equals("yes", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Parses optional ACP agent definitions from POCKETPILOT_ACP_PROVIDERS.
+    /// Format: name=command arg1 arg2;other=other-cli acp
+    /// </summary>
+    private static IReadOnlyList<AcpProviderConfig> LoadAcpProviders()
+    {
+        string? raw = NullIfEmpty(Environment.GetEnvironmentVariable("POCKETPILOT_ACP_PROVIDERS"));
+        if (raw is null) return Array.Empty<AcpProviderConfig>();
+
+        List<AcpProviderConfig> list = new();
+        foreach (string entry in raw.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            int eq = entry.IndexOf('=');
+            if (eq <= 0 || eq == entry.Length - 1) continue;
+            string name = entry[..eq].Trim().ToLowerInvariant();
+            string cmdLine = entry[(eq + 1)..].Trim();
+            string[] tokens = cmdLine.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (tokens.Length == 0 || string.IsNullOrWhiteSpace(name)) continue;
+            list.Add(new AcpProviderConfig(name, tokens[0], tokens.Skip(1).ToArray()));
+        }
+        return list;
     }
 
     private static string SanitizePipeSegment(string value)

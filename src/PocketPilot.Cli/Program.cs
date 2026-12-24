@@ -4,6 +4,7 @@ using PocketPilot.Channels.Slack;
 using PocketPilot.Channels.Telegram;
 using PocketPilot.Contracts;
 using PocketPilot.Core;
+using PocketPilot.Providers.Acp;
 using PocketPilot.Providers.Claude;
 using PocketPilot.Providers.Codex;
 using PocketPilot.Runtime;
@@ -75,11 +76,16 @@ public static class Program
         ApprovalManager approvalManager = new(store, eventBus, config.ApprovalTimeoutSec);
 
         string claudeSettingsPath = ClaudeSettings.Write(config, config.DataDir);
-        IAgentProvider[] providers =
-        {
+        List<IAgentProvider> providers =
+        [
             new ClaudeProvider(config, claudeSettingsPath),
             new CodexProvider(config, approvalManager),
-        };
+        ];
+        foreach (AcpProviderConfig acp in config.AcpProviders)
+        {
+            providers.Add(new AcpProvider(acp, approvalManager));
+            Log.Info($"Registered ACP provider '{acp.Name}' ({acp.Command}).");
+        }
 
         await using PocketPilotRuntime runtime = new(config, store, eventBus, approvalManager, providers);
         await using RuntimeIpcServer ipcServer = new(runtime, config.IpcEndpoint);

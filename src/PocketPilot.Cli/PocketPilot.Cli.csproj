@@ -9,6 +9,7 @@
     <ProjectReference Include="..\PocketPilot.Runtime\PocketPilot.Runtime.csproj" />
     <ProjectReference Include="..\PocketPilot.Providers.Claude\PocketPilot.Providers.Claude.csproj" />
     <ProjectReference Include="..\PocketPilot.Providers.Codex\PocketPilot.Providers.Codex.csproj" />
+    <ProjectReference Include="..\PocketPilot.Providers.Acp\PocketPilot.Providers.Acp.csproj" />
     <ProjectReference Include="..\PocketPilot.Channels.Telegram\PocketPilot.Channels.Telegram.csproj" />
     <ProjectReference Include="..\PocketPilot.Channels.Discord\PocketPilot.Channels.Discord.csproj" />
     <ProjectReference Include="..\PocketPilot.Channels.Slack\PocketPilot.Channels.Slack.csproj" />
