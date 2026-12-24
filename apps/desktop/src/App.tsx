@@ -1,10 +1,191 @@
+import { useEffect } from 'react';
+import {
+  FileCode2,
+  GitCompare,
+  MessageSquare,
+  Plus,
+  Search,
+  Settings,
+  Wifi,
+  WifiOff,
+  X,
+} from 'lucide-react';
+import { useRuntimeStore } from './store/useRuntimeStore';
+import { Sidebar } from './components/Sidebar';
+import { ChatPane } from './components/ChatPane';
+import { CodeEditorPane, DiffViewerPane } from './components/EditorPane';
+import { RightPanel } from './components/RightPanel';
+import { TerminalPanel } from './components/TerminalPanel';
+import { InboxPane } from './components/InboxPane';
+import { ConnectionsPane } from './components/ConnectionsPane';
+import { NewTaskModal, SearchModal } from './components/Modals';
+
 export function App() {
+  const {
+    connected,
+    activeTab,
+    errorBanner,
+    setActiveTab,
+    setConnection,
+    setShowNewTaskModal,
+    setShowSearchModal,
+    clearError,
+    handleRuntimeEvent,
+  } = useRuntimeStore();
+
+  useEffect(() => {
+    const api = window.pocketpilot;
+    if (!api) return;
+
+    void api.getConnection().then((state) => {
+      setConnection(state.connected, state.endpoint);
+    });
+
+    const offConn = api.onConnectionChanged((state) => {
+      setConnection(state.connected, state.endpoint);
+    });
+
+    const offEvent = api.onRuntimeEvent((ev) => {
+      handleRuntimeEvent(ev);
+    });
+
+    return () => {
+      offConn();
+      offEvent();
+    };
+  }, [setConnection, handleRuntimeEvent]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setShowSearchModal(true);
+      } else if (e.key === 'Escape') {
+        setShowSearchModal(false);
+        setShowNewTaskModal(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [setShowSearchModal, setShowNewTaskModal]);
+
   return (
-    <div className="flex h-full items-center justify-center bg-zinc-950 text-zinc-100">
-      <div className="text-center">
-        <h1 className="text-xl font-semibold">PocketPilot Desktop IDE</h1>
-        <p className="mt-1 text-sm text-zinc-400">Connecting to local runtime...</p>
+    <div className="flex h-screen w-screen flex-col bg-zinc-950 text-zinc-100">
+      <header className="flex h-11 shrink-0 items-center justify-between border-b border-zinc-800 bg-zinc-950 px-3">
+        <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 font-semibold text-sm tracking-tight">
+            <span className="inline-block h-2.5 w-2.5 rounded-full bg-indigo-500" />
+            PocketPilot
+          </div>
+
+          <button
+            onClick={() => setShowSearchModal(true)}
+            className="flex items-center gap-2 rounded-md border border-zinc-800 bg-zinc-900/70 px-2.5 py-1 text-xs text-zinc-400 hover:border-zinc-700 hover:text-zinc-200"
+          >
+            <Search className="h-3.5 w-3.5" />
+            <span>Search</span>
+            <kbd className="rounded bg-zinc-800 px-1 text-[10px] text-zinc-400">Ctrl K</kbd>
+          </button>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => setShowNewTaskModal(true)}
+            className="inline-flex items-center gap-1 rounded-md bg-indigo-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-indigo-500"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            New Task
+          </button>
+
+          <button
+            onClick={() => setActiveTab('connections')}
+            className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs ${
+              connected
+                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                : 'border-rose-500/30 bg-rose-500/10 text-rose-300'
+            }`}
+          >
+            {connected ? <Wifi className="h-3.5 w-3.5" /> : <WifiOff className="h-3.5 w-3.5" />}
+            {connected ? 'Connected' : 'Reconnecting'}
+          </button>
+
+          <button
+            onClick={() => setActiveTab('connections')}
+            title="Settings & Connections"
+            className="rounded p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+          >
+            <Settings className="h-4 w-4" />
+          </button>
+        </div>
+      </header>
+
+      {errorBanner && (
+        <div className="flex items-center justify-between border-b border-rose-500/30 bg-rose-500/10 px-4 py-1.5 text-xs text-rose-200">
+          <span>{errorBanner}</span>
+          <button onClick={clearError} className="rounded p-0.5 hover:bg-rose-500/20">
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      <div className="flex flex-1 min-h-0">
+        <Sidebar />
+
+        <div className="flex flex-1 flex-col min-w-0">
+          {activeTab !== 'inbox' && activeTab !== 'connections' && (
+            <div className="flex h-9 shrink-0 items-center gap-1 border-b border-zinc-800 bg-zinc-950/80 px-3">
+              <button
+                onClick={() => setActiveTab('chat')}
+                className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium ${
+                  activeTab === 'chat'
+                    ? 'bg-zinc-800 text-zinc-100'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                <MessageSquare className="h-3.5 w-3.5" />
+                Agent Chat
+              </button>
+              <button
+                onClick={() => setActiveTab('editor')}
+                className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium ${
+                  activeTab === 'editor'
+                    ? 'bg-zinc-800 text-zinc-100'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                <FileCode2 className="h-3.5 w-3.5" />
+                Editor
+              </button>
+              <button
+                onClick={() => setActiveTab('diff')}
+                className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium ${
+                  activeTab === 'diff'
+                    ? 'bg-zinc-800 text-zinc-100'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                <GitCompare className="h-3.5 w-3.5" />
+                Diff
+              </button>
+            </div>
+          )}
+
+          <main className="flex-1 min-h-0 overflow-hidden">
+            {activeTab === 'chat' && <ChatPane />}
+            {activeTab === 'editor' && <CodeEditorPane />}
+            {activeTab === 'diff' && <DiffViewerPane />}
+            {activeTab === 'inbox' && <InboxPane />}
+            {activeTab === 'connections' && <ConnectionsPane />}
+          </main>
+
+          <TerminalPanel />
+        </div>
+
+        <RightPanel />
       </div>
+
+      <NewTaskModal />
+      <SearchModal />
     </div>
   );
 }
