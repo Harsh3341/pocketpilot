@@ -52,6 +52,7 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
     private readonly ApprovalManager _approvals;
     private readonly NotificationRouter _notifications;
     private readonly TaskCoordinator _coordinator;
+    private readonly VillageService _village;
     private readonly OsCredentialStore _credentials;
     private readonly Dictionary<string, IAgentProvider> _providers;
     private readonly List<string> _channelNames = new();
@@ -87,6 +88,7 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
             sessionId => _store.GetSession(sessionId)?.Label,
             config.AwayModeDefault);
         _coordinator = new TaskCoordinator(this, _fileGit);
+        _village = new VillageService(this, _store);
         _credentials = credentialStore ?? new OsCredentialStore();
         _providers = providers.ToDictionary(p => p.Name, StringComparer.OrdinalIgnoreCase);
 
@@ -151,6 +153,24 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
 
     public Task<AgentTeamRunDto> StartAgentTeamAsync(StartAgentTeamRequest request, CancellationToken ct = default)
         => _coordinator.StartAgentTeamAsync(request, ct);
+
+    public IReadOnlyList<string> GetRegisteredProviders()
+        => _providers.Keys.OrderBy(k => k, StringComparer.OrdinalIgnoreCase).ToList();
+
+    public Task<VillageStateDto> GetVillageAsync(string workspacePath, CancellationToken ct = default)
+        => Task.FromResult(_village.GetVillage(workspacePath));
+
+    public Task<VillageDistrictDto> UpsertVillageDistrictAsync(UpsertVillageDistrictRequest request, CancellationToken ct = default)
+        => Task.FromResult(_village.UpsertDistrict(request));
+
+    public Task<bool> DeleteVillageDistrictAsync(string districtId, CancellationToken ct = default)
+        => Task.FromResult(_village.DeleteDistrict(districtId));
+
+    public Task<VillageRouteResultDto> RouteVillageTaskAsync(string workspacePath, string prompt, CancellationToken ct = default)
+        => Task.FromResult(_village.RouteTask(workspacePath, prompt));
+
+    public Task<VillageDispatchResultDto> DispatchVillageTaskAsync(VillageDispatchRequest request, CancellationToken ct = default)
+        => _village.DispatchAsync(request, ct);
 
     public Task<CredentialStoreStatusDto> GetCredentialStatusAsync(CancellationToken ct = default)
         => Task.FromResult(new CredentialStoreStatusDto(_credentials.BackendName, _credentials.ListKeys()));

@@ -57,6 +57,11 @@ public static class IpcJson
     public const string AwaySummary = "away.summary";
     public const string OrchestrationReview = "orchestration.review";
     public const string OrchestrationTeam = "orchestration.team";
+    public const string VillageGet = "village.get";
+    public const string VillageDistrictUpsert = "village.district.upsert";
+    public const string VillageDistrictDelete = "village.district.delete";
+    public const string VillageRoute = "village.route";
+    public const string VillageDispatch = "village.dispatch";
     public const string CredentialsStatus = "credentials.status";
     public const string CredentialsSet = "credentials.set";
     public const string CredentialsDelete = "credentials.delete";

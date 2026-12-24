@@ -173,6 +173,44 @@ export interface PullRequestInfoDto {
   error?: string | null;
 }
 
+export interface VillageDistrictDto {
+  id: string;
+  slug: string;
+  name: string;
+  role: string;
+  category: string;
+  provider: string;
+  systemPrompt: string;
+  keywords: string[];
+  gridX: number;
+  gridY: number;
+  level: number;
+  missionsCompleted: number;
+  isTownHall: boolean;
+  activeSessionId?: string | null;
+  status: string;
+}
+
+export interface VillageStateDto {
+  workspacePath: string;
+  townHallLevel: number;
+  totalMissions: number;
+  districts: VillageDistrictDto[];
+}
+
+export interface VillageRouteResultDto {
+  primary: VillageDistrictDto;
+  matched: VillageDistrictDto[];
+  reason: string;
+}
+
+export interface VillageDispatchResultDto {
+  district: VillageDistrictDto;
+  session: SessionDto;
+  turn: TurnDto;
+  routingReason: string;
+}
+
 export interface GitStatusDto {
   isGitRepo: boolean;
   branch?: string | null;

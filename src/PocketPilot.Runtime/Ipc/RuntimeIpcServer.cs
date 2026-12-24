@@ -486,6 +486,29 @@ public sealed class RuntimeIpcServer(PocketPilotRuntime runtime, string endpoint
                 return await runtime.StartAgentTeamAsync(req, ct);
             }
 
+            case IpcJson.VillageGet:
+                return await runtime.GetVillageAsync(RequireString(p, "workspacePath"), ct);
+
+            case IpcJson.VillageDistrictUpsert:
+            {
+                UpsertVillageDistrictRequest req = p.Deserialize<UpsertVillageDistrictRequest>(IpcJson.Options)
+                    ?? throw new InvalidOperationException("Invalid village district request.");
+                return await runtime.UpsertVillageDistrictAsync(req, ct);
+            }
+
+            case IpcJson.VillageDistrictDelete:
+                return await runtime.DeleteVillageDistrictAsync(RequireString(p, "districtId"), ct);
+
+            case IpcJson.VillageRoute:
+                return await runtime.RouteVillageTaskAsync(RequireString(p, "workspacePath"), RequireString(p, "prompt"), ct);
+
+            case IpcJson.VillageDispatch:
+            {
+                VillageDispatchRequest req = p.Deserialize<VillageDispatchRequest>(IpcJson.Options)
+                    ?? throw new InvalidOperationException("Invalid village dispatch request.");
+                return await runtime.DispatchVillageTaskAsync(req, ct);
+            }
+
             case IpcJson.CredentialsStatus:
                 return await runtime.GetCredentialStatusAsync(ct);
 

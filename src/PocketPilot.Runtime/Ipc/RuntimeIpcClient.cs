@@ -201,6 +201,21 @@ public sealed class RuntimeIpcClient(string endpoint) : IRuntimeClient, IAsyncDi
     public Task<AgentTeamRunDto> StartAgentTeamAsync(StartAgentTeamRequest request, CancellationToken ct = default)
         => CallAsync<AgentTeamRunDto>(IpcJson.OrchestrationTeam, request, ct);
 
+    public Task<VillageStateDto> GetVillageAsync(string workspacePath, CancellationToken ct = default)
+        => CallAsync<VillageStateDto>(IpcJson.VillageGet, new { workspacePath }, ct);
+
+    public Task<VillageDistrictDto> UpsertVillageDistrictAsync(UpsertVillageDistrictRequest request, CancellationToken ct = default)
+        => CallAsync<VillageDistrictDto>(IpcJson.VillageDistrictUpsert, request, ct);
+
+    public Task<bool> DeleteVillageDistrictAsync(string districtId, CancellationToken ct = default)
+        => CallAsync<bool>(IpcJson.VillageDistrictDelete, new { districtId }, ct);
+
+    public Task<VillageRouteResultDto> RouteVillageTaskAsync(string workspacePath, string prompt, CancellationToken ct = default)
+        => CallAsync<VillageRouteResultDto>(IpcJson.VillageRoute, new { workspacePath, prompt }, ct);
+
+    public Task<VillageDispatchResultDto> DispatchVillageTaskAsync(VillageDispatchRequest request, CancellationToken ct = default)
+        => CallAsync<VillageDispatchResultDto>(IpcJson.VillageDispatch, request, ct);
+
     public Task<CredentialStoreStatusDto> GetCredentialStatusAsync(CancellationToken ct = default)
         => CallAsync<CredentialStoreStatusDto>(IpcJson.CredentialsStatus, null, ct);
 

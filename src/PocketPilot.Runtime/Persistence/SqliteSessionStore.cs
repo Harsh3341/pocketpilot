@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using PocketPilot.Contracts;
 using PocketPilot.Core;
@@ -120,6 +121,23 @@ public sealed class SqliteSessionStore : IDisposable
                 );
 
                 CREATE INDEX IF NOT EXISTS idx_approval_rules_ws ON approval_rules(workspace_path, tool_name);
+
+                CREATE TABLE IF NOT EXISTS village_districts (
+                    id TEXT PRIMARY KEY,
+                    slug TEXT NOT NULL UNIQUE,
+                    name TEXT NOT NULL,
+                    role TEXT NOT NULL,
+                    category TEXT NOT NULL,
+                    provider TEXT NOT NULL,
+                    system_prompt TEXT NOT NULL,
+                    keywords_json TEXT NOT NULL,
+                    grid_x INTEGER NOT NULL,
+                    grid_y INTEGER NOT NULL,
+                    level INTEGER NOT NULL DEFAULT 1,
+                    missions_completed INTEGER NOT NULL DEFAULT 0,
+                    is_town_hall INTEGER NOT NULL DEFAULT 0,
+                    active_session_id TEXT
+                );
                 """;
             cmd.ExecuteNonQuery();
 
@@ -953,6 +971,134 @@ public sealed class SqliteSessionStore : IDisposable
             reader.IsDBNull(5) ? null : reader.GetString(5),
             DateTimeOffset.Parse(reader.GetString(6)),
             reader.IsDBNull(7) ? null : DateTimeOffset.Parse(reader.GetString(7)));
+    }
+
+    public IReadOnlyList<VillageDistrictDto> ListVillageDistricts()
+    {
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            using SqliteCommand cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                SELECT id, slug, name, role, category, provider, system_prompt, keywords_json,
+                       grid_x, grid_y, level, missions_completed, is_town_hall, active_session_id
+                FROM village_districts
+                ORDER BY is_town_hall DESC, name ASC;
+                """;
+            using SqliteDataReader reader = cmd.ExecuteReader();
+            List<VillageDistrictDto> list = [];
+            while (reader.Read())
+                list.Add(ReadVillageDistrict(reader));
+            return list;
+        }
+    }
+
+    public VillageDistrictDto UpsertVillageDistrict(UpsertVillageDistrictRequest req)
+    {
+        string id = string.IsNullOrWhiteSpace(req.Id) ? Guid.NewGuid().ToString("N")[..12] : req.Id.Trim();
+        string slug = req.Slug.Trim().ToLowerInvariant();
+        string keywordsJson = JsonSerializer.Serialize(req.Keywords ?? []);
+
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            using SqliteCommand cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                INSERT INTO village_districts (
+                    id, slug, name, role, category, provider, system_prompt, keywords_json,
+                    grid_x, grid_y, level, missions_completed, is_town_hall, active_session_id
+                )
+                VALUES (
+                    $id, $slug, $name, $role, $category, $provider, $systemPrompt, $keywordsJson,
+                    $gridX, $gridY, 1, 0, $isTownHall, NULL
+                )
+                ON CONFLICT(id) DO UPDATE SET
+                    slug = excluded.slug,
+                    name = excluded.name,
+                    role = excluded.role,
+                    category = excluded.category,
+                    provider = excluded.provider,
+                    system_prompt = excluded.system_prompt,
+                    keywords_json = excluded.keywords_json,
+                    grid_x = excluded.grid_x,
+                    grid_y = excluded.grid_y,
+                    is_town_hall = excluded.is_town_hall;
+                """;
+            cmd.Parameters.AddWithValue("$id", id);
+            cmd.Parameters.AddWithValue("$slug", slug);
+            cmd.Parameters.AddWithValue("$name", req.Name.Trim());
+            cmd.Parameters.AddWithValue("$role", req.Role.Trim());
+            cmd.Parameters.AddWithValue("$category", req.Category.Trim());
+            cmd.Parameters.AddWithValue("$provider", req.Provider.Trim().ToLowerInvariant());
+            cmd.Parameters.AddWithValue("$systemPrompt", req.SystemPrompt ?? "");
+            cmd.Parameters.AddWithValue("$keywordsJson", keywordsJson);
+            cmd.Parameters.AddWithValue("$gridX", req.GridX);
+            cmd.Parameters.AddWithValue("$gridY", req.GridY);
+            cmd.Parameters.AddWithValue("$isTownHall", req.IsTownHall ? 1 : 0);
+            cmd.ExecuteNonQuery();
+        }
+
+        return ListVillageDistricts().First(d => d.Id == id);
+    }
+
+    public bool DeleteVillageDistrict(string districtId)
+    {
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            using SqliteCommand cmd = conn.CreateCommand();
+            cmd.CommandText = "DELETE FROM village_districts WHERE id = $id AND is_town_hall = 0;";
+            cmd.Parameters.AddWithValue("$id", districtId);
+            return cmd.ExecuteNonQuery() > 0;
+        }
+    }
+
+    public VillageDistrictDto? RecordVillageDistrictMission(string districtId, string sessionId)
+    {
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            using SqliteCommand cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                UPDATE village_districts
+                SET missions_completed = missions_completed + 1,
+                    level = 1 + ((missions_completed + 1) / 3),
+                    active_session_id = $sessionId
+                WHERE id = $id;
+                """;
+            cmd.Parameters.AddWithValue("$sessionId", sessionId);
+            cmd.Parameters.AddWithValue("$id", districtId);
+            cmd.ExecuteNonQuery();
+        }
+
+        return ListVillageDistricts().FirstOrDefault(d => d.Id == districtId);
+    }
+
+    private static VillageDistrictDto ReadVillageDistrict(SqliteDataReader reader)
+    {
+        IReadOnlyList<string> keywords = [];
+        try
+        {
+            keywords = JsonSerializer.Deserialize<List<string>>(reader.GetString(7)) ?? [];
+        }
+        catch { /* fallback to empty */ }
+
+        return new VillageDistrictDto(
+            reader.GetString(0),
+            reader.GetString(1),
+            reader.GetString(2),
+            reader.GetString(3),
+            reader.GetString(4),
+            reader.GetString(5),
+            reader.GetString(6),
+            keywords,
+            reader.GetInt32(8),
+            reader.GetInt32(9),
+            reader.GetInt32(10),
+            reader.GetInt32(11),
+            reader.GetInt32(12) != 0,
+            reader.IsDBNull(13) ? null : reader.GetString(13),
+            "Idle");
     }
 
     private static string NormalizePath(string path)

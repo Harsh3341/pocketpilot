@@ -1,6 +1,7 @@
 import {
   FolderOpen,
   Inbox,
+  Landmark,
   Link2,
   Plus,
   ChevronDown,
@@ -100,6 +101,7 @@ export function Sidebar() {
                         session.id === activeSessionId &&
                         activeTab !== 'inbox' &&
                         activeTab !== 'agents' &&
+                        activeTab !== 'village' &&
                         activeTab !== 'connections';
                       const hasPending = pendingBySession.has(session.id);
                       const dotClass = hasPending
@@ -152,6 +154,18 @@ export function Sidebar() {
               {pendingDecisions.length}
             </span>
           )}
+        </button>
+
+        <button
+          onClick={() => setActiveTab('village')}
+          className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium transition ${
+            activeTab === 'village'
+              ? 'bg-amber-500/20 text-amber-200'
+              : 'text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200'
+          }`}
+        >
+          <Landmark className="h-3.5 w-3.5 text-amber-400" />
+          Agent Village
         </button>
 
         <button

@@ -54,6 +54,12 @@ public interface IRuntimeClient
     Task<CrossAgentReviewResultDto> StartCrossAgentReviewAsync(CrossAgentReviewRequest request, CancellationToken ct = default);
     Task<AgentTeamRunDto> StartAgentTeamAsync(StartAgentTeamRequest request, CancellationToken ct = default);
 
+    Task<VillageStateDto> GetVillageAsync(string workspacePath, CancellationToken ct = default);
+    Task<VillageDistrictDto> UpsertVillageDistrictAsync(UpsertVillageDistrictRequest request, CancellationToken ct = default);
+    Task<bool> DeleteVillageDistrictAsync(string districtId, CancellationToken ct = default);
+    Task<VillageRouteResultDto> RouteVillageTaskAsync(string workspacePath, string prompt, CancellationToken ct = default);
+    Task<VillageDispatchResultDto> DispatchVillageTaskAsync(VillageDispatchRequest request, CancellationToken ct = default);
+
     Task<CredentialStoreStatusDto> GetCredentialStatusAsync(CancellationToken ct = default);
     Task SetCredentialAsync(string key, string value, CancellationToken ct = default);
     Task<bool> DeleteCredentialAsync(string key, CancellationToken ct = default);

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
+  Landmark,
   Loader2,
   Paperclip,
   Send,
@@ -13,7 +14,12 @@ import { useRuntimeStore } from '../store/useRuntimeStore';
 import { DecisionCard } from './DecisionCard';
 import { MarkdownMessage } from './MarkdownMessage';
 import { formatProviderName } from '../utils/providers';
-import type { FileEntryDto, PermissionMode } from '../types';
+import type {
+  FileEntryDto,
+  PermissionMode,
+  VillageDispatchResultDto,
+  VillageRouteResultDto,
+} from '../types';
 
 interface ComposerAttachment {
   id: string;
@@ -42,6 +48,8 @@ export function ChatPane() {
     removeReviewComment,
     clearReviewComments,
     setShowNewTaskModal,
+    selectSession,
+    refreshAll,
   } = useRuntimeStore();
 
   const [prompt, setPrompt] = useState('');
@@ -49,6 +57,7 @@ export function ChatPane() {
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
   const [workspaceFiles, setWorkspaceFiles] = useState<FileEntryDto[]>([]);
   const [dragOver, setDragOver] = useState(false);
+  const [villageHint, setVillageHint] = useState<VillageRouteResultDto | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
 
   const session = sessions.find((s) => s.id === activeSessionId) ?? null;
@@ -65,6 +74,29 @@ export function ChatPane() {
       .then((entries) => setWorkspaceFiles(entries))
       .catch(() => setWorkspaceFiles([]));
   }, [session?.cwd]);
+
+  useEffect(() => {
+    if (!session?.cwd || prompt.trim().length < 4 || prompt.trim().startsWith('/')) {
+      setVillageHint(null);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void window.pocketpilot
+        ?.call<VillageRouteResultDto>('village.route', {
+          workspacePath: session.cwd,
+          prompt: prompt.trim(),
+        })
+        .then((res) => {
+          if (res && !res.primary.isTownHall && res.primary.activeSessionId !== session.id) {
+            setVillageHint(res);
+          } else {
+            setVillageHint(null);
+          }
+        })
+        .catch(() => setVillageHint(null));
+    }, 260);
+    return () => window.clearTimeout(timer);
+  }, [session?.cwd, session?.id, prompt]);
   const sessionDecisions = session
     ? pendingDecisions.filter((d) => !d.sessionId || d.sessionId === session.id)
     : [];
@@ -466,6 +498,43 @@ export function ChatPane() {
             ))}
           </div>
         )}
+        {villageHint && (
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-950/25 px-2.5 py-1.5 text-[11px] text-amber-200">
+            <span className="flex items-center gap-1.5 truncate">
+              <Landmark className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+              <span className="truncate">
+                Village specialist matched: <strong>{villageHint.primary.name}</strong> (Lv.{villageHint.primary.level} · {villageHint.primary.role})
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={async () => {
+                const text = prompt.trim();
+                if (!text) return;
+                try {
+                  const res = await window.pocketpilot?.call<VillageDispatchResultDto>('village.dispatch', {
+                    workspacePath: session.cwd,
+                    prompt: text,
+                    districtIdOrSlug: villageHint.primary.id,
+                    autoRoute: false,
+                  });
+                  if (res) {
+                    setPrompt('');
+                    setVillageHint(null);
+                    await refreshAll();
+                    await selectSession(res.session.id);
+                  }
+                } catch {
+                  // ignore dispatch failure
+                }
+              }}
+              className="shrink-0 rounded bg-amber-600 px-2 py-0.5 text-[10px] font-medium text-white hover:bg-amber-500"
+            >
+              Refer to {villageHint.primary.name}
+            </button>
+          </div>
+        )}
+
         <div className="flex items-end gap-2 rounded-xl border border-zinc-800 bg-zinc-900/80 px-3 py-2 focus-within:border-indigo-500/60">
           <textarea
             value={prompt}
