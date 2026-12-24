@@ -47,6 +47,7 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
     private readonly SqliteSessionStore _store;
     private readonly WorkspaceService _workspaces;
     private readonly WorkspaceFileGitService _fileGit;
+    private readonly WorkspaceWatcher _watcher;
     private readonly RuntimeEventBus _eventBus;
     private readonly ApprovalManager _approvals;
     private readonly NotificationRouter _notifications;
@@ -79,6 +80,7 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
         _approvals = approvals;
         _workspaces = new WorkspaceService(config, store);
         _fileGit = new WorkspaceFileGitService(config);
+        _watcher = new WorkspaceWatcher(_fileGit, eventBus);
         _notifications = new NotificationRouter(
             eventBus,
             sessionId => _store.GetSession(sessionId)?.Label,
@@ -98,6 +100,9 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
             foreach (WorkspaceDto ws in _store.ListWorkspaces())
                 _config.AddAllowedRoot(ws.RootPath);
         }
+
+        foreach (WorkspaceDto ws in _store.ListWorkspaces())
+            _watcher.Watch(ws.RootPath);
     }
 
     public void RegisterChannelName(string name)
@@ -161,8 +166,12 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
     public Task<IReadOnlyList<WorkspaceDto>> ListWorkspacesAsync(CancellationToken ct = default)
         => _workspaces.ListWorkspacesAsync(ct);
 
-    public Task<WorkspaceDto> EnsureWorkspaceAsync(string path, CancellationToken ct = default)
-        => _workspaces.EnsureWorkspaceAsync(path, ct);
+    public async Task<WorkspaceDto> EnsureWorkspaceAsync(string path, CancellationToken ct = default)
+    {
+        WorkspaceDto ws = await _workspaces.EnsureWorkspaceAsync(path, ct);
+        _watcher.Watch(ws.RootPath);
+        return ws;
+    }
 
     public Task<IReadOnlyList<SessionDto>> ListSessionsAsync(string? workspaceId = null, CancellationToken ct = default)
         => Task.FromResult(_store.ListSessions(workspaceId));
@@ -343,10 +352,27 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
     }
 
     public Task<GitStatusDto> GetGitStatusAsync(string cwd, CancellationToken ct = default)
-        => _fileGit.GetGitStatusAsync(cwd, ct);
+    {
+        _watcher.Watch(cwd);
+        return _fileGit.GetGitStatusAsync(cwd, ct);
+    }
 
-    public Task<GitFileDiffDto> GetGitFileDiffAsync(string cwd, string relativePath, CancellationToken ct = default)
-        => _fileGit.GetGitFileDiffAsync(cwd, relativePath, ct);
+    public Task<GitFileDiffDto> GetGitFileDiffAsync(
+        string cwd,
+        string relativePath,
+        string? baseRef = null,
+        string? targetRef = null,
+        CancellationToken ct = default)
+    {
+        _watcher.Watch(cwd);
+        return _fileGit.GetGitFileDiffAsync(cwd, relativePath, baseRef, targetRef, ct);
+    }
+
+    public Task<IReadOnlyList<GitCommitSummaryDto>> ListGitCommitsAsync(string cwd, int limit = 25, CancellationToken ct = default)
+        => _fileGit.ListRecentCommitsAsync(cwd, limit, ct);
+
+    public Task<GitStatusDto> GetGitCommitChangesAsync(string cwd, string commitSha, CancellationToken ct = default)
+        => _fileGit.GetGitCommitChangesAsync(cwd, commitSha, ct);
 
     public Task<IReadOnlyList<GitWorktreeDto>> ListWorktreesAsync(string repoPath, CancellationToken ct = default)
         => _fileGit.ListWorktreesAsync(repoPath, ct);
@@ -693,6 +719,7 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        _watcher.Dispose();
         _approvals.CancelAll("Runtime stopped");
 
         List<string> activeSessionIds;

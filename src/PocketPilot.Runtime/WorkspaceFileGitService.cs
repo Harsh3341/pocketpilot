@@ -118,17 +118,95 @@ public sealed class WorkspaceFileGitService(AppConfig config)
         return new GitStatusDto(true, branch, totalAdd, totalDel, changes);
     }
 
-    public async Task<GitFileDiffDto> GetGitFileDiffAsync(string cwd, string relativePath, CancellationToken ct = default)
+    public async Task<GitFileDiffDto> GetGitFileDiffAsync(
+        string cwd,
+        string relativePath,
+        string? baseRef = null,
+        string? targetRef = null,
+        CancellationToken ct = default)
     {
         string root = config.ResolveProjectPath(cwd);
         string target = ResolveSafePath(root, relativePath);
         string normalizedRel = Path.GetRelativePath(root, target).Replace('\\', '/');
 
-        (int headCode, string headContent) = await RunGitAsync(root, new[] { "show", $"HEAD:{normalizedRel}" }, ct);
-        string original = headCode == 0 ? headContent : "";
-        string modified = File.Exists(target) ? await File.ReadAllTextAsync(target, Encoding.UTF8, ct) : "";
+        string resolvedBase = string.IsNullOrWhiteSpace(baseRef) ? "HEAD" : baseRef.Trim();
+        (int baseCode, string baseContent) = await RunGitAsync(root, new[] { "show", $"{resolvedBase}:{normalizedRel}" }, ct);
+        string original = baseCode == 0 ? baseContent : "";
 
-        return new GitFileDiffDto(normalizedRel, original, modified);
+        string modified;
+        if (!string.IsNullOrWhiteSpace(targetRef))
+        {
+            (int targetCode, string targetContent) = await RunGitAsync(root, new[] { "show", $"{targetRef.Trim()}:{normalizedRel}" }, ct);
+            modified = targetCode == 0 ? targetContent : "";
+        }
+        else
+        {
+            modified = File.Exists(target) ? await File.ReadAllTextAsync(target, Encoding.UTF8, ct) : "";
+        }
+
+        return new GitFileDiffDto(normalizedRel, original, modified, resolvedBase, targetRef);
+    }
+
+    public async Task<IReadOnlyList<GitCommitSummaryDto>> ListRecentCommitsAsync(
+        string cwd,
+        int limit = 25,
+        CancellationToken ct = default)
+    {
+        string root = config.ResolveProjectPath(cwd);
+        int clamped = Math.Clamp(limit, 1, 100);
+        (int code, string output) = await RunGitAsync(
+            root,
+            new[] { "log", $"-n{clamped}", "--format=%H%x1f%h%x1f%s%x1f%an%x1f%aI" },
+            ct);
+        if (code != 0 || string.IsNullOrWhiteSpace(output))
+            return [];
+
+        List<GitCommitSummaryDto> commits = new();
+        foreach (string rawLine in output.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            string[] parts = rawLine.TrimEnd('\r').Split('\x1f');
+            if (parts.Length < 5) continue;
+            DateTimeOffset date = DateTimeOffset.TryParse(parts[4], out DateTimeOffset parsed)
+                ? parsed
+                : DateTimeOffset.UtcNow;
+            commits.Add(new GitCommitSummaryDto(parts[0], parts[1], parts[2], parts[3], date));
+        }
+        return commits;
+    }
+
+    public async Task<GitStatusDto> GetGitCommitChangesAsync(string cwd, string commitSha, CancellationToken ct = default)
+    {
+        string root = config.ResolveProjectPath(cwd);
+        string sha = commitSha.Trim();
+        (_, string numstat) = await RunGitAsync(root, new[] { "diff-tree", "--no-commit-id", "--numstat", "-r", "--root", sha }, ct);
+        (_, string nameStatus) = await RunGitAsync(root, new[] { "diff-tree", "--no-commit-id", "--name-status", "-r", "--root", sha }, ct);
+
+        Dictionary<string, (int Add, int Del)> stats = new(StringComparer.OrdinalIgnoreCase);
+        foreach (string line in numstat.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            string[] parts = line.TrimEnd('\r').Split('\t');
+            if (parts.Length < 3) continue;
+            int add = int.TryParse(parts[0], out int a) ? a : 0;
+            int del = int.TryParse(parts[1], out int d) ? d : 0;
+            stats[parts[2].Replace('\\', '/')] = (add, del);
+        }
+
+        List<GitFileChangeDto> changes = new();
+        int totalAdd = 0;
+        int totalDel = 0;
+        foreach (string line in nameStatus.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            string[] parts = line.TrimEnd('\r').Split('\t');
+            if (parts.Length < 2) continue;
+            string status = parts[0].Length > 0 ? parts[0][..1] : "M";
+            string path = parts[^1].Replace('\\', '/');
+            (int add, int del) = stats.TryGetValue(path, out (int Add, int Del) s) ? s : (0, 0);
+            totalAdd += add;
+            totalDel += del;
+            changes.Add(new GitFileChangeDto(path, status, add, del));
+        }
+
+        return new GitStatusDto(true, sha[..Math.Min(7, sha.Length)], totalAdd, totalDel, changes);
     }
 
     public async Task<string> GetUnifiedDiffSummaryAsync(string cwd, int maxChars = 24000, CancellationToken ct = default)

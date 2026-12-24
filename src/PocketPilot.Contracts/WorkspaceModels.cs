@@ -26,7 +26,16 @@ public sealed record GitStatusDto(
 public sealed record GitFileDiffDto(
     string Path,
     string OriginalContent,
-    string ModifiedContent);
+    string ModifiedContent,
+    string? BaseRef = null,
+    string? TargetRef = null);
+
+public sealed record GitCommitSummaryDto(
+    string Sha,
+    string ShortSha,
+    string Subject,
+    string Author,
+    DateTimeOffset Date);
 
 public sealed record GitWorktreeDto(
     string Path,

@@ -31,6 +31,8 @@ public static class IpcJson
     public const string FilesWrite = "files.write";
     public const string GitStatus = "git.status";
     public const string GitDiff = "git.diff";
+    public const string GitCommits = "git.commits";
+    public const string GitCommitChanges = "git.commitChanges";
     public const string WorktreesList = "worktrees.list";
     public const string WorktreesCreate = "worktrees.create";
     public const string WorktreesRemove = "worktrees.remove";

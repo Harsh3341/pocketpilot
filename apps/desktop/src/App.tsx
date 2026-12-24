@@ -72,8 +72,19 @@ export function App() {
         setShowNewTaskModal(false);
       }
     };
+    const onFocus = () => {
+      const state = useRuntimeStore.getState();
+      const active = state.sessions.find((s) => s.id === state.activeSessionId);
+      if (active?.cwd) {
+        void state.refreshGitStatus(active.cwd);
+      }
+    };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('focus', onFocus);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('focus', onFocus);
+    };
   }, [setShowSearchModal, setShowNewTaskModal]);
 
   return (

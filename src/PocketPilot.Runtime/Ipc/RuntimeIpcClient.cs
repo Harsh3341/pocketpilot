@@ -106,8 +106,16 @@ public sealed class RuntimeIpcClient(string endpoint) : IRuntimeClient, IAsyncDi
     public Task<GitStatusDto> GetGitStatusAsync(string cwd, CancellationToken ct = default)
         => CallAsync<GitStatusDto>(IpcJson.GitStatus, new { cwd }, ct);
 
-    public Task<GitFileDiffDto> GetGitFileDiffAsync(string cwd, string relativePath, CancellationToken ct = default)
-        => CallAsync<GitFileDiffDto>(IpcJson.GitDiff, new { cwd, relativePath }, ct);
+    public Task<GitFileDiffDto> GetGitFileDiffAsync(
+        string cwd,
+        string relativePath,
+        string? baseRef = null,
+        string? targetRef = null,
+        CancellationToken ct = default)
+        => CallAsync<GitFileDiffDto>(IpcJson.GitDiff, new { cwd, relativePath, baseRef, targetRef }, ct);
+
+    public Task<IReadOnlyList<GitCommitSummaryDto>> ListGitCommitsAsync(string cwd, int limit = 25, CancellationToken ct = default)
+        => CallAsync<IReadOnlyList<GitCommitSummaryDto>>(IpcJson.GitCommits, new { cwd, limit }, ct);
 
     public Task<IReadOnlyList<GitWorktreeDto>> ListWorktreesAsync(string repoPath, CancellationToken ct = default)
         => CallAsync<IReadOnlyList<GitWorktreeDto>>(IpcJson.WorktreesList, new { repoPath }, ct);

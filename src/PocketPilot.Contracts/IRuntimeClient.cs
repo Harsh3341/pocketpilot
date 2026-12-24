@@ -23,7 +23,8 @@ public interface IRuntimeClient
     Task<FileContentDto> ReadFileAsync(string cwd, string relativePath, CancellationToken ct = default);
     Task WriteFileAsync(string cwd, string relativePath, string content, CancellationToken ct = default);
     Task<GitStatusDto> GetGitStatusAsync(string cwd, CancellationToken ct = default);
-    Task<GitFileDiffDto> GetGitFileDiffAsync(string cwd, string relativePath, CancellationToken ct = default);
+    Task<GitFileDiffDto> GetGitFileDiffAsync(string cwd, string relativePath, string? baseRef = null, string? targetRef = null, CancellationToken ct = default);
+    Task<IReadOnlyList<GitCommitSummaryDto>> ListGitCommitsAsync(string cwd, int limit = 25, CancellationToken ct = default);
     Task<IReadOnlyList<GitWorktreeDto>> ListWorktreesAsync(string repoPath, CancellationToken ct = default);
     Task<GitWorktreeDto> CreateWorktreeAsync(CreateWorktreeRequest request, CancellationToken ct = default);
     Task RemoveWorktreeAsync(string repoPath, string worktreePath, bool force = false, CancellationToken ct = default);

@@ -304,7 +304,25 @@ public sealed class RuntimeIpcServer(PocketPilotRuntime runtime, string endpoint
                 return await runtime.GetGitStatusAsync(RequireString(p, "cwd"), ct);
 
             case IpcJson.GitDiff:
-                return await runtime.GetGitFileDiffAsync(RequireString(p, "cwd"), RequireString(p, "relativePath"), ct);
+                return await runtime.GetGitFileDiffAsync(
+                    RequireString(p, "cwd"),
+                    RequireString(p, "relativePath"),
+                    OptionalString(p, "baseRef"),
+                    OptionalString(p, "targetRef"),
+                    ct);
+
+            case IpcJson.GitCommits:
+            {
+                int limit = p.ValueKind == JsonValueKind.Object &&
+                            p.TryGetProperty("limit", out JsonElement l) &&
+                            l.TryGetInt32(out int n)
+                    ? n
+                    : 25;
+                return await runtime.ListGitCommitsAsync(RequireString(p, "cwd"), limit, ct);
+            }
+
+            case IpcJson.GitCommitChanges:
+                return await runtime.GetGitCommitChangesAsync(RequireString(p, "cwd"), RequireString(p, "commitSha"), ct);
 
             case IpcJson.WorktreesList:
                 return await runtime.ListWorktreesAsync(RequireString(p, "repoPath"), ct);

@@ -148,6 +148,25 @@ export interface GitFileDiffDto {
   path: string;
   originalContent: string;
   modifiedContent: string;
+  baseRef?: string | null;
+  targetRef?: string | null;
+}
+
+export interface GitCommitSummaryDto {
+  sha: string;
+  shortSha: string;
+  subject: string;
+  author: string;
+  date: string;
+}
+
+export interface ReviewCommentChip {
+  id: string;
+  filePath: string;
+  startLine: number;
+  endLine: number;
+  snippet: string;
+  comment: string;
 }
 
 export interface GitWorktreeDto {
@@ -208,6 +227,7 @@ export type RuntimeEvent =
   | { type: 'approval_resolved'; decisionId: string; sessionId?: string; decision: ApprovalDecision; resolvedBy: string; statusText: string; timestamp: string }
   | { type: 'question_asked'; decision: PendingDecisionDto; questions: QuestionItemDto[]; timestamp: string }
   | { type: 'question_resolved'; decisionId: string; sessionId?: string; answers?: QuestionAnswerDto[]; resolvedBy: string; statusText: string; timestamp: string }
+  | { type: 'git_status_changed'; cwd: string; status: GitStatusDto; timestamp: string }
   | { type: 'turn_completed'; sessionId: string; turnId: string; finalText?: string; timestamp: string }
   | { type: 'turn_failed'; sessionId: string; turnId: string; reason: string; interrupted: boolean; timestamp: string }
   | { type: 'session_updated'; session: SessionDto; timestamp: string }

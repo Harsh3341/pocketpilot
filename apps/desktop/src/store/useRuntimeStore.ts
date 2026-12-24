@@ -11,6 +11,7 @@ import type {
   PendingDecisionDto,
   PermissionMode,
   QuestionAnswerDto,
+  ReviewCommentChip,
   RuntimeEvent,
   RuntimeStatusDto,
   SessionDto,
@@ -38,6 +39,7 @@ interface RuntimeState {
   gitStatus: GitStatusDto | null;
   openFile: FileContentDto | null;
   openDiff: GitFileDiffDto | null;
+  reviewComments: ReviewCommentChip[];
   showNewTaskModal: boolean;
   showSearchModal: boolean;
   errorBanner: string | null;
@@ -62,7 +64,10 @@ interface RuntimeState {
   refreshGitStatus: (cwd: string) => Promise<void>;
   openWorkspaceFile: (cwd: string, relativePath: string) => Promise<void>;
   saveOpenFile: (cwd: string, content: string) => Promise<void>;
-  openGitDiff: (cwd: string, relativePath: string) => Promise<void>;
+  openGitDiff: (cwd: string, relativePath: string, baseRef?: string, targetRef?: string, switchTab?: boolean) => Promise<void>;
+  addReviewComment: (chip: Omit<ReviewCommentChip, 'id'>) => void;
+  removeReviewComment: (id: string) => void;
+  clearReviewComments: () => void;
   toggleAwayMode: (enabled: boolean) => Promise<void>;
   loadAwaySummary: (clear?: boolean) => Promise<void>;
   dismissAwaySummary: () => void;
@@ -94,6 +99,7 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => ({
   gitStatus: null,
   openFile: null,
   openDiff: null,
+  reviewComments: [],
   showNewTaskModal: false,
   showSearchModal: false,
   errorBanner: null,
@@ -303,6 +309,10 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => ({
     try {
       const gitStatus = await bridge().call<GitStatusDto>('git.status', { cwd });
       set({ gitStatus });
+      const currentDiff = get().openDiff;
+      if (currentDiff && !currentDiff.targetRef) {
+        void get().openGitDiff(cwd, currentDiff.path, currentDiff.baseRef ?? undefined, undefined, false);
+      }
     } catch {
       set({ gitStatus: null });
     }
@@ -329,14 +339,42 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => ({
     }
   },
 
-  openGitDiff: async (cwd, relativePath) => {
+  openGitDiff: async (cwd, relativePath, baseRef, targetRef, switchTab = true) => {
     try {
-      const diff = await bridge().call<GitFileDiffDto>('git.diff', { cwd, relativePath });
-      set({ openDiff: diff, activeTab: 'diff', errorBanner: null });
+      const diff = await bridge().call<GitFileDiffDto>('git.diff', {
+        cwd,
+        relativePath,
+        baseRef,
+        targetRef,
+      });
+      set((state) => ({
+        openDiff: diff,
+        activeTab: switchTab ? 'diff' : state.activeTab,
+        errorBanner: null,
+      }));
     } catch (err) {
-      set({ errorBanner: err instanceof Error ? err.message : String(err) });
+      if (switchTab) {
+        set({ errorBanner: err instanceof Error ? err.message : String(err) });
+      }
     }
   },
+
+  addReviewComment: (chip) => {
+    set((state) => ({
+      reviewComments: [
+        ...state.reviewComments,
+        { ...chip, id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}` },
+      ],
+    }));
+  },
+
+  removeReviewComment: (id) => {
+    set((state) => ({
+      reviewComments: state.reviewComments.filter((c) => c.id !== id),
+    }));
+  },
+
+  clearReviewComments: () => set({ reviewComments: [] }),
 
   toggleAwayMode: async (enabled) => {
     try {
@@ -393,6 +431,28 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => ({
           },
         }));
         break;
+
+      case 'git_status_changed': {
+        const activeSession = get().sessions.find((s) => s.id === get().activeSessionId);
+        if (
+          activeSession &&
+          activeSession.cwd.replace(/\\+$/, '').toLowerCase() ===
+            ev.cwd.replace(/\\+$/, '').toLowerCase()
+        ) {
+          set({ gitStatus: ev.status });
+          const currentDiff = get().openDiff;
+          if (currentDiff && !currentDiff.targetRef) {
+            void get().openGitDiff(
+              activeSession.cwd,
+              currentDiff.path,
+              currentDiff.baseRef ?? undefined,
+              undefined,
+              false,
+            );
+          }
+        }
+        break;
+      }
 
       case 'turn_started':
         set((state) => {

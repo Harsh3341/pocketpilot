@@ -21,9 +21,12 @@ export function ChatPane() {
     streamingTextByTurn,
     activities,
     pendingDecisions,
+    reviewComments,
     startTurn,
     stopTurn,
     setSessionPermissionMode,
+    removeReviewComment,
+    clearReviewComments,
     setShowNewTaskModal,
   } = useRuntimeStore();
 
@@ -71,9 +74,23 @@ export function ChatPane() {
   const handleSubmit = async (e?: React.FormEvent) => {
     e?.preventDefault();
     const trimmed = prompt.trim();
-    if (!trimmed || isRunning) return;
+    if ((!trimmed && reviewComments.length === 0) || isRunning) return;
+
+    let finalPrompt = trimmed;
+    if (reviewComments.length > 0) {
+      const reviewBlock = reviewComments
+        .map(
+          (c) =>
+            `- **${c.filePath}:L${c.startLine}${c.endLine > c.startLine ? `-${c.endLine}` : ''}**: ${c.comment}` +
+            (c.snippet.trim() ? `\n  \`\`\`\n  ${c.snippet.trim()}\n  \`\`\`` : ''),
+        )
+        .join('\n');
+      finalPrompt = `Please address these diff review comments:\n${reviewBlock}${trimmed ? `\n\n${trimmed}` : ''}`;
+      clearReviewComments();
+    }
+
     setPrompt('');
-    await startTurn(session.id, trimmed);
+    await startTurn(session.id, finalPrompt);
   };
 
   return (
@@ -188,8 +205,32 @@ export function ChatPane() {
 
       <form
         onSubmit={handleSubmit}
-        className="border-t border-zinc-800 bg-zinc-950 p-3"
+        className="border-t border-zinc-800 bg-zinc-950 p-3 space-y-2"
       >
+        {reviewComments.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {reviewComments.map((chip) => (
+              <span
+                key={chip.id}
+                className="inline-flex items-center gap-1.5 rounded-md border border-indigo-500/40 bg-indigo-500/15 px-2 py-0.5 text-[11px] text-indigo-200"
+              >
+                <span className="font-mono text-indigo-300">
+                  {chip.filePath}:L{chip.startLine}
+                  {chip.endLine > chip.startLine ? `-${chip.endLine}` : ''}
+                </span>
+                <span className="max-w-[180px] truncate">{chip.comment}</span>
+                <button
+                  type="button"
+                  onClick={() => removeReviewComment(chip.id)}
+                  className="text-indigo-300 hover:text-white"
+                  title="Remove review comment"
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
         <div className="flex items-end gap-2 rounded-xl border border-zinc-800 bg-zinc-900/80 px-3 py-2 focus-within:border-indigo-500/60">
           <textarea
             value={prompt}
@@ -221,7 +262,7 @@ export function ChatPane() {
           ) : (
             <button
               type="submit"
-              disabled={!prompt.trim()}
+              disabled={!prompt.trim() && reviewComments.length === 0}
               className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-40"
             >
               <Send className="h-3.5 w-3.5" />
