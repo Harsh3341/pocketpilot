@@ -299,6 +299,27 @@ public sealed class RuntimeIpcServer(PocketPilotRuntime runtime, string endpoint
             case IpcJson.GitDiff:
                 return await runtime.GetGitFileDiffAsync(RequireString(p, "cwd"), RequireString(p, "relativePath"), ct);
 
+            case IpcJson.WorktreesList:
+                return await runtime.ListWorktreesAsync(RequireString(p, "repoPath"), ct);
+
+            case IpcJson.WorktreesCreate:
+            {
+                CreateWorktreeRequest req = p.Deserialize<CreateWorktreeRequest>(IpcJson.Options)
+                    ?? throw new InvalidOperationException("Invalid create worktree request.");
+                return await runtime.CreateWorktreeAsync(req, ct);
+            }
+
+            case IpcJson.WorktreesRemove:
+            {
+                string repoPath = RequireString(p, "repoPath");
+                string worktreePath = RequireString(p, "worktreePath");
+                bool force = p.ValueKind == JsonValueKind.Object &&
+                             p.TryGetProperty("force", out JsonElement fEl) &&
+                             fEl.ValueKind == JsonValueKind.True;
+                await runtime.RemoveWorktreeAsync(repoPath, worktreePath, force, ct);
+                return new { ok = true };
+            }
+
             case IpcJson.DecisionsList:
                 return await runtime.ListPendingDecisionsAsync(ct);
 

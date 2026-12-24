@@ -317,6 +317,15 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
     public Task<GitFileDiffDto> GetGitFileDiffAsync(string cwd, string relativePath, CancellationToken ct = default)
         => _fileGit.GetGitFileDiffAsync(cwd, relativePath, ct);
 
+    public Task<IReadOnlyList<GitWorktreeDto>> ListWorktreesAsync(string repoPath, CancellationToken ct = default)
+        => _fileGit.ListWorktreesAsync(repoPath, ct);
+
+    public Task<GitWorktreeDto> CreateWorktreeAsync(CreateWorktreeRequest request, CancellationToken ct = default)
+        => _fileGit.CreateWorktreeAsync(request.RepoPath, request.BranchName, request.BaseRef, ct);
+
+    public Task RemoveWorktreeAsync(string repoPath, string worktreePath, bool force = false, CancellationToken ct = default)
+        => _fileGit.RemoveWorktreeAsync(repoPath, worktreePath, force, ct);
+
     public async Task StopTurnAsync(string sessionId, CancellationToken ct = default)
     {
         SessionDto? session = _store.GetSession(sessionId);

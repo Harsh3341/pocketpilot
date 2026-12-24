@@ -27,3 +27,14 @@ public sealed record GitFileDiffDto(
     string Path,
     string OriginalContent,
     string ModifiedContent);
+
+public sealed record GitWorktreeDto(
+    string Path,
+    string? Branch,
+    string? HeadSha,
+    bool IsMain);
+
+public sealed record CreateWorktreeRequest(
+    string RepoPath,
+    string BranchName,
+    string? BaseRef = null);

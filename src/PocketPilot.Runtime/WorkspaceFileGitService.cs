@@ -10,7 +10,7 @@ public sealed class WorkspaceFileGitService(AppConfig config)
 {
     private static readonly HashSet<string> IgnoredDirs = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".git", "node_modules", "bin", "obj", ".vs", ".idea", "dist", "out", "__pycache__",
+        ".git", "node_modules", "bin", "obj", ".vs", ".idea", "dist", "out", "__pycache__", ".pocketpilot-worktrees",
     };
 
     public IReadOnlyList<FileEntryDto> ListDirectory(string cwd, string? relativePath = null)
@@ -131,6 +131,133 @@ public sealed class WorkspaceFileGitService(AppConfig config)
         return new GitFileDiffDto(normalizedRel, original, modified);
     }
 
+    public async Task<string> GetUnifiedDiffSummaryAsync(string cwd, int maxChars = 24000, CancellationToken ct = default)
+    {
+        string root = config.ResolveProjectPath(cwd);
+        (int code, string status) = await RunGitAsync(root, new[] { "status", "--short" }, ct);
+        if (code != 0) return "";
+
+        (_, string diff) = await RunGitAsync(root, new[] { "diff", "HEAD" }, ct);
+        if (string.IsNullOrWhiteSpace(diff))
+            (_, diff) = await RunGitAsync(root, new[] { "diff" }, ct);
+
+        StringBuilder sb = new();
+        if (!string.IsNullOrWhiteSpace(status))
+        {
+            sb.AppendLine("### git status --short");
+            sb.AppendLine(status.TrimEnd());
+            sb.AppendLine();
+        }
+        if (!string.IsNullOrWhiteSpace(diff))
+        {
+            sb.AppendLine("### git diff");
+            sb.AppendLine(diff.Length > maxChars ? diff[..maxChars] + "\n... [diff truncated]" : diff);
+        }
+        return sb.ToString();
+    }
+
+    public async Task<IReadOnlyList<GitWorktreeDto>> ListWorktreesAsync(string repoPath, CancellationToken ct = default)
+    {
+        string root = config.ResolveProjectPath(repoPath);
+        (int code, string output) = await RunGitAsync(root, new[] { "worktree", "list", "--porcelain" }, ct);
+        if (code != 0 || string.IsNullOrWhiteSpace(output))
+            return [];
+
+        List<GitWorktreeDto> result = new();
+        string? wtPath = null;
+        string? head = null;
+        string? branch = null;
+        int index = 0;
+
+        void Flush()
+        {
+            if (wtPath is null) return;
+            result.Add(new GitWorktreeDto(Path.GetFullPath(wtPath), branch, head, IsMain: index == 0));
+            index++;
+            wtPath = null;
+            head = null;
+            branch = null;
+        }
+
+        foreach (string rawLine in output.Split('\n'))
+        {
+            string line = rawLine.TrimEnd('\r');
+            if (string.IsNullOrWhiteSpace(line))
+            {
+                Flush();
+                continue;
+            }
+
+            if (line.StartsWith("worktree ", StringComparison.Ordinal))
+                wtPath = line["worktree ".Length..].Trim();
+            else if (line.StartsWith("HEAD ", StringComparison.Ordinal))
+                head = line["HEAD ".Length..].Trim();
+            else if (line.StartsWith("branch ", StringComparison.Ordinal))
+            {
+                string rawBranch = line["branch ".Length..].Trim();
+                branch = rawBranch.StartsWith("refs/heads/", StringComparison.Ordinal)
+                    ? rawBranch["refs/heads/".Length..]
+                    : rawBranch;
+            }
+        }
+        Flush();
+        return result;
+    }
+
+    public async Task<GitWorktreeDto> CreateWorktreeAsync(
+        string repoPath,
+        string branchName,
+        string? baseRef = null,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(branchName))
+            throw new InvalidOperationException("Branch name is required.");
+
+        string root = config.ResolveProjectPath(repoPath);
+        string cleanBranch = branchName.Trim();
+        string safeDirName = new string(cleanBranch
+            .Select(c => char.IsLetterOrDigit(c) || c == '-' || c == '_' ? c : '-')
+            .ToArray()).Trim('-');
+        if (string.IsNullOrWhiteSpace(safeDirName))
+            safeDirName = $"wt-{Guid.NewGuid().ToString("N")[..6]}";
+
+        string worktreesRoot = Path.Combine(root, ".pocketpilot-worktrees");
+        Directory.CreateDirectory(worktreesRoot);
+        string targetPath = Path.Combine(worktreesRoot, safeDirName);
+        if (Directory.Exists(targetPath))
+            targetPath = Path.Combine(worktreesRoot, $"{safeDirName}-{Guid.NewGuid().ToString("N")[..4]}");
+
+        List<string> args = ["worktree", "add", "-b", cleanBranch, targetPath];
+        if (!string.IsNullOrWhiteSpace(baseRef))
+            args.Add(baseRef.Trim());
+
+        (int code, string stdout, string stderr) = await RunGitWithErrorAsync(root, args.ToArray(), ct);
+        if (code != 0)
+        {
+            // Fallback if branch already exists: attach worktree to existing branch
+            (int code2, _, string stderr2) = await RunGitWithErrorAsync(root, ["worktree", "add", targetPath, cleanBranch], ct);
+            if (code2 != 0)
+                throw new InvalidOperationException($"git worktree add failed: {(string.IsNullOrWhiteSpace(stderr2) ? stderr : stderr2).Trim()}");
+        }
+
+        (_, string sha) = await RunGitAsync(targetPath, ["rev-parse", "HEAD"], ct);
+        return new GitWorktreeDto(Path.GetFullPath(targetPath), cleanBranch, sha.Trim(), IsMain: false);
+    }
+
+    public async Task RemoveWorktreeAsync(string repoPath, string worktreePath, bool force = false, CancellationToken ct = default)
+    {
+        string root = config.ResolveProjectPath(repoPath);
+        string target = config.ResolveProjectPath(worktreePath);
+
+        List<string> args = ["worktree", "remove"];
+        if (force) args.Add("--force");
+        args.Add(target);
+
+        (int code, _, string stderr) = await RunGitWithErrorAsync(root, args.ToArray(), ct);
+        if (code != 0)
+            throw new InvalidOperationException($"git worktree remove failed: {stderr.Trim()}");
+    }
+
     private string ResolveSafePath(string cwd, string? relativePath)
     {
         string root = config.ResolveProjectPath(cwd);
@@ -150,6 +277,12 @@ public sealed class WorkspaceFileGitService(AppConfig config)
 
     private static async Task<(int ExitCode, string Stdout)> RunGitAsync(string cwd, string[] args, CancellationToken ct)
     {
+        (int code, string stdout, _) = await RunGitWithErrorAsync(cwd, args, ct);
+        return (code, stdout);
+    }
+
+    private static async Task<(int ExitCode, string Stdout, string Stderr)> RunGitWithErrorAsync(string cwd, string[] args, CancellationToken ct)
+    {
         try
         {
             ProcessStartInfo psi = new ProcessStartInfo
@@ -161,18 +294,20 @@ public sealed class WorkspaceFileGitService(AppConfig config)
                 UseShellExecute = false,
                 CreateNoWindow = true,
                 StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8,
             };
             foreach (string arg in args) psi.ArgumentList.Add(arg);
 
             using Process? p = Process.Start(psi);
-            if (p is null) return (-1, "");
-            string output = await p.StandardOutput.ReadToEndAsync(ct);
+            if (p is null) return (-1, "", "Failed to start git.");
+            Task<string> outTask = p.StandardOutput.ReadToEndAsync(ct);
+            Task<string> errTask = p.StandardError.ReadToEndAsync(ct);
             await p.WaitForExitAsync(ct);
-            return (p.ExitCode, output);
+            return (p.ExitCode, await outTask, await errTask);
         }
-        catch
+        catch (Exception ex)
         {
-            return (-1, "");
+            return (-1, "", ex.Message);
         }
     }
 }
