@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   FolderOpen,
   Inbox,
@@ -16,6 +16,38 @@ import { useRuntimeStore } from '../store/useRuntimeStore';
 import type { SessionDto } from '../types';
 import { formatProviderBadge } from '../utils/providers';
 
+const SIDEBAR_WIDTH_STORAGE_KEY = 'pocketpilot.sidebar.width';
+const DEFAULT_SIDEBAR_WIDTH = 240;
+const MIN_SIDEBAR_WIDTH = 180;
+const MAX_SIDEBAR_WIDTH = 480;
+
+function clampSidebarWidth(width: number): number {
+  const maxAllowed =
+    typeof window !== 'undefined'
+      ? Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, window.innerWidth - 360))
+      : MAX_SIDEBAR_WIDTH;
+  return Math.max(MIN_SIDEBAR_WIDTH, Math.min(maxAllowed, Math.round(width)));
+}
+
+function loadSavedSidebarWidth(): number {
+  try {
+    const raw = window.localStorage.getItem(SIDEBAR_WIDTH_STORAGE_KEY);
+    if (!raw) return DEFAULT_SIDEBAR_WIDTH;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) ? clampSidebarWidth(parsed) : DEFAULT_SIDEBAR_WIDTH;
+  } catch {
+    return DEFAULT_SIDEBAR_WIDTH;
+  }
+}
+
+function saveSidebarWidth(width: number): void {
+  try {
+    window.localStorage.setItem(SIDEBAR_WIDTH_STORAGE_KEY, String(Math.round(width)));
+  } catch {
+    // Ignore storage quota or sandbox errors
+  }
+}
+
 export function Sidebar() {
   const {
     workspaces,
@@ -31,6 +63,81 @@ export function Sidebar() {
   } = useRuntimeStore();
 
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [width, setWidth] = useState<number>(() => loadSavedSidebarWidth());
+  const [isResizing, setIsResizing] = useState(false);
+  const widthRef = useRef(width);
+  widthRef.current = width;
+  const dragCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    const onWindowResize = () => {
+      setWidth((prev) => clampSidebarWidth(prev));
+    };
+    window.addEventListener('resize', onWindowResize);
+    return () => {
+      window.removeEventListener('resize', onWindowResize);
+      dragCleanupRef.current?.();
+    };
+  }, []);
+
+  const handleResizeStart = (e: React.MouseEvent) => {
+    e.preventDefault();
+    dragCleanupRef.current?.();
+
+    const startX = e.clientX;
+    const startWidth = widthRef.current;
+    const prevCursor = document.body.style.cursor;
+    const prevUserSelect = document.body.style.userSelect;
+
+    setIsResizing(true);
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+
+    const onMove = (moveEv: MouseEvent) => {
+      const nextWidth = clampSidebarWidth(startWidth + (moveEv.clientX - startX));
+      setWidth(nextWidth);
+    };
+
+    const cleanup = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+      document.body.style.cursor = prevCursor;
+      document.body.style.userSelect = prevUserSelect;
+      dragCleanupRef.current = null;
+    };
+
+    const onUp = () => {
+      cleanup();
+      setIsResizing(false);
+      saveSidebarWidth(widthRef.current);
+      window.dispatchEvent(new Event('resize'));
+    };
+
+    dragCleanupRef.current = cleanup;
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  const handleResizeReset = () => {
+    const nextWidth = clampSidebarWidth(DEFAULT_SIDEBAR_WIDTH);
+    setWidth(nextWidth);
+    saveSidebarWidth(nextWidth);
+    window.dispatchEvent(new Event('resize'));
+  };
+
+  const handleResizeKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      e.preventDefault();
+      const delta = e.key === 'ArrowRight' ? 16 : -16;
+      const nextWidth = clampSidebarWidth(widthRef.current + delta);
+      setWidth(nextWidth);
+      saveSidebarWidth(nextWidth);
+      window.dispatchEvent(new Event('resize'));
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      handleResizeReset();
+    }
+  };
 
   const pendingBySession = new Set(
     pendingDecisions.map((d) => d.sessionId).filter(Boolean),
@@ -51,7 +158,10 @@ export function Sidebar() {
   };
 
   return (
-    <aside className="flex h-full w-60 shrink-0 flex-col border-r border-zinc-800 bg-zinc-950/95">
+    <aside
+      style={{ width: `${width}px` }}
+      className="relative flex h-full shrink-0 flex-col border-r border-zinc-800 bg-zinc-950/95"
+    >
       <div className="flex items-center justify-between px-3 py-2.5">
         <span className="text-[11px] font-semibold tracking-wider text-zinc-400">
           WORKSPACES
@@ -247,6 +357,25 @@ export function Sidebar() {
           Connections
         </button>
       </div>
+
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize workspaces sidebar"
+        aria-valuemin={MIN_SIDEBAR_WIDTH}
+        aria-valuemax={MAX_SIDEBAR_WIDTH}
+        aria-valuenow={width}
+        tabIndex={0}
+        onMouseDown={handleResizeStart}
+        onDoubleClick={handleResizeReset}
+        onKeyDown={handleResizeKeyDown}
+        title="Drag to resize workspaces sidebar (double-click to reset)"
+        className={`absolute top-0 right-0 z-20 h-full w-1.5 translate-x-1/2 cursor-col-resize transition-colors focus:outline-none ${
+          isResizing
+            ? 'bg-indigo-500/70'
+            : 'bg-transparent hover:bg-indigo-500/50 focus-visible:bg-indigo-500/60'
+        }`}
+      />
     </aside>
   );
 }
