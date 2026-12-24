@@ -85,8 +85,23 @@ public sealed class RuntimeIpcClient(string endpoint) : IRuntimeClient, IAsyncDi
     public Task<SessionDto> SetSessionPermissionModeAsync(string sessionId, PermissionMode mode, CancellationToken ct = default)
         => CallAsync<SessionDto>(IpcJson.SessionsSetPermissionMode, new { sessionId, mode = mode.ToString() }, ct);
 
+    public Task<SessionDto> ForkSessionAsync(string sessionId, string? title = null, CancellationToken ct = default)
+        => CallAsync<SessionDto>(IpcJson.SessionsFork, new { sessionId, title }, ct);
+
+    public Task<SessionDto> ClearSessionContextAsync(string sessionId, CancellationToken ct = default)
+        => CallAsync<SessionDto>(IpcJson.SessionsClear, new { sessionId }, ct);
+
     public Task<TurnDto> StartTurnAsync(StartTurnRequest request, CancellationToken ct = default)
         => CallAsync<TurnDto>(IpcJson.TurnsStart, request, ct);
+
+    public Task<QueuedTurnDto?> EnqueueTurnAsync(string sessionId, string prompt, FollowUpMode mode = FollowUpMode.Queue, CancellationToken ct = default)
+        => CallAsync<QueuedTurnDto?>(IpcJson.TurnsQueue, new { sessionId, prompt, mode = mode.ToString() }, ct);
+
+    public Task<IReadOnlyList<QueuedTurnDto>> ListQueuedTurnsAsync(string sessionId, CancellationToken ct = default)
+        => CallAsync<IReadOnlyList<QueuedTurnDto>>(IpcJson.TurnsQueueList, new { sessionId }, ct);
+
+    public Task<bool> CancelQueuedTurnAsync(string sessionId, string queuedTurnId, CancellationToken ct = default)
+        => CallAsync<bool>(IpcJson.TurnsQueueCancel, new { sessionId, queuedTurnId }, ct);
 
     public Task<IReadOnlyList<TurnDto>> ListTurnsAsync(string sessionId, int limit = 50, CancellationToken ct = default)
         => CallAsync<IReadOnlyList<TurnDto>>(IpcJson.TurnsList, new { sessionId, limit }, ct);

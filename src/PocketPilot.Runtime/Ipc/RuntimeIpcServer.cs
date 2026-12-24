@@ -268,12 +268,36 @@ public sealed class RuntimeIpcServer(PocketPilotRuntime runtime, string endpoint
                 return await runtime.SetSessionPermissionModeAsync(sessionId, mode, ct);
             }
 
+            case IpcJson.SessionsFork:
+                return await runtime.ForkSessionAsync(RequireString(p, "sessionId"), OptionalString(p, "title"), ct);
+
+            case IpcJson.SessionsClear:
+                return await runtime.ClearSessionContextAsync(RequireString(p, "sessionId"), ct);
+
             case IpcJson.TurnsStart:
             {
                 StartTurnRequest req = p.Deserialize<StartTurnRequest>(IpcJson.Options)
                     ?? throw new InvalidOperationException("Invalid start turn request.");
                 return await runtime.StartTurnAsync(req, ct);
             }
+
+            case IpcJson.TurnsQueue:
+            {
+                string sessionId = RequireString(p, "sessionId");
+                string prompt = RequireString(p, "prompt");
+                string? rawMode = OptionalString(p, "mode");
+                FollowUpMode mode = !string.IsNullOrWhiteSpace(rawMode) &&
+                                    Enum.TryParse<FollowUpMode>(rawMode, ignoreCase: true, out FollowUpMode parsed)
+                    ? parsed
+                    : FollowUpMode.Queue;
+                return await runtime.EnqueueTurnAsync(sessionId, prompt, mode, ct);
+            }
+
+            case IpcJson.TurnsQueueList:
+                return await runtime.ListQueuedTurnsAsync(RequireString(p, "sessionId"), ct);
+
+            case IpcJson.TurnsQueueCancel:
+                return await runtime.CancelQueuedTurnAsync(RequireString(p, "sessionId"), RequireString(p, "queuedTurnId"), ct);
 
             case IpcJson.TurnsList:
             {

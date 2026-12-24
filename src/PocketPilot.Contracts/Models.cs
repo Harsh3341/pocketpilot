@@ -42,6 +42,19 @@ public enum PermissionMode
     FullAccess,
 }
 
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum FollowUpMode
+{
+    Queue,
+    Steer,
+}
+
+public sealed record QueuedTurnDto(
+    string Id,
+    string SessionId,
+    string Prompt,
+    DateTimeOffset QueuedAt);
+
 public sealed record ApprovalRuleDto(
     string Id,
     string WorkspacePath,

@@ -18,11 +18,15 @@ export function ChatPane() {
     sessions,
     activeSessionId,
     turnsBySession,
+    queuedTurnsBySession,
     streamingTextByTurn,
     activities,
     pendingDecisions,
     reviewComments,
-    startTurn,
+    enqueueTurn,
+    cancelQueuedTurn,
+    forkSession,
+    clearSessionContext,
     stopTurn,
     setSessionPermissionMode,
     removeReviewComment,
@@ -31,10 +35,12 @@ export function ChatPane() {
   } = useRuntimeStore();
 
   const [prompt, setPrompt] = useState('');
+  const [slashNotice, setSlashNotice] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
 
   const session = sessions.find((s) => s.id === activeSessionId) ?? null;
   const turns = session ? turnsBySession[session.id] ?? [] : [];
+  const queuedTurns = session ? queuedTurnsBySession[session.id] ?? [] : [];
   const sessionDecisions = session
     ? pendingDecisions.filter((d) => !d.sessionId || d.sessionId === session.id)
     : [];
@@ -71,12 +77,44 @@ export function ChatPane() {
 
   const isRunning = session.status === 'Running';
 
-  const handleSubmit = async (e?: React.FormEvent) => {
+  const SLASH_COMMANDS = [
+    { cmd: '/fork', desc: 'Branch this conversation into a new session' },
+    { cmd: '/clear', desc: 'Start a fresh provider context in this thread' },
+    { cmd: '/compact', desc: 'Ask the agent to summarize and compact context' },
+    { cmd: '/goal ', desc: 'Give the agent an autonomous goal to iterate until verified' },
+  ];
+
+  const matchingSlash = prompt.startsWith('/') && !prompt.includes('\n')
+    ? SLASH_COMMANDS.filter((s) => s.cmd.startsWith(prompt.split(' ')[0].toLowerCase()))
+    : [];
+
+  const handleSubmit = async (e?: React.FormEvent, mode: 'Queue' | 'Steer' = 'Queue') => {
     e?.preventDefault();
     const trimmed = prompt.trim();
-    if ((!trimmed && reviewComments.length === 0) || isRunning) return;
+    if (!trimmed && reviewComments.length === 0) return;
+    setSlashNotice(null);
+
+    if (trimmed.startsWith('/fork')) {
+      const customTitle = trimmed.slice('/fork'.length).trim() || undefined;
+      setPrompt('');
+      await forkSession(session.id, customTitle);
+      return;
+    }
+    if (trimmed === '/clear') {
+      setPrompt('');
+      await clearSessionContext(session.id);
+      setSlashNotice('Context cleared — next message starts a fresh provider session.');
+      return;
+    }
 
     let finalPrompt = trimmed;
+    if (trimmed === '/compact') {
+      finalPrompt = 'Summarize our progress, key decisions, modified files, and remaining tasks concisely so we can continue cleanly.';
+    } else if (trimmed.startsWith('/goal ')) {
+      const goal = trimmed.slice('/goal '.length).trim();
+      finalPrompt = `Goal: ${goal}\n\nWork autonomously until this goal is completely satisfied and verified with build/tests. Report final verification results when done.`;
+    }
+
     if (reviewComments.length > 0) {
       const reviewBlock = reviewComments
         .map(
@@ -85,12 +123,12 @@ export function ChatPane() {
             (c.snippet.trim() ? `\n  \`\`\`\n  ${c.snippet.trim()}\n  \`\`\`` : ''),
         )
         .join('\n');
-      finalPrompt = `Please address these diff review comments:\n${reviewBlock}${trimmed ? `\n\n${trimmed}` : ''}`;
+      finalPrompt = `Please address these diff review comments:\n${reviewBlock}${finalPrompt ? `\n\n${finalPrompt}` : ''}`;
       clearReviewComments();
     }
 
     setPrompt('');
-    await startTurn(session.id, finalPrompt);
+    await enqueueTurn(session.id, finalPrompt, mode);
   };
 
   return (
@@ -204,9 +242,55 @@ export function ChatPane() {
       </div>
 
       <form
-        onSubmit={handleSubmit}
+        onSubmit={(e) => void handleSubmit(e, 'Queue')}
         className="border-t border-zinc-800 bg-zinc-950 p-3 space-y-2"
       >
+        {slashNotice && (
+          <div className="flex items-center justify-between rounded-md border border-indigo-500/30 bg-indigo-500/10 px-2.5 py-1 text-[11px] text-indigo-200">
+            <span>{slashNotice}</span>
+            <button type="button" onClick={() => setSlashNotice(null)} className="text-indigo-300 hover:text-white">×</button>
+          </div>
+        )}
+
+        {queuedTurns.length > 0 && (
+          <div className="space-y-1 rounded-lg border border-zinc-800 bg-zinc-900/60 p-2">
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+              Queued Follow-Ups ({queuedTurns.length})
+            </div>
+            {queuedTurns.map((q, idx) => (
+              <div key={q.id} className="flex items-center justify-between gap-2 text-xs text-zinc-300">
+                <span className="truncate">
+                  <span className="mr-1.5 font-mono text-[10px] text-zinc-500">#{idx + 1}</span>
+                  {q.prompt}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void cancelQueuedTurn(session.id, q.id)}
+                  className="shrink-0 rounded px-1.5 py-0.5 text-[10px] text-zinc-400 hover:bg-zinc-800 hover:text-rose-300"
+                >
+                  Remove
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {matchingSlash.length > 0 && (
+          <div className="rounded-lg border border-zinc-800 bg-zinc-900 p-1 space-y-0.5">
+            {matchingSlash.map((item) => (
+              <button
+                key={item.cmd}
+                type="button"
+                onClick={() => setPrompt(item.cmd)}
+                className="flex w-full items-center justify-between rounded px-2 py-1 text-left text-xs hover:bg-zinc-800"
+              >
+                <span className="font-mono text-indigo-300">{item.cmd}</span>
+                <span className="text-[11px] text-zinc-400">{item.desc}</span>
+              </button>
+            ))}
+          </div>
+        )}
+
         {reviewComments.length > 0 && (
           <div className="flex flex-wrap gap-1.5">
             {reviewComments.map((chip) => (
@@ -236,29 +320,52 @@ export function ChatPane() {
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey) {
+              if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
                 e.preventDefault();
-                void handleSubmit();
+                void handleSubmit(undefined, 'Steer');
+              } else if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                void handleSubmit(undefined, 'Queue');
               }
             }}
             placeholder={
               isRunning
-                ? 'Agent is working... click Stop to interrupt'
-                : 'Ask anything... (Enter to send, Shift+Enter for newline)'
+                ? 'Type follow-up to queue (Enter) or steer immediately (Ctrl+Enter)...'
+                : 'Ask anything or type / for commands... (Enter to send, Shift+Enter for newline)'
             }
-            disabled={isRunning}
             rows={2}
-            className="flex-1 resize-none bg-transparent text-sm text-zinc-100 placeholder-zinc-500 focus:outline-none disabled:opacity-50"
+            className="flex-1 resize-none bg-transparent text-sm text-zinc-100 placeholder-zinc-500 focus:outline-none"
           />
           {isRunning ? (
-            <button
-              type="button"
-              onClick={() => void stopTurn(session.id)}
-              className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-rose-500"
-            >
-              <Square className="h-3 w-3 fill-current" />
-              Stop
-            </button>
+            <div className="flex items-center gap-1.5">
+              {prompt.trim() && (
+                <>
+                  <button
+                    type="submit"
+                    className="inline-flex items-center gap-1 rounded-lg border border-indigo-500/40 bg-indigo-600/20 px-2.5 py-1.5 text-xs font-medium text-indigo-200 hover:bg-indigo-600/30"
+                    title="Queue message for next turn (Enter)"
+                  >
+                    Queue
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleSubmit(undefined, 'Steer')}
+                    className="inline-flex items-center gap-1 rounded-lg bg-amber-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-amber-500"
+                    title="Interrupt current turn and steer immediately (Ctrl+Enter)"
+                  >
+                    Steer
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                onClick={() => void stopTurn(session.id)}
+                className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-rose-500"
+              >
+                <Square className="h-3 w-3 fill-current" />
+                Stop
+              </button>
+            </div>
           ) : (
             <button
               type="submit"

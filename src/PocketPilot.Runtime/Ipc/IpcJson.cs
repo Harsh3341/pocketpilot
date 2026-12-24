@@ -23,7 +23,12 @@ public static class IpcJson
     public const string SessionsSaved = "sessions.saved";
     public const string SessionsDelete = "sessions.delete";
     public const string SessionsSetPermissionMode = "sessions.setPermissionMode";
+    public const string SessionsFork = "sessions.fork";
+    public const string SessionsClear = "sessions.clear";
     public const string TurnsStart = "turns.start";
+    public const string TurnsQueue = "turns.queue";
+    public const string TurnsQueueList = "turns.queue.list";
+    public const string TurnsQueueCancel = "turns.queue.cancel";
     public const string TurnsList = "turns.list";
     public const string TurnsStop = "turns.stop";
     public const string FilesTree = "files.tree";

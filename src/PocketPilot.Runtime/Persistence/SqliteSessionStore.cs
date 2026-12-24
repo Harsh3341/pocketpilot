@@ -554,7 +554,7 @@ public sealed class SqliteSessionStore : IDisposable
         }
     }
 
-    public SessionDto? UpdateSessionEngineId(string sessionId, string engineSessionId)
+    public SessionDto? UpdateSessionEngineId(string sessionId, string? engineSessionId)
     {
         string now = DateTimeOffset.UtcNow.ToString("O");
         lock (_lock)
@@ -566,7 +566,7 @@ public sealed class SqliteSessionStore : IDisposable
                 SET engine_session_id = $engineSessionId, updated_at = $now
                 WHERE id = $id;
                 """;
-            cmd.Parameters.AddWithValue("$engineSessionId", engineSessionId);
+            cmd.Parameters.AddWithValue("$engineSessionId", (object?)engineSessionId ?? DBNull.Value);
             cmd.Parameters.AddWithValue("$now", now);
             cmd.Parameters.AddWithValue("$id", sessionId);
             cmd.ExecuteNonQuery();

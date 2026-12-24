@@ -57,6 +57,7 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
     private readonly List<string> _channelNames = new();
     private readonly object _turnsLock = new();
     private readonly Dictionary<string, LiveTurn> _activeTurns = new();
+    private readonly Dictionary<string, List<QueuedTurnDto>> _queuedTurns = new();
     private readonly DateTimeOffset _startedAt = DateTimeOffset.UtcNow;
 
     public AppConfig Config => _config;
@@ -473,6 +474,122 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
         return Task.FromResult(updated);
     }
 
+    public Task<SessionDto> ForkSessionAsync(
+        string sessionId,
+        string? title = null,
+        CancellationToken ct = default)
+    {
+        SessionDto source = _store.GetSession(sessionId)
+            ?? throw new InvalidOperationException($"Session '{sessionId}' not found.");
+        string forkedTitle = string.IsNullOrWhiteSpace(title)
+            ? $"{source.Title} (fork)"
+            : title.Trim();
+        SessionDto forked = _store.CreateSession(
+            source.WorkspaceId,
+            source.Provider,
+            source.Cwd,
+            source.EngineSessionId,
+            forkedTitle,
+            permissionMode: source.PermissionMode);
+        _eventBus.Publish(new SessionUpdatedEvent(forked, DateTimeOffset.UtcNow));
+        return Task.FromResult(forked);
+    }
+
+    public Task<SessionDto> ClearSessionContextAsync(
+        string sessionId,
+        CancellationToken ct = default)
+    {
+        SessionDto updated = _store.UpdateSessionEngineId(sessionId, null)
+            ?? throw new InvalidOperationException($"Session '{sessionId}' not found.");
+        _eventBus.Publish(new SessionUpdatedEvent(updated, DateTimeOffset.UtcNow));
+        return Task.FromResult(updated);
+    }
+
+    public async Task<QueuedTurnDto?> EnqueueTurnAsync(
+        string sessionId,
+        string prompt,
+        FollowUpMode mode = FollowUpMode.Queue,
+        CancellationToken ct = default)
+    {
+        SessionDto session = _store.GetSession(sessionId)
+            ?? throw new InvalidOperationException($"Session '{sessionId}' not found.");
+
+        bool busy;
+        lock (_turnsLock) busy = _activeTurns.ContainsKey(session.Id);
+
+        if (!busy)
+        {
+            await StartTurnAsync(new StartTurnRequest(session.Id, prompt), ct);
+            return null;
+        }
+
+        if (mode == FollowUpMode.Steer)
+        {
+            await StopTurnAsync(session.Id, ct);
+            await StartTurnAsync(new StartTurnRequest(session.Id, prompt), ct);
+            return null;
+        }
+
+        QueuedTurnDto queued = new(
+            Guid.NewGuid().ToString("N")[..10],
+            session.Id,
+            prompt,
+            DateTimeOffset.UtcNow);
+
+        IReadOnlyList<QueuedTurnDto> snapshot;
+        lock (_turnsLock)
+        {
+            if (!_queuedTurns.TryGetValue(session.Id, out List<QueuedTurnDto>? list))
+            {
+                list = [];
+                _queuedTurns[session.Id] = list;
+            }
+            list.Add(queued);
+            snapshot = list.ToList();
+        }
+
+        _eventBus.Publish(new TurnQueueUpdatedEvent(session.Id, snapshot, DateTimeOffset.UtcNow));
+        return queued;
+    }
+
+    public Task<IReadOnlyList<QueuedTurnDto>> ListQueuedTurnsAsync(string sessionId, CancellationToken ct = default)
+    {
+        SessionDto? session = _store.GetSession(sessionId);
+        string resolvedId = session?.Id ?? sessionId;
+        lock (_turnsLock)
+        {
+            if (_queuedTurns.TryGetValue(resolvedId, out List<QueuedTurnDto>? list))
+                return Task.FromResult<IReadOnlyList<QueuedTurnDto>>(list.ToList());
+            return Task.FromResult<IReadOnlyList<QueuedTurnDto>>([]);
+        }
+    }
+
+    public Task<bool> CancelQueuedTurnAsync(string sessionId, string queuedTurnId, CancellationToken ct = default)
+    {
+        SessionDto? session = _store.GetSession(sessionId);
+        string resolvedId = session?.Id ?? sessionId;
+        IReadOnlyList<QueuedTurnDto>? snapshot = null;
+        bool removed = false;
+        lock (_turnsLock)
+        {
+            if (_queuedTurns.TryGetValue(resolvedId, out List<QueuedTurnDto>? list))
+            {
+                int idx = list.FindIndex(q => string.Equals(q.Id, queuedTurnId, StringComparison.Ordinal));
+                if (idx >= 0)
+                {
+                    list.RemoveAt(idx);
+                    removed = true;
+                    snapshot = list.ToList();
+                }
+            }
+        }
+
+        if (removed && snapshot is not null)
+            _eventBus.Publish(new TurnQueueUpdatedEvent(resolvedId, snapshot, DateTimeOffset.UtcNow));
+
+        return Task.FromResult(removed);
+    }
+
     public Task<IReadOnlyList<PendingDecisionDto>> ListPendingDecisionsAsync(CancellationToken ct = default)
         => Task.FromResult(_approvals.ListPending());
 
@@ -683,6 +800,35 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
             CleanupAttachment(request.Attachment);
             liveTurn.Cts.Dispose();
             liveTurn.Completion.TrySetResult();
+
+            // Auto-dequeue next queued follow-up turn if the turn completed normally
+            if (finalStatus == TurnStatus.Completed && !liveTurn.StopRequested)
+            {
+                QueuedTurnDto? nextQueued = null;
+                IReadOnlyList<QueuedTurnDto>? remaining = null;
+                lock (_turnsLock)
+                {
+                    if (_queuedTurns.TryGetValue(liveTurn.Session.Id, out List<QueuedTurnDto>? list) && list.Count > 0)
+                    {
+                        nextQueued = list[0];
+                        list.RemoveAt(0);
+                        remaining = list.ToList();
+                    }
+                }
+
+                if (nextQueued is not null && remaining is not null)
+                {
+                    _eventBus.Publish(new TurnQueueUpdatedEvent(liveTurn.Session.Id, remaining, DateTimeOffset.UtcNow));
+                    try
+                    {
+                        await StartTurnAsync(new StartTurnRequest(liveTurn.Session.Id, nextQueued.Prompt));
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.Debug($"Auto-dequeue failed for {liveTurn.Session.Id}: {ex.Message}");
+                    }
+                }
+            }
         }
     }
 

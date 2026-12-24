@@ -3,6 +3,14 @@ export type TurnStatus = 'Running' | 'Completed' | 'Failed' | 'Interrupted';
 export type DecisionKind = 'Approval' | 'Question';
 export type ApprovalDecision = 'Allow' | 'Deny';
 export type PermissionMode = 'Supervised' | 'AutoAcceptEdits' | 'Auto' | 'FullAccess';
+export type FollowUpMode = 'Queue' | 'Steer';
+
+export interface QueuedTurnDto {
+  id: string;
+  sessionId: string;
+  prompt: string;
+  queuedAt: string;
+}
 
 export interface ApprovalRuleDto {
   id: string;
@@ -228,6 +236,7 @@ export type RuntimeEvent =
   | { type: 'question_asked'; decision: PendingDecisionDto; questions: QuestionItemDto[]; timestamp: string }
   | { type: 'question_resolved'; decisionId: string; sessionId?: string; answers?: QuestionAnswerDto[]; resolvedBy: string; statusText: string; timestamp: string }
   | { type: 'git_status_changed'; cwd: string; status: GitStatusDto; timestamp: string }
+  | { type: 'turn_queue_updated'; sessionId: string; queue: QueuedTurnDto[]; timestamp: string }
   | { type: 'turn_completed'; sessionId: string; turnId: string; finalText?: string; timestamp: string }
   | { type: 'turn_failed'; sessionId: string; turnId: string; reason: string; interrupted: boolean; timestamp: string }
   | { type: 'session_updated'; session: SessionDto; timestamp: string }

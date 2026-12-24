@@ -6,11 +6,13 @@ import type {
   AwayModeStateDto,
   AwaySummaryDto,
   FileContentDto,
+  FollowUpMode,
   GitFileDiffDto,
   GitStatusDto,
   PendingDecisionDto,
   PermissionMode,
   QuestionAnswerDto,
+  QueuedTurnDto,
   ReviewCommentChip,
   RuntimeEvent,
   RuntimeStatusDto,
@@ -30,6 +32,7 @@ interface RuntimeState {
   activeSessionId: string | null;
   activeTab: CenterTab;
   turnsBySession: Record<string, TurnDto[]>;
+  queuedTurnsBySession: Record<string, QueuedTurnDto[]>;
   streamingTextByTurn: Record<string, string>;
   activities: ActivityEntry[];
   pendingDecisions: PendingDecisionDto[];
@@ -55,6 +58,10 @@ interface RuntimeState {
   ensureWorkspace: (folderPath: string) => Promise<WorkspaceDto | null>;
   createSession: (provider: string, cwd: string, title?: string) => Promise<SessionDto | null>;
   startTurn: (sessionId: string, prompt: string) => Promise<void>;
+  enqueueTurn: (sessionId: string, prompt: string, mode?: FollowUpMode) => Promise<void>;
+  cancelQueuedTurn: (sessionId: string, queuedTurnId: string) => Promise<void>;
+  forkSession: (sessionId: string, title?: string) => Promise<SessionDto | null>;
+  clearSessionContext: (sessionId: string) => Promise<void>;
   stopTurn: (sessionId: string) => Promise<void>;
   resolveApproval: (decisionId: string, decision: ApprovalDecision, alwaysAllowInProject?: boolean) => Promise<void>;
   resolveQuestion: (decisionId: string, answers: QuestionAnswerDto[] | null) => Promise<void>;
@@ -90,6 +97,7 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => ({
   activeSessionId: null,
   activeTab: 'chat',
   turnsBySession: {},
+  queuedTurnsBySession: {},
   streamingTextByTurn: {},
   activities: [],
   pendingDecisions: [],
@@ -231,6 +239,47 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => ({
   stopTurn: async (sessionId) => {
     try {
       await bridge().call('turns.stop', { sessionId });
+    } catch (err) {
+      set({ errorBanner: err instanceof Error ? err.message : String(err) });
+    }
+  },
+
+  enqueueTurn: async (sessionId, prompt, mode = 'Queue') => {
+    try {
+      await bridge().call<QueuedTurnDto | null>('turns.queue', { sessionId, prompt, mode });
+      set({ errorBanner: null });
+    } catch (err) {
+      set({ errorBanner: err instanceof Error ? err.message : String(err) });
+    }
+  },
+
+  cancelQueuedTurn: async (sessionId, queuedTurnId) => {
+    try {
+      await bridge().call<boolean>('turns.queue.cancel', { sessionId, queuedTurnId });
+    } catch (err) {
+      set({ errorBanner: err instanceof Error ? err.message : String(err) });
+    }
+  },
+
+  forkSession: async (sessionId, title) => {
+    try {
+      const forked = await bridge().call<SessionDto>('sessions.fork', { sessionId, title });
+      await get().refreshAll();
+      await get().selectSession(forked.id);
+      return forked;
+    } catch (err) {
+      set({ errorBanner: err instanceof Error ? err.message : String(err) });
+      return null;
+    }
+  },
+
+  clearSessionContext: async (sessionId) => {
+    try {
+      const updated = await bridge().call<SessionDto>('sessions.clear', { sessionId });
+      set((state) => ({
+        sessions: state.sessions.map((s) => (s.id === updated.id ? updated : s)),
+        errorBanner: null,
+      }));
     } catch (err) {
       set({ errorBanner: err instanceof Error ? err.message : String(err) });
     }
@@ -420,6 +469,15 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => ({
               : [ev.session, ...state.sessions],
           };
         });
+        break;
+
+      case 'turn_queue_updated':
+        set((state) => ({
+          queuedTurnsBySession: {
+            ...state.queuedTurnsBySession,
+            [ev.sessionId]: ev.queue,
+          },
+        }));
         break;
 
       case 'away_mode_changed':

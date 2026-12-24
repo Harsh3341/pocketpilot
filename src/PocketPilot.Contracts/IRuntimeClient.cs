@@ -14,8 +14,13 @@ public interface IRuntimeClient
     Task<IReadOnlyList<SavedSessionInfoDto>> ListSavedSessionsAsync(string? provider = null, int limit = 10, CancellationToken ct = default);
     Task<bool> DeleteSessionAsync(string sessionId, CancellationToken ct = default);
     Task<SessionDto> SetSessionPermissionModeAsync(string sessionId, PermissionMode mode, CancellationToken ct = default);
+    Task<SessionDto> ForkSessionAsync(string sessionId, string? title = null, CancellationToken ct = default);
+    Task<SessionDto> ClearSessionContextAsync(string sessionId, CancellationToken ct = default);
 
     Task<TurnDto> StartTurnAsync(StartTurnRequest request, CancellationToken ct = default);
+    Task<QueuedTurnDto?> EnqueueTurnAsync(string sessionId, string prompt, FollowUpMode mode = FollowUpMode.Queue, CancellationToken ct = default);
+    Task<IReadOnlyList<QueuedTurnDto>> ListQueuedTurnsAsync(string sessionId, CancellationToken ct = default);
+    Task<bool> CancelQueuedTurnAsync(string sessionId, string queuedTurnId, CancellationToken ct = default);
     Task<IReadOnlyList<TurnDto>> ListTurnsAsync(string sessionId, int limit = 50, CancellationToken ct = default);
     Task StopTurnAsync(string sessionId, CancellationToken ct = default);
 
