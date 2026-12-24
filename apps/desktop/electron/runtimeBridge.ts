@@ -242,8 +242,13 @@ export class RuntimeBridge extends EventEmitter {
   private spawnDetachedRuntime(): void {
     const repoRoot = path.resolve(__dirname, '..', '..', '..');
     const exeName = process.platform === 'win32' ? 'PocketPilot.exe' : 'PocketPilot';
+    const packagedRuntime = process.resourcesPath
+      ? path.join(process.resourcesPath, 'runtime', exeName)
+      : undefined;
+
     const candidates = [
       process.env.POCKETPILOT_RUNTIME_BIN,
+      packagedRuntime,
       path.join(repoRoot, 'src', 'PocketPilot.Cli', 'bin', 'Release', 'net10.0', exeName),
       path.join(repoRoot, 'src', 'PocketPilot.Cli', 'bin', 'Debug', 'net10.0', exeName),
       path.join(repoRoot, 'publish', exeName),
@@ -252,8 +257,9 @@ export class RuntimeBridge extends EventEmitter {
     const bin = candidates.find((p) => fs.existsSync(p));
     if (!bin) return;
 
+    const workingDir = bin === packagedRuntime ? os.homedir() : repoRoot;
     const child = spawn(bin, [], {
-      cwd: repoRoot,
+      cwd: workingDir,
       detached: true,
       stdio: 'ignore',
       windowsHide: true,

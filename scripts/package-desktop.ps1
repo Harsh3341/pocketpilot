@@ -26,6 +26,7 @@ try {
 
     if (-not $SkipInstaller) {
         Write-Host "3. Packaging installer with electron-builder..." -ForegroundColor Cyan
+        $env:CSC_IDENTITY_AUTO_DISCOVERY = "false"
         npx.cmd electron-builder --win
         if ($LASTEXITCODE -ne 0) { throw "electron-builder failed." }
     }

@@ -1,4 +1,5 @@
 import path from 'node:path';
+import fs from 'node:fs';
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Tray } from 'electron';
 import { RuntimeBridge } from './runtimeBridge';
 import { TerminalManager } from './terminalManager';
@@ -10,6 +11,23 @@ let isQuitting = false;
 const runtimeBridge = new RuntimeBridge();
 const terminalManager = new TerminalManager();
 
+function resolveAppIcon(): Electron.NativeImage {
+  const candidates = [
+    path.join(process.resourcesPath ?? '', 'icon.png'),
+    path.join(__dirname, '..', 'build', 'icon.png'),
+  ];
+  for (const p of candidates) {
+    if (p && fs.existsSync(p)) {
+      const img = nativeImage.createFromPath(p);
+      if (!img.isEmpty()) return img;
+    }
+  }
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" rx="4" fill="#4f46e5"/><circle cx="8" cy="8" r="4" fill="#ffffff"/></svg>`;
+  return nativeImage.createFromDataURL(
+    `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`,
+  );
+}
+
 function createWindow(): BrowserWindow {
   const win = new BrowserWindow({
     width: 1440,
@@ -18,6 +36,7 @@ function createWindow(): BrowserWindow {
     minHeight: 680,
     backgroundColor: '#09090b',
     title: 'PocketPilot',
+    icon: resolveAppIcon(),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -49,11 +68,7 @@ function createWindow(): BrowserWindow {
 }
 
 function createTray(): void {
-  // Simple 16x16 indigo badge icon generated inline so no external binary asset is required.
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" rx="4" fill="#4f46e5"/><circle cx="8" cy="8" r="4" fill="#ffffff"/></svg>`;
-  const icon = nativeImage.createFromDataURL(
-    `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`,
-  );
+  const icon = resolveAppIcon().resize({ width: 16, height: 16 });
   tray = new Tray(icon);
   tray.setToolTip('PocketPilot — Local Agentic IDE');
 
