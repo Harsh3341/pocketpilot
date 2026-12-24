@@ -268,9 +268,36 @@ public sealed class RuntimeIpcServer(PocketPilotRuntime runtime, string endpoint
                 return await runtime.StartTurnAsync(req, ct);
             }
 
+            case IpcJson.TurnsList:
+            {
+                string sessionId = RequireString(p, "sessionId");
+                int limit = p.ValueKind == JsonValueKind.Object &&
+                            p.TryGetProperty("limit", out JsonElement l) &&
+                            l.TryGetInt32(out int n)
+                    ? n
+                    : 50;
+                return await runtime.ListTurnsAsync(sessionId, limit, ct);
+            }
+
             case IpcJson.TurnsStop:
                 await runtime.StopTurnAsync(RequireString(p, "sessionId"), ct);
                 return new { ok = true };
+
+            case IpcJson.FilesTree:
+                return await runtime.ListFilesAsync(RequireString(p, "cwd"), OptionalString(p, "relativePath"), ct);
+
+            case IpcJson.FilesRead:
+                return await runtime.ReadFileAsync(RequireString(p, "cwd"), RequireString(p, "relativePath"), ct);
+
+            case IpcJson.FilesWrite:
+                await runtime.WriteFileAsync(RequireString(p, "cwd"), RequireString(p, "relativePath"), RequireString(p, "content"), ct);
+                return new { ok = true };
+
+            case IpcJson.GitStatus:
+                return await runtime.GetGitStatusAsync(RequireString(p, "cwd"), ct);
+
+            case IpcJson.GitDiff:
+                return await runtime.GetGitFileDiffAsync(RequireString(p, "cwd"), RequireString(p, "relativePath"), ct);
 
             case IpcJson.DecisionsList:
                 return await runtime.ListPendingDecisionsAsync(ct);

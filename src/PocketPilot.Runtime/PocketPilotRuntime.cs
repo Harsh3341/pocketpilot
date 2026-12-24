@@ -44,6 +44,7 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
     private readonly AppConfig _config;
     private readonly SqliteSessionStore _store;
     private readonly WorkspaceService _workspaces;
+    private readonly WorkspaceFileGitService _fileGit;
     private readonly RuntimeEventBus _eventBus;
     private readonly ApprovalManager _approvals;
     private readonly Dictionary<string, IAgentProvider> _providers;
@@ -70,6 +71,7 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
         _eventBus = eventBus;
         _approvals = approvals;
         _workspaces = new WorkspaceService(config, store);
+        _fileGit = new WorkspaceFileGitService(config);
         _providers = providers.ToDictionary(p => p.Name, StringComparer.OrdinalIgnoreCase);
 
         (int interruptedTurns, int cancelledDecisions) = _store.RecoverInterruptedState();
@@ -273,6 +275,30 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
         _ = Task.Run(() => ExecuteTurnAsync(provider, liveTurn, request));
         return Task.FromResult(turn);
     }
+
+    public Task<IReadOnlyList<TurnDto>> ListTurnsAsync(string sessionId, int limit = 50, CancellationToken ct = default)
+    {
+        SessionDto? session = _store.GetSession(sessionId);
+        return Task.FromResult<IReadOnlyList<TurnDto>>(session is null ? [] : _store.ListTurns(session.Id, limit));
+    }
+
+    public Task<IReadOnlyList<FileEntryDto>> ListFilesAsync(string cwd, string? relativePath = null, CancellationToken ct = default)
+        => Task.FromResult(_fileGit.ListDirectory(cwd, relativePath));
+
+    public Task<FileContentDto> ReadFileAsync(string cwd, string relativePath, CancellationToken ct = default)
+        => Task.FromResult(_fileGit.ReadFile(cwd, relativePath));
+
+    public Task WriteFileAsync(string cwd, string relativePath, string content, CancellationToken ct = default)
+    {
+        _fileGit.WriteFile(cwd, relativePath, content);
+        return Task.CompletedTask;
+    }
+
+    public Task<GitStatusDto> GetGitStatusAsync(string cwd, CancellationToken ct = default)
+        => _fileGit.GetGitStatusAsync(cwd, ct);
+
+    public Task<GitFileDiffDto> GetGitFileDiffAsync(string cwd, string relativePath, CancellationToken ct = default)
+        => _fileGit.GetGitFileDiffAsync(cwd, relativePath, ct);
 
     public async Task StopTurnAsync(string sessionId, CancellationToken ct = default)
     {

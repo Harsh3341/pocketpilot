@@ -15,7 +15,14 @@ public interface IRuntimeClient
     Task<bool> DeleteSessionAsync(string sessionId, CancellationToken ct = default);
 
     Task<TurnDto> StartTurnAsync(StartTurnRequest request, CancellationToken ct = default);
+    Task<IReadOnlyList<TurnDto>> ListTurnsAsync(string sessionId, int limit = 50, CancellationToken ct = default);
     Task StopTurnAsync(string sessionId, CancellationToken ct = default);
+
+    Task<IReadOnlyList<FileEntryDto>> ListFilesAsync(string cwd, string? relativePath = null, CancellationToken ct = default);
+    Task<FileContentDto> ReadFileAsync(string cwd, string relativePath, CancellationToken ct = default);
+    Task WriteFileAsync(string cwd, string relativePath, string content, CancellationToken ct = default);
+    Task<GitStatusDto> GetGitStatusAsync(string cwd, CancellationToken ct = default);
+    Task<GitFileDiffDto> GetGitFileDiffAsync(string cwd, string relativePath, CancellationToken ct = default);
 
     Task<IReadOnlyList<PendingDecisionDto>> ListPendingDecisionsAsync(CancellationToken ct = default);
     Task<DecisionResolutionResult> ResolveApprovalAsync(string decisionId, ApprovalDecision decision, string resolvedBy, CancellationToken ct = default);

@@ -85,8 +85,26 @@ public sealed class RuntimeIpcClient(string endpoint) : IRuntimeClient, IAsyncDi
     public Task<TurnDto> StartTurnAsync(StartTurnRequest request, CancellationToken ct = default)
         => CallAsync<TurnDto>(IpcJson.TurnsStart, request, ct);
 
+    public Task<IReadOnlyList<TurnDto>> ListTurnsAsync(string sessionId, int limit = 50, CancellationToken ct = default)
+        => CallAsync<IReadOnlyList<TurnDto>>(IpcJson.TurnsList, new { sessionId, limit }, ct);
+
     public async Task StopTurnAsync(string sessionId, CancellationToken ct = default)
         => await CallAsync<JsonElement>(IpcJson.TurnsStop, new { sessionId }, ct);
+
+    public Task<IReadOnlyList<FileEntryDto>> ListFilesAsync(string cwd, string? relativePath = null, CancellationToken ct = default)
+        => CallAsync<IReadOnlyList<FileEntryDto>>(IpcJson.FilesTree, new { cwd, relativePath }, ct);
+
+    public Task<FileContentDto> ReadFileAsync(string cwd, string relativePath, CancellationToken ct = default)
+        => CallAsync<FileContentDto>(IpcJson.FilesRead, new { cwd, relativePath }, ct);
+
+    public async Task WriteFileAsync(string cwd, string relativePath, string content, CancellationToken ct = default)
+        => await CallAsync<JsonElement>(IpcJson.FilesWrite, new { cwd, relativePath, content }, ct);
+
+    public Task<GitStatusDto> GetGitStatusAsync(string cwd, CancellationToken ct = default)
+        => CallAsync<GitStatusDto>(IpcJson.GitStatus, new { cwd }, ct);
+
+    public Task<GitFileDiffDto> GetGitFileDiffAsync(string cwd, string relativePath, CancellationToken ct = default)
+        => CallAsync<GitFileDiffDto>(IpcJson.GitDiff, new { cwd, relativePath }, ct);
 
     public Task<IReadOnlyList<PendingDecisionDto>> ListPendingDecisionsAsync(CancellationToken ct = default)
         => CallAsync<IReadOnlyList<PendingDecisionDto>>(IpcJson.DecisionsList, null, ct);

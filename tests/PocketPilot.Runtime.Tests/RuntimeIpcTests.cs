@@ -117,6 +117,16 @@ public sealed class RuntimeIpcTests : IDisposable
         TurnCompletedEvent completed = await turnDone.Task.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.Equal("Approved and ran!", completed.FinalText);
 
+        IReadOnlyList<TurnDto> turns = await client.ListTurnsAsync(session.Id);
+        Assert.Single(turns);
+        Assert.Equal("Approved and ran!", turns[0].AssistantText);
+
+        await client.WriteFileAsync(_projectDir, "hello.txt", "phase 2 ready");
+        IReadOnlyList<FileEntryDto> entries = await client.ListFilesAsync(_projectDir);
+        Assert.Contains(entries, e => e.Name == "hello.txt" && !e.IsDirectory);
+        FileContentDto read = await client.ReadFileAsync(_projectDir, "hello.txt");
+        Assert.Equal("phase 2 ready", read.Content);
+
         cts.Cancel();
         try { await subTask; } catch (OperationCanceledException) { }
     }
