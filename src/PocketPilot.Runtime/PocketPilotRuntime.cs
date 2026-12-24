@@ -27,6 +27,7 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
         public string? ProviderTurnId { get; set; }
         public bool StopRequested { get; set; }
         public StringBuilder AssistantText { get; } = new();
+        public TurnUsageDto? Usage { get; set; }
         public TaskCompletionSource Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
@@ -38,6 +39,10 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
             {
                 lock (liveTurn.AssistantText)
                     liveTurn.AssistantText.Append(delta.Delta);
+            }
+            else if (runtimeEvent is TurnUsageEvent usageEvent)
+            {
+                liveTurn.Usage = usageEvent.Usage;
             }
             bus.Publish(runtimeEvent);
         }
@@ -359,6 +364,12 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
         SessionDto? session = _store.GetSession(sessionId);
         return Task.FromResult<IReadOnlyList<TurnDto>>(session is null ? [] : _store.ListTurns(session.Id, limit));
     }
+
+    public Task<SessionUsageDto?> GetSessionUsageAsync(string sessionId, CancellationToken ct = default)
+        => Task.FromResult(_store.GetSessionUsage(sessionId));
+
+    public Task<WorkspaceUsageDto?> GetWorkspaceUsageAsync(string workspaceId, int days = 14, CancellationToken ct = default)
+        => Task.FromResult(_store.GetWorkspaceUsage(workspaceId, days));
 
     public Task<IReadOnlyList<FileEntryDto>> ListFilesAsync(string cwd, string? relativePath = null, CancellationToken ct = default)
         => Task.FromResult(_fileGit.ListDirectory(cwd, relativePath));
@@ -818,7 +829,8 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
                 liveTurn.TurnId,
                 failureReason,
                 Interrupted: true,
-                DateTimeOffset.UtcNow));
+                DateTimeOffset.UtcNow,
+                Usage: liveTurn.Usage));
         }
         catch (Exception ex)
         {
@@ -830,14 +842,15 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
                 liveTurn.TurnId,
                 ex.Message,
                 Interrupted: false,
-                DateTimeOffset.UtcNow));
+                DateTimeOffset.UtcNow,
+                Usage: liveTurn.Usage));
         }
         finally
         {
             string assistantText;
             lock (liveTurn.AssistantText) assistantText = liveTurn.AssistantText.ToString();
 
-            _store.CompleteTurn(liveTurn.TurnId, finalStatus, assistantText, failureReason);
+            _store.CompleteTurn(liveTurn.TurnId, finalStatus, assistantText, failureReason, liveTurn.Usage);
             SessionDto? idle = _store.UpdateSessionStatus(liveTurn.Session.Id, SessionStatus.Idle);
 
             lock (_turnsLock)
@@ -847,9 +860,9 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
                 _eventBus.Publish(new SessionUpdatedEvent(idle, DateTimeOffset.UtcNow));
 
             if (finalStatus == TurnStatus.Completed)
-                _eventBus.Publish(new TurnCompletedEvent(liveTurn.Session.Id, liveTurn.TurnId, assistantText, DateTimeOffset.UtcNow));
+                _eventBus.Publish(new TurnCompletedEvent(liveTurn.Session.Id, liveTurn.TurnId, assistantText, DateTimeOffset.UtcNow, liveTurn.Usage));
             else if (finalStatus == TurnStatus.Interrupted)
-                _eventBus.Publish(new TurnFailedEvent(liveTurn.Session.Id, liveTurn.TurnId, failureReason ?? "Stopped.", Interrupted: true, DateTimeOffset.UtcNow));
+                _eventBus.Publish(new TurnFailedEvent(liveTurn.Session.Id, liveTurn.TurnId, failureReason ?? "Stopped.", Interrupted: true, DateTimeOffset.UtcNow, Usage: liveTurn.Usage));
 
             CleanupAttachment(request.Attachment);
             liveTurn.Cts.Dispose();

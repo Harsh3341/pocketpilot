@@ -180,6 +180,95 @@ public sealed class ApprovalAndRuntimeTests : IDisposable
         Assert.Equal("claude-opus-5-5", ev.Usage.Models!.Single().Model);
     }
 
+    private sealed class UsageAgentProvider : IAgentProvider
+    {
+        public string Name => "claude";
+        public bool FailAfterUsage { get; init; }
+        public async Task RunTurnAsync(ProviderTurnContext context, ITurnEventSink sink, CancellationToken ct)
+        {
+            sink.Publish(new TurnUsageEvent(context.Session.Id, context.TurnId,
+                new TurnUsageDto(10, 2, 30, 0, 0.02m, "m1", 42, 200000), DateTimeOffset.UtcNow));
+            sink.Publish(new TurnUsageEvent(context.Session.Id, context.TurnId,
+                new TurnUsageDto(20, 4, 40, 0, 0.03m, "m1", 62, 200000), DateTimeOffset.UtcNow));
+            await Task.Yield();
+            if (FailAfterUsage) throw new InvalidOperationException("provider exploded");
+            sink.Publish(new TextDeltaEvent(context.Session.Id, context.TurnId, "ok", DateTimeOffset.UtcNow));
+        }
+        public Task InterruptAsync(SessionDto session, string? providerTurnId, CancellationToken ct = default) => Task.CompletedTask;
+        public Task<IReadOnlyList<SavedSessionInfoDto>> ListSavedSessionsAsync(int limit = 10, CancellationToken ct = default)
+            => Task.FromResult<IReadOnlyList<SavedSessionInfoDto>>([]);
+        public Task<SavedSessionInfoDto?> FindSavedSessionAsync(string engineSessionId, CancellationToken ct = default)
+            => Task.FromResult<SavedSessionInfoDto?>(null);
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    [Fact]
+    public async Task Runtime_PersistsLatestUsageAndIncludesItOnCompletedEvent()
+    {
+        AppConfig config = new() { AllowedRoots = [_tempDir], DataDir = _tempDir };
+        using SqliteSessionStore store = new(config.DataDir);
+        RuntimeEventBus bus = new();
+        ApprovalManager approvals = new(store, bus, 30);
+        await using PocketPilotRuntime runtime = new(config, store, bus, approvals, [new UsageAgentProvider()]);
+        SessionDto session = await runtime.CreateSessionAsync(new CreateSessionRequest("claude", _projectDir));
+
+        using CancellationTokenSource cts = new(TimeSpan.FromSeconds(5));
+        TaskCompletionSource<TurnCompletedEvent> done = new();
+        Task sub = Task.Run(async () =>
+        {
+            await foreach (RuntimeEvent ev in runtime.SubscribeEventsAsync(session.Id, cts.Token))
+            {
+                if (ev is TurnCompletedEvent c) { done.TrySetResult(c); break; }
+            }
+        });
+
+        await runtime.StartTurnAsync(new StartTurnRequest(session.Id, "hi"));
+        TurnCompletedEvent completed = await done.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await sub;
+
+        Assert.NotNull(completed.Usage);
+        Assert.Equal(20, completed.Usage!.InputTokens);
+        Assert.Equal(62, completed.Usage.ContextUsedTokens);
+
+        TurnDto stored = Assert.Single(await runtime.ListTurnsAsync(session.Id));
+        Assert.Equal(0.03m, stored.Usage!.CostUsd);
+        SessionUsageDto? sessionUsage = await runtime.GetSessionUsageAsync(session.Id);
+        Assert.Equal(20, sessionUsage!.Totals.InputTokens);
+        WorkspaceDto ws = store.ListWorkspaces().Single();
+        WorkspaceUsageDto? wsUsage = await runtime.GetWorkspaceUsageAsync(ws.Id);
+        Assert.Equal(1, wsUsage!.Totals.TurnCount);
+    }
+
+    [Fact]
+    public async Task Runtime_PersistsUsageForFailedTurnAndCarriesItOnFailedEvent()
+    {
+        AppConfig config = new() { AllowedRoots = [_tempDir], DataDir = _tempDir };
+        using SqliteSessionStore store = new(config.DataDir);
+        RuntimeEventBus bus = new();
+        ApprovalManager approvals = new(store, bus, 30);
+        await using PocketPilotRuntime runtime = new(config, store, bus, approvals, [new UsageAgentProvider { FailAfterUsage = true }]);
+        SessionDto session = await runtime.CreateSessionAsync(new CreateSessionRequest("claude", _projectDir));
+
+        using CancellationTokenSource cts = new(TimeSpan.FromSeconds(5));
+        TaskCompletionSource<TurnFailedEvent> failed = new();
+        Task sub = Task.Run(async () =>
+        {
+            await foreach (RuntimeEvent ev in runtime.SubscribeEventsAsync(session.Id, cts.Token))
+            {
+                if (ev is TurnFailedEvent f) { failed.TrySetResult(f); break; }
+            }
+        });
+
+        await runtime.StartTurnAsync(new StartTurnRequest(session.Id, "hi"));
+        TurnFailedEvent failEvent = await failed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await sub;
+
+        Assert.NotNull(failEvent.Usage);
+        Assert.Equal(20, failEvent.Usage!.InputTokens);
+        TurnDto stored = Assert.Single(await runtime.ListTurnsAsync(session.Id));
+        Assert.Equal(20, stored.Usage!.InputTokens);
+    }
+
     public void Dispose()
     {
         try { Directory.Delete(_tempDir, recursive: true); } catch { }
