@@ -163,6 +163,23 @@ public sealed class ApprovalAndRuntimeTests : IDisposable
         Assert.Equal(SessionStatus.Idle, updated.Status);
     }
 
+    [Fact]
+    public void RuntimeEvents_SerializeUsageFieldsAndPolymorphicDiscriminator()
+    {
+        TurnUsageDto usage = new(100, 20, 300, 10, 0.05m, "claude-opus-5-5", 410, 200000,
+            [new ModelUsageDto("claude-opus-5-5", 100, 20, 300, 10, 0.05m, 200000)]);
+        var options = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+        string json = JsonSerializer.Serialize<RuntimeEvent>(
+            new TurnUsageEvent("s1", "t1", usage, DateTimeOffset.UtcNow), options);
+
+        Assert.Contains("\"type\":\"turn_usage\"", json);
+        Assert.Contains("\"cacheReadTokens\":300", json);
+        RuntimeEvent back = JsonSerializer.Deserialize<RuntimeEvent>(json, options)!;
+        TurnUsageEvent ev = Assert.IsType<TurnUsageEvent>(back);
+        Assert.Equal(0.05m, ev.Usage.CostUsd);
+        Assert.Equal("claude-opus-5-5", ev.Usage.Models!.Single().Model);
+    }
+
     public void Dispose()
     {
         try { Directory.Delete(_tempDir, recursive: true); } catch { }

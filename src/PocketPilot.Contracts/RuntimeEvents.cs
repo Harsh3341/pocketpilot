@@ -5,6 +5,7 @@ namespace PocketPilot.Contracts;
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "type")]
 [JsonDerivedType(typeof(TurnStartedEvent), "turn_started")]
 [JsonDerivedType(typeof(TextDeltaEvent), "text_delta")]
+[JsonDerivedType(typeof(TurnUsageEvent), "turn_usage")]
 [JsonDerivedType(typeof(ToolStartedEvent), "tool_started")]
 [JsonDerivedType(typeof(ToolOutputDeltaEvent), "tool_output_delta")]
 [JsonDerivedType(typeof(ToolCompletedEvent), "tool_completed")]
@@ -38,6 +39,13 @@ public sealed record TextDeltaEvent(
     string SessionId,
     string TurnId,
     string Delta,
+    DateTimeOffset Timestamp)
+    : RuntimeEvent(SessionId, TurnId, Timestamp);
+
+public sealed record TurnUsageEvent(
+    string SessionId,
+    string TurnId,
+    TurnUsageDto Usage,
     DateTimeOffset Timestamp)
     : RuntimeEvent(SessionId, TurnId, Timestamp);
 
@@ -121,7 +129,8 @@ public sealed record TurnCompletedEvent(
     string SessionId,
     string TurnId,
     string? FinalText,
-    DateTimeOffset Timestamp)
+    DateTimeOffset Timestamp,
+    TurnUsageDto? Usage = null)
     : RuntimeEvent(SessionId, TurnId, Timestamp);
 
 public sealed record TurnFailedEvent(
@@ -129,7 +138,8 @@ public sealed record TurnFailedEvent(
     string TurnId,
     string Reason,
     bool Interrupted,
-    DateTimeOffset Timestamp)
+    DateTimeOffset Timestamp,
+    TurnUsageDto? Usage = null)
     : RuntimeEvent(SessionId, TurnId, Timestamp);
 
 public sealed record SessionUpdatedEvent(

@@ -108,7 +108,64 @@ public sealed record TurnDto(
     string? AssistantText,
     string? Error,
     DateTimeOffset StartedAt,
-    DateTimeOffset? CompletedAt);
+    DateTimeOffset? CompletedAt,
+    TurnUsageDto? Usage = null);
+
+public sealed record ModelUsageDto(
+    string Model,
+    long InputTokens,
+    long OutputTokens,
+    long CacheReadTokens,
+    long CacheWriteTokens,
+    decimal? CostUsd,
+    long? ContextWindowTokens);
+
+public sealed record TurnUsageDto(
+    long InputTokens,
+    long OutputTokens,
+    long CacheReadTokens,
+    long CacheWriteTokens,
+    decimal? CostUsd,
+    string? Model,
+    long? ContextUsedTokens,
+    long? ContextWindowTokens,
+    IReadOnlyList<ModelUsageDto>? Models = null);
+
+public sealed record UsageTotalsDto(
+    long InputTokens,
+    long OutputTokens,
+    long CacheReadTokens,
+    long CacheWriteTokens,
+    decimal? CostUsd,
+    int TurnCount);
+
+public sealed record SessionUsageDto(
+    string SessionId,
+    string SessionLabel,
+    string Provider,
+    string WorkspaceId,
+    UsageTotalsDto Totals,
+    long? ContextUsedTokens,
+    long? ContextWindowTokens,
+    string? Model);
+
+public sealed record ModelUsageTotalsDto(
+    string Model,
+    string Provider,
+    UsageTotalsDto Totals);
+
+public sealed record DailyUsageDto(
+    string Date,
+    UsageTotalsDto Totals);
+
+public sealed record WorkspaceUsageDto(
+    string WorkspaceId,
+    string WorkspaceName,
+    int Days,
+    UsageTotalsDto Totals,
+    IReadOnlyList<SessionUsageDto> Sessions,
+    IReadOnlyList<ModelUsageTotalsDto> Models,
+    IReadOnlyList<DailyUsageDto> Daily);
 
 public sealed record QuestionOptionDto(string Label, string Description);
 
