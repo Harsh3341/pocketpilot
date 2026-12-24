@@ -14,7 +14,9 @@ import {
 import { useRuntimeStore } from '../store/useRuntimeStore';
 import { DecisionCard } from './DecisionCard';
 import { MarkdownMessage } from './MarkdownMessage';
+import { UsageStrip } from './UsageStrip';
 import { formatProviderName } from '../utils/providers';
+import { formatCost, formatTokens } from '../utils/usage';
 import type {
   FileEntryDto,
   PermissionMode,
@@ -47,6 +49,8 @@ export function ChatPane() {
     turnsBySession,
     queuedTurnsBySession,
     streamingTextByTurn,
+    liveUsageByTurn,
+    sessionUsage,
     activities,
     pendingDecisions,
     reviewComments,
@@ -79,6 +83,8 @@ export function ChatPane() {
   const session = sessions.find((s) => s.id === activeSessionId) ?? null;
   const turns = session ? turnsBySession[session.id] ?? [] : [];
   const queuedTurns = session ? queuedTurnsBySession[session.id] ?? [] : [];
+  const runningTurn = turns.find((t) => t.status === 'Running');
+  const liveUsage = runningTurn ? liveUsageByTurn[runningTurn.id] ?? null : null;
 
   const handleScroll = () => {
     const el = scrollRef.current;
@@ -419,6 +425,19 @@ export function ChatPane() {
                         Turn interrupted
                       </div>
                     )}
+
+                    {turn.status !== 'Running' && turn.usage && (
+                      <div className="flex flex-wrap items-center gap-x-2 text-[11px] text-zinc-500 px-1">
+                        <span>{formatTokens(turn.usage.inputTokens)} in</span>
+                        <span>· {formatTokens(turn.usage.outputTokens)} out</span>
+                        {turn.usage.cacheReadTokens > 0 && (
+                          <span>· {formatTokens(turn.usage.cacheReadTokens)} cached</span>
+                        )}
+                        {formatCost(turn.usage.costUsd) && (
+                          <span>· {formatCost(turn.usage.costUsd)}</span>
+                        )}
+                      </div>
+                    )}
                   </div>
                 </div>
               );
@@ -445,6 +464,8 @@ export function ChatPane() {
           </button>
         )}
       </div>
+
+      <UsageStrip sessionUsage={sessionUsage} liveUsage={liveUsage} />
 
       <form
         onSubmit={(e) => void handleSubmit(e, 'Queue')}
