@@ -78,6 +78,28 @@ export interface RuntimeStatusDto {
   pendingDecisionCount: number;
   providers: string[];
   channels: string[];
+  awayModeEnabled?: boolean;
+}
+
+export interface AwayModeStateDto {
+  enabled: boolean;
+  enabledAt?: string | null;
+  queuedSummaryCount: number;
+}
+
+export interface AwaySummaryItemDto {
+  id: string;
+  kind: string;
+  sessionId?: string | null;
+  sessionLabel?: string | null;
+  summary: string;
+  timestamp: string;
+}
+
+export interface AwaySummaryDto {
+  awayModeEnabled: boolean;
+  since?: string | null;
+  items: AwaySummaryItemDto[];
 }
 
 export interface FileEntryDto {
@@ -136,7 +158,8 @@ export type RuntimeEvent =
   | { type: 'question_resolved'; decisionId: string; sessionId?: string; answers?: QuestionAnswerDto[]; resolvedBy: string; statusText: string; timestamp: string }
   | { type: 'turn_completed'; sessionId: string; turnId: string; finalText?: string; timestamp: string }
   | { type: 'turn_failed'; sessionId: string; turnId: string; reason: string; interrupted: boolean; timestamp: string }
-  | { type: 'session_updated'; session: SessionDto; timestamp: string };
+  | { type: 'session_updated'; session: SessionDto; timestamp: string }
+  | { type: 'away_mode_changed'; enabled: boolean; enabledAt?: string | null; timestamp: string };
 
 export interface PocketPilotBridgeApi {
   call<T = unknown>(method: string, params?: Record<string, unknown>): Promise<T>;

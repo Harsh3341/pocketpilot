@@ -2,6 +2,8 @@ import { create } from 'zustand';
 import type {
   ActivityEntry,
   ApprovalDecision,
+  AwayModeStateDto,
+  AwaySummaryDto,
   FileContentDto,
   GitFileDiffDto,
   GitStatusDto,
@@ -28,6 +30,8 @@ interface RuntimeState {
   streamingTextByTurn: Record<string, string>;
   activities: ActivityEntry[];
   pendingDecisions: PendingDecisionDto[];
+  awayMode: AwayModeStateDto;
+  awaySummary: AwaySummaryDto | null;
   gitStatus: GitStatusDto | null;
   openFile: FileContentDto | null;
   openDiff: GitFileDiffDto | null;
@@ -53,6 +57,9 @@ interface RuntimeState {
   openWorkspaceFile: (cwd: string, relativePath: string) => Promise<void>;
   saveOpenFile: (cwd: string, content: string) => Promise<void>;
   openGitDiff: (cwd: string, relativePath: string) => Promise<void>;
+  toggleAwayMode: (enabled: boolean) => Promise<void>;
+  loadAwaySummary: (clear?: boolean) => Promise<void>;
+  dismissAwaySummary: () => void;
   handleRuntimeEvent: (ev: RuntimeEvent) => void;
 }
 
@@ -75,6 +82,8 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => ({
   streamingTextByTurn: {},
   activities: [],
   pendingDecisions: [],
+  awayMode: { enabled: false, enabledAt: null, queuedSummaryCount: 0 },
+  awaySummary: null,
   gitStatus: null,
   openFile: null,
   openDiff: null,
@@ -97,11 +106,12 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => ({
   refreshAll: async () => {
     try {
       const api = bridge();
-      const [status, workspaces, sessions, pending] = await Promise.all([
+      const [status, workspaces, sessions, pending, awayMode] = await Promise.all([
         api.call<RuntimeStatusDto>('runtime.status'),
         api.call<WorkspaceDto[]>('workspaces.list'),
         api.call<SessionDto[]>('sessions.list'),
         api.call<PendingDecisionDto[]>('decisions.list'),
+        api.call<AwayModeStateDto>('away.get'),
       ]);
 
       const currentActive = get().activeSessionId;
@@ -115,6 +125,7 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => ({
         workspaces,
         sessions,
         pendingDecisions: pending,
+        awayMode,
         activeSessionId: nextActive,
         errorBanner: null,
       });
@@ -280,6 +291,33 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => ({
     }
   },
 
+  toggleAwayMode: async (enabled) => {
+    try {
+      const awayMode = await bridge().call<AwayModeStateDto>('away.set', { enabled });
+      set({ awayMode, errorBanner: null });
+      if (!enabled && awayMode.queuedSummaryCount > 0) {
+        const summary = await bridge().call<AwaySummaryDto>('away.summary', { clear: true });
+        set({
+          awaySummary: summary.items.length > 0 ? summary : null,
+          awayMode: { ...awayMode, queuedSummaryCount: 0 },
+        });
+      }
+    } catch (err) {
+      set({ errorBanner: err instanceof Error ? err.message : String(err) });
+    }
+  },
+
+  loadAwaySummary: async (clear = false) => {
+    try {
+      const summary = await bridge().call<AwaySummaryDto>('away.summary', { clear });
+      set({ awaySummary: summary.items.length > 0 ? summary : null });
+    } catch (err) {
+      set({ errorBanner: err instanceof Error ? err.message : String(err) });
+    }
+  },
+
+  dismissAwaySummary: () => set({ awaySummary: null }),
+
   handleRuntimeEvent: (ev) => {
     const pushActivity = (entry: ActivityEntry) => {
       set((state) => ({
@@ -297,6 +335,16 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => ({
               : [ev.session, ...state.sessions],
           };
         });
+        break;
+
+      case 'away_mode_changed':
+        set((state) => ({
+          awayMode: {
+            ...state.awayMode,
+            enabled: ev.enabled,
+            enabledAt: ev.enabledAt ?? null,
+          },
+        }));
         break;
 
       case 'turn_started':

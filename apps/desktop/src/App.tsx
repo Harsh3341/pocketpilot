@@ -1,5 +1,7 @@
 import { useEffect } from 'react';
 import {
+  Bell,
+  BellOff,
   FileCode2,
   GitCompare,
   MessageSquare,
@@ -24,11 +26,15 @@ export function App() {
   const {
     connected,
     activeTab,
+    awayMode,
+    awaySummary,
     errorBanner,
     setActiveTab,
     setConnection,
     setShowNewTaskModal,
     setShowSearchModal,
+    toggleAwayMode,
+    dismissAwaySummary,
     clearError,
     handleRuntimeEvent,
   } = useRuntimeStore();
@@ -90,6 +96,19 @@ export function App() {
 
         <div className="flex items-center gap-2">
           <button
+            onClick={() => void toggleAwayMode(!awayMode.enabled)}
+            title="Away Mode routes high-signal notifications to your remote channels and summarizes activity while you're away"
+            className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs font-medium ${
+              awayMode.enabled
+                ? 'border-amber-500/40 bg-amber-500/15 text-amber-200 hover:bg-amber-500/20'
+                : 'border-zinc-800 bg-zinc-900/70 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
+            }`}
+          >
+            {awayMode.enabled ? <Bell className="h-3.5 w-3.5" /> : <BellOff className="h-3.5 w-3.5" />}
+            {awayMode.enabled ? 'Away Mode: ON' : 'Away Mode'}
+          </button>
+
+          <button
             onClick={() => setShowNewTaskModal(true)}
             className="inline-flex items-center gap-1 rounded-md bg-indigo-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-indigo-500"
           >
@@ -125,6 +144,32 @@ export function App() {
           <button onClick={clearError} className="rounded p-0.5 hover:bg-rose-500/20">
             <X className="h-3.5 w-3.5" />
           </button>
+        </div>
+      )}
+
+      {awaySummary && awaySummary.items.length > 0 && (
+        <div className="border-b border-amber-500/30 bg-amber-950/40 px-4 py-2 text-xs text-amber-100">
+          <div className="flex items-center justify-between mb-1">
+            <span className="font-semibold text-amber-200">
+              While You Were Away ({awaySummary.items.length} event{awaySummary.items.length === 1 ? '' : 's'})
+            </span>
+            <button
+              onClick={dismissAwaySummary}
+              className="rounded px-1.5 py-0.5 text-[11px] text-amber-300 hover:bg-amber-900/40"
+            >
+              Dismiss
+            </button>
+          </div>
+          <ul className="space-y-0.5 max-h-24 overflow-y-auto text-[11px] text-amber-100/90">
+            {awaySummary.items.slice(-8).map((item) => (
+              <li key={item.id} className="truncate">
+                <span className="text-amber-300 font-medium">
+                  [{item.sessionLabel ?? item.kind}]
+                </span>{' '}
+                {item.summary}
+              </li>
+            ))}
+          </ul>
         </div>
       )}
 
