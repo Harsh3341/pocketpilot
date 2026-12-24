@@ -1,0 +1,774 @@
+using System.Security.Cryptography;
+using Microsoft.Data.Sqlite;
+using PocketPilot.Contracts;
+using PocketPilot.Core;
+
+namespace PocketPilot.Runtime.Persistence;
+
+/// <summary>SQLite-backed store for workspaces, sessions, turns, decisions, and channel bindings.</summary>
+public sealed class SqliteSessionStore : IDisposable
+{
+    private readonly string _connectionString;
+    private readonly object _lock = new();
+
+    public string DatabasePath { get; }
+
+    public SqliteSessionStore(string dataDir)
+    {
+        Directory.CreateDirectory(dataDir);
+        DatabasePath = Path.Combine(Path.GetFullPath(dataDir), "pocketpilot.db");
+        _connectionString = new SqliteConnectionStringBuilder
+        {
+            DataSource = DatabasePath,
+            Mode = SqliteOpenMode.ReadWriteCreate,
+            Cache = SqliteCacheMode.Shared,
+            Pooling = false,
+        }.ToString();
+
+        InitializeSchema();
+    }
+
+    private SqliteConnection OpenConnection()
+    {
+        SqliteConnection conn = new SqliteConnection(_connectionString);
+        conn.Open();
+        using SqliteCommand pragma = conn.CreateCommand();
+        pragma.CommandText = "PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;";
+        pragma.ExecuteNonQuery();
+        return conn;
+    }
+
+    private void InitializeSchema()
+    {
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            using SqliteCommand cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                CREATE TABLE IF NOT EXISTS metadata (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS workspaces (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    root_path TEXT NOT NULL UNIQUE,
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS sessions (
+                    id TEXT PRIMARY KEY,
+                    short_id TEXT NOT NULL UNIQUE,
+                    workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+                    provider TEXT NOT NULL,
+                    cwd TEXT NOT NULL,
+                    engine_session_id TEXT,
+                    title TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'idle',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_sessions_workspace ON sessions(workspace_id);
+                CREATE INDEX IF NOT EXISTS idx_sessions_provider_engine ON sessions(provider, engine_session_id);
+
+                CREATE TABLE IF NOT EXISTS channel_bindings (
+                    channel_type TEXT NOT NULL,
+                    channel_peer_id TEXT NOT NULL,
+                    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+                    is_active INTEGER NOT NULL DEFAULT 0,
+                    bound_at TEXT NOT NULL,
+                    PRIMARY KEY (channel_type, channel_peer_id, session_id)
+                );
+
+                CREATE TABLE IF NOT EXISTS turns (
+                    id TEXT PRIMARY KEY,
+                    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+                    prompt TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    assistant_text TEXT,
+                    error TEXT,
+                    started_at TEXT NOT NULL,
+                    completed_at TEXT
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_turns_session ON turns(session_id, started_at);
+
+                CREATE TABLE IF NOT EXISTS decisions (
+                    id TEXT PRIMARY KEY,
+                    session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
+                    turn_id TEXT REFERENCES turns(id) ON DELETE SET NULL,
+                    kind TEXT NOT NULL,
+                    source TEXT NOT NULL,
+                    cwd TEXT NOT NULL,
+                    tool_name TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    resolved_by TEXT,
+                    resolution_json TEXT,
+                    created_at TEXT NOT NULL,
+                    resolved_at TEXT
+                );
+                """;
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    public string? GetMetadata(string key)
+    {
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            using SqliteCommand cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT value FROM metadata WHERE key = $key;";
+            cmd.Parameters.AddWithValue("$key", key);
+            return cmd.ExecuteScalar() as string;
+        }
+    }
+
+    public void SetMetadata(string key, string value)
+    {
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            using SqliteCommand cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                INSERT INTO metadata (key, value) VALUES ($key, $value)
+                ON CONFLICT(key) DO UPDATE SET value = excluded.value;
+                """;
+            cmd.Parameters.AddWithValue("$key", key);
+            cmd.Parameters.AddWithValue("$value", value);
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    /// <summary>Marks unfinished turns as interrupted and pending decisions as cancelled on startup.</summary>
+    public (int InterruptedTurns, int CancelledDecisions) RecoverInterruptedState()
+    {
+        string now = DateTimeOffset.UtcNow.ToString("O");
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            using SqliteTransaction tx = conn.BeginTransaction();
+
+            int turns;
+            using (SqliteCommand cmd = conn.CreateCommand())
+            {
+                cmd.Transaction = tx;
+                cmd.CommandText = """
+                    UPDATE turns
+                    SET status = 'interrupted',
+                        error = COALESCE(error, 'Runtime restarted before turn completed.'),
+                        completed_at = COALESCE(completed_at, $now)
+                    WHERE status = 'running';
+                    """;
+                cmd.Parameters.AddWithValue("$now", now);
+                turns = cmd.ExecuteNonQuery();
+            }
+
+            using (SqliteCommand cmd = conn.CreateCommand())
+            {
+                cmd.Transaction = tx;
+                cmd.CommandText = "UPDATE sessions SET status = 'idle', updated_at = $now WHERE status = 'running';";
+                cmd.Parameters.AddWithValue("$now", now);
+                cmd.ExecuteNonQuery();
+            }
+
+            int decisions;
+            using (SqliteCommand cmd = conn.CreateCommand())
+            {
+                cmd.Transaction = tx;
+                cmd.CommandText = """
+                    UPDATE decisions
+                    SET status = 'cancelled',
+                        resolved_by = 'runtime',
+                        resolved_at = COALESCE(resolved_at, $now)
+                    WHERE status = 'pending';
+                    """;
+                cmd.Parameters.AddWithValue("$now", now);
+                decisions = cmd.ExecuteNonQuery();
+            }
+
+            tx.Commit();
+            return (turns, decisions);
+        }
+    }
+
+    public WorkspaceDto EnsureWorkspace(string rootPath)
+    {
+        string normalized = NormalizePath(rootPath);
+        string name = Path.GetFileName(normalized.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        if (string.IsNullOrWhiteSpace(name)) name = normalized;
+
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            WorkspaceDto? existing = FindWorkspaceByPathInternal(conn, normalized);
+            if (existing is not null) return existing;
+
+            WorkspaceDto created = new WorkspaceDto(
+                Guid.NewGuid().ToString("N"),
+                name,
+                normalized,
+                DateTimeOffset.UtcNow);
+
+            using SqliteCommand cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                INSERT INTO workspaces (id, name, root_path, created_at)
+                VALUES ($id, $name, $path, $createdAt);
+                """;
+            cmd.Parameters.AddWithValue("$id", created.Id);
+            cmd.Parameters.AddWithValue("$name", created.Name);
+            cmd.Parameters.AddWithValue("$path", created.RootPath);
+            cmd.Parameters.AddWithValue("$createdAt", created.CreatedAt.ToString("O"));
+            cmd.ExecuteNonQuery();
+            return created;
+        }
+    }
+
+    public IReadOnlyList<WorkspaceDto> ListWorkspaces()
+    {
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            using SqliteCommand cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT id, name, root_path, created_at FROM workspaces ORDER BY name ASC;";
+            using SqliteDataReader reader = cmd.ExecuteReader();
+            List<WorkspaceDto> list = new();
+            while (reader.Read())
+                list.Add(ReadWorkspace(reader));
+            return list;
+        }
+    }
+
+    public SessionDto CreateSession(
+        string workspaceId,
+        string provider,
+        string cwd,
+        string? engineSessionId = null,
+        string? title = null,
+        string? preferredShortId = null,
+        DateTimeOffset? createdAt = null)
+    {
+        string normalizedCwd = NormalizePath(cwd);
+        string resolvedTitle = string.IsNullOrWhiteSpace(title)
+            ? Path.GetFileName(normalizedCwd.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
+            : title.Trim();
+        if (string.IsNullOrWhiteSpace(resolvedTitle)) resolvedTitle = normalizedCwd;
+        DateTimeOffset now = createdAt ?? DateTimeOffset.UtcNow;
+
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            string shortId = ReserveShortIdInternal(conn, preferredShortId);
+            SessionDto session = new SessionDto(
+                Guid.NewGuid().ToString("N"),
+                shortId,
+                workspaceId,
+                provider.ToLowerInvariant(),
+                normalizedCwd,
+                string.IsNullOrWhiteSpace(engineSessionId) ? null : engineSessionId.Trim(),
+                resolvedTitle,
+                SessionStatus.Idle,
+                now,
+                now);
+
+            using SqliteCommand cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                INSERT INTO sessions (id, short_id, workspace_id, provider, cwd, engine_session_id, title, status, created_at, updated_at)
+                VALUES ($id, $shortId, $workspaceId, $provider, $cwd, $engineSessionId, $title, $status, $createdAt, $updatedAt);
+                """;
+            cmd.Parameters.AddWithValue("$id", session.Id);
+            cmd.Parameters.AddWithValue("$shortId", session.ShortId);
+            cmd.Parameters.AddWithValue("$workspaceId", session.WorkspaceId);
+            cmd.Parameters.AddWithValue("$provider", session.Provider);
+            cmd.Parameters.AddWithValue("$cwd", session.Cwd);
+            cmd.Parameters.AddWithValue("$engineSessionId", (object?)session.EngineSessionId ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$title", session.Title);
+            cmd.Parameters.AddWithValue("$status", "idle");
+            cmd.Parameters.AddWithValue("$createdAt", session.CreatedAt.ToString("O"));
+            cmd.Parameters.AddWithValue("$updatedAt", session.UpdatedAt.ToString("O"));
+            cmd.ExecuteNonQuery();
+            return session;
+        }
+    }
+
+    public IReadOnlyList<SessionDto> ListSessions(string? workspaceId = null)
+    {
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            using SqliteCommand cmd = conn.CreateCommand();
+            if (string.IsNullOrWhiteSpace(workspaceId))
+            {
+                cmd.CommandText = """
+                    SELECT id, short_id, workspace_id, provider, cwd, engine_session_id, title, status, created_at, updated_at
+                    FROM sessions
+                    ORDER BY updated_at DESC;
+                    """;
+            }
+            else
+            {
+                cmd.CommandText = """
+                    SELECT id, short_id, workspace_id, provider, cwd, engine_session_id, title, status, created_at, updated_at
+                    FROM sessions
+                    WHERE workspace_id = $workspaceId
+                    ORDER BY updated_at DESC;
+                    """;
+                cmd.Parameters.AddWithValue("$workspaceId", workspaceId);
+            }
+
+            using SqliteDataReader reader = cmd.ExecuteReader();
+            List<SessionDto> list = new();
+            while (reader.Read())
+                list.Add(ReadSession(reader));
+            return list;
+        }
+    }
+
+    public SessionDto? GetSession(string idOrShortId)
+    {
+        if (string.IsNullOrWhiteSpace(idOrShortId)) return null;
+        string clean = idOrShortId.Trim().TrimStart('#');
+
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            using SqliteCommand cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                SELECT id, short_id, workspace_id, provider, cwd, engine_session_id, title, status, created_at, updated_at
+                FROM sessions
+                WHERE id = $id OR lower(short_id) = lower($id)
+                LIMIT 1;
+                """;
+            cmd.Parameters.AddWithValue("$id", clean);
+            using SqliteDataReader reader = cmd.ExecuteReader();
+            return reader.Read() ? ReadSession(reader) : null;
+        }
+    }
+
+    public SessionDto? FindSessionByEngineId(string provider, string engineSessionId)
+    {
+        if (string.IsNullOrWhiteSpace(engineSessionId)) return null;
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            using SqliteCommand cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                SELECT id, short_id, workspace_id, provider, cwd, engine_session_id, title, status, created_at, updated_at
+                FROM sessions
+                WHERE provider = $provider AND engine_session_id = $engineSessionId
+                LIMIT 1;
+                """;
+            cmd.Parameters.AddWithValue("$provider", provider.ToLowerInvariant());
+            cmd.Parameters.AddWithValue("$engineSessionId", engineSessionId.Trim());
+            using SqliteDataReader reader = cmd.ExecuteReader();
+            return reader.Read() ? ReadSession(reader) : null;
+        }
+    }
+
+    public SessionDto? UpdateSessionEngineId(string sessionId, string engineSessionId)
+    {
+        string now = DateTimeOffset.UtcNow.ToString("O");
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            using SqliteCommand cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                UPDATE sessions
+                SET engine_session_id = $engineSessionId, updated_at = $now
+                WHERE id = $id;
+                """;
+            cmd.Parameters.AddWithValue("$engineSessionId", engineSessionId);
+            cmd.Parameters.AddWithValue("$now", now);
+            cmd.Parameters.AddWithValue("$id", sessionId);
+            cmd.ExecuteNonQuery();
+        }
+        return GetSession(sessionId);
+    }
+
+    public SessionDto? UpdateSessionCwd(string sessionId, string cwd, string workspaceId)
+    {
+        string now = DateTimeOffset.UtcNow.ToString("O");
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            using SqliteCommand cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                UPDATE sessions
+                SET cwd = $cwd, workspace_id = $workspaceId, updated_at = $now
+                WHERE id = $id;
+                """;
+            cmd.Parameters.AddWithValue("$cwd", NormalizePath(cwd));
+            cmd.Parameters.AddWithValue("$workspaceId", workspaceId);
+            cmd.Parameters.AddWithValue("$now", now);
+            cmd.Parameters.AddWithValue("$id", sessionId);
+            cmd.ExecuteNonQuery();
+        }
+        return GetSession(sessionId);
+    }
+
+    public SessionDto? UpdateSessionStatus(string sessionId, SessionStatus status)
+    {
+        string now = DateTimeOffset.UtcNow.ToString("O");
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            using SqliteCommand cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                UPDATE sessions
+                SET status = $status, updated_at = $now
+                WHERE id = $id;
+                """;
+            cmd.Parameters.AddWithValue("$status", status == SessionStatus.Running ? "running" : "idle");
+            cmd.Parameters.AddWithValue("$now", now);
+            cmd.Parameters.AddWithValue("$id", sessionId);
+            cmd.ExecuteNonQuery();
+        }
+        return GetSession(sessionId);
+    }
+
+    public bool DeleteSession(string sessionId)
+    {
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            using SqliteCommand cmd = conn.CreateCommand();
+            cmd.CommandText = "DELETE FROM sessions WHERE id = $id OR lower(short_id) = lower($id);";
+            cmd.Parameters.AddWithValue("$id", sessionId.Trim().TrimStart('#'));
+            return cmd.ExecuteNonQuery() > 0;
+        }
+    }
+
+    public void BindChannelSession(string channelType, string channelPeerId, string sessionId, bool setActive)
+    {
+        string now = DateTimeOffset.UtcNow.ToString("O");
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            using SqliteTransaction tx = conn.BeginTransaction();
+
+            if (setActive)
+            {
+                using SqliteCommand clear = conn.CreateCommand();
+                clear.Transaction = tx;
+                clear.CommandText = """
+                    UPDATE channel_bindings
+                    SET is_active = 0
+                    WHERE channel_type = $type AND channel_peer_id = $peer;
+                    """;
+                clear.Parameters.AddWithValue("$type", channelType);
+                clear.Parameters.AddWithValue("$peer", channelPeerId);
+                clear.ExecuteNonQuery();
+            }
+
+            using (SqliteCommand upsert = conn.CreateCommand())
+            {
+                upsert.Transaction = tx;
+                upsert.CommandText = """
+                    INSERT INTO channel_bindings (channel_type, channel_peer_id, session_id, is_active, bound_at)
+                    VALUES ($type, $peer, $sessionId, $active, $now)
+                    ON CONFLICT(channel_type, channel_peer_id, session_id)
+                    DO UPDATE SET is_active = CASE WHEN excluded.is_active = 1 THEN 1 ELSE channel_bindings.is_active END;
+                    """;
+                upsert.Parameters.AddWithValue("$type", channelType);
+                upsert.Parameters.AddWithValue("$peer", channelPeerId);
+                upsert.Parameters.AddWithValue("$sessionId", sessionId);
+                upsert.Parameters.AddWithValue("$active", setActive ? 1 : 0);
+                upsert.Parameters.AddWithValue("$now", now);
+                upsert.ExecuteNonQuery();
+            }
+
+            tx.Commit();
+        }
+    }
+
+    public void UnbindChannelSession(string channelType, string channelPeerId, string sessionId)
+    {
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            using SqliteCommand cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                DELETE FROM channel_bindings
+                WHERE channel_type = $type AND channel_peer_id = $peer AND session_id = $sessionId;
+                """;
+            cmd.Parameters.AddWithValue("$type", channelType);
+            cmd.Parameters.AddWithValue("$peer", channelPeerId);
+            cmd.Parameters.AddWithValue("$sessionId", sessionId);
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    public SessionDto? GetActiveChannelSession(string channelType, string channelPeerId)
+    {
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            using SqliteCommand cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                SELECT s.id, s.short_id, s.workspace_id, s.provider, s.cwd, s.engine_session_id, s.title, s.status, s.created_at, s.updated_at
+                FROM channel_bindings b
+                INNER JOIN sessions s ON s.id = b.session_id
+                WHERE b.channel_type = $type AND b.channel_peer_id = $peer AND b.is_active = 1
+                LIMIT 1;
+                """;
+            cmd.Parameters.AddWithValue("$type", channelType);
+            cmd.Parameters.AddWithValue("$peer", channelPeerId);
+            using SqliteDataReader reader = cmd.ExecuteReader();
+            return reader.Read() ? ReadSession(reader) : null;
+        }
+    }
+
+    public IReadOnlyList<SessionDto> ListChannelSessions(string channelType, string channelPeerId)
+    {
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            using SqliteCommand cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                SELECT s.id, s.short_id, s.workspace_id, s.provider, s.cwd, s.engine_session_id, s.title, s.status, s.created_at, s.updated_at
+                FROM channel_bindings b
+                INNER JOIN sessions s ON s.id = b.session_id
+                WHERE b.channel_type = $type AND b.channel_peer_id = $peer
+                ORDER BY s.created_at DESC;
+                """;
+            cmd.Parameters.AddWithValue("$type", channelType);
+            cmd.Parameters.AddWithValue("$peer", channelPeerId);
+            using SqliteDataReader reader = cmd.ExecuteReader();
+            List<SessionDto> list = new();
+            while (reader.Read())
+                list.Add(ReadSession(reader));
+            return list;
+        }
+    }
+
+    public TurnDto CreateTurn(string sessionId, string prompt)
+    {
+        TurnDto turn = new TurnDto(
+            Guid.NewGuid().ToString("N"),
+            sessionId,
+            prompt,
+            TurnStatus.Running,
+            null,
+            null,
+            DateTimeOffset.UtcNow,
+            null);
+
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            using SqliteCommand cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                INSERT INTO turns (id, session_id, prompt, status, assistant_text, error, started_at, completed_at)
+                VALUES ($id, $sessionId, $prompt, 'running', NULL, NULL, $startedAt, NULL);
+                """;
+            cmd.Parameters.AddWithValue("$id", turn.Id);
+            cmd.Parameters.AddWithValue("$sessionId", turn.SessionId);
+            cmd.Parameters.AddWithValue("$prompt", turn.Prompt);
+            cmd.Parameters.AddWithValue("$startedAt", turn.StartedAt.ToString("O"));
+            cmd.ExecuteNonQuery();
+        }
+        return turn;
+    }
+
+    public void CompleteTurn(string turnId, TurnStatus status, string? assistantText, string? error)
+    {
+        string statusStr = status switch
+        {
+            TurnStatus.Completed => "completed",
+            TurnStatus.Interrupted => "interrupted",
+            TurnStatus.Failed => "failed",
+            _ => "running",
+        };
+        string now = DateTimeOffset.UtcNow.ToString("O");
+
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            using SqliteCommand cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                UPDATE turns
+                SET status = $status, assistant_text = $text, error = $error, completed_at = $now
+                WHERE id = $id;
+                """;
+            cmd.Parameters.AddWithValue("$status", statusStr);
+            cmd.Parameters.AddWithValue("$text", (object?)assistantText ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$error", (object?)error ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$now", now);
+            cmd.Parameters.AddWithValue("$id", turnId);
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    public IReadOnlyList<TurnDto> ListTurns(string sessionId, int limit = 50)
+    {
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            using SqliteCommand cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                SELECT id, session_id, prompt, status, assistant_text, error, started_at, completed_at
+                FROM turns
+                WHERE session_id = $sessionId
+                ORDER BY started_at ASC
+                LIMIT $limit;
+                """;
+            cmd.Parameters.AddWithValue("$sessionId", sessionId);
+            cmd.Parameters.AddWithValue("$limit", limit);
+            using SqliteDataReader reader = cmd.ExecuteReader();
+            List<TurnDto> list = new();
+            while (reader.Read())
+                list.Add(ReadTurn(reader));
+            return list;
+        }
+    }
+
+    public void InsertDecision(PendingDecisionDto decision)
+    {
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            using SqliteCommand cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                INSERT INTO decisions (id, session_id, turn_id, kind, source, cwd, tool_name, payload_json, status, created_at)
+                VALUES ($id, $sessionId, $turnId, $kind, $source, $cwd, $toolName, $payload, 'pending', $createdAt);
+                """;
+            cmd.Parameters.AddWithValue("$id", decision.Id);
+            cmd.Parameters.AddWithValue("$sessionId", (object?)decision.SessionId ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$turnId", (object?)decision.TurnId ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$kind", decision.Kind == DecisionKind.Question ? "question" : "approval");
+            cmd.Parameters.AddWithValue("$source", decision.Source);
+            cmd.Parameters.AddWithValue("$cwd", decision.Cwd);
+            cmd.Parameters.AddWithValue("$toolName", decision.ToolName);
+            cmd.Parameters.AddWithValue("$payload", decision.Payload.ValueKind == System.Text.Json.JsonValueKind.Undefined ? "{}" : decision.Payload.GetRawText());
+            cmd.Parameters.AddWithValue("$createdAt", decision.CreatedAt.ToString("O"));
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    public void ResolveDecision(string decisionId, string status, string resolvedBy, string? resolutionJson)
+    {
+        string now = DateTimeOffset.UtcNow.ToString("O");
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            using SqliteCommand cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                UPDATE decisions
+                SET status = $status, resolved_by = $resolvedBy, resolution_json = $resolution, resolved_at = $now
+                WHERE id = $id;
+                """;
+            cmd.Parameters.AddWithValue("$status", status);
+            cmd.Parameters.AddWithValue("$resolvedBy", resolvedBy);
+            cmd.Parameters.AddWithValue("$resolution", (object?)resolutionJson ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$now", now);
+            cmd.Parameters.AddWithValue("$id", decisionId);
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    public string? GetDecisionStatus(string decisionId)
+    {
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            using SqliteCommand cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT status FROM decisions WHERE id = $id;";
+            cmd.Parameters.AddWithValue("$id", decisionId);
+            return cmd.ExecuteScalar() as string;
+        }
+    }
+
+    private static WorkspaceDto? FindWorkspaceByPathInternal(SqliteConnection conn, string normalizedPath)
+    {
+        using SqliteCommand cmd = conn.CreateCommand();
+        cmd.CommandText = OperatingSystem.IsWindows()
+            ? "SELECT id, name, root_path, created_at FROM workspaces WHERE lower(root_path) = lower($path) LIMIT 1;"
+            : "SELECT id, name, root_path, created_at FROM workspaces WHERE root_path = $path LIMIT 1;";
+        cmd.Parameters.AddWithValue("$path", normalizedPath);
+        using SqliteDataReader reader = cmd.ExecuteReader();
+        return reader.Read() ? ReadWorkspace(reader) : null;
+    }
+
+    private static string ReserveShortIdInternal(SqliteConnection conn, string? preferred)
+    {
+        if (!string.IsNullOrWhiteSpace(preferred))
+        {
+            string clean = preferred.Trim().ToLowerInvariant();
+            if (!ShortIdExistsInternal(conn, clean))
+                return clean;
+        }
+
+        while (true)
+        {
+            Span<byte> bytes = stackalloc byte[3];
+            RandomNumberGenerator.Fill(bytes);
+            string candidate = Convert.ToHexString(bytes).ToLowerInvariant();
+            if (!ShortIdExistsInternal(conn, candidate))
+                return candidate;
+        }
+    }
+
+    private static bool ShortIdExistsInternal(SqliteConnection conn, string shortId)
+    {
+        using SqliteCommand cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT 1 FROM sessions WHERE lower(short_id) = lower($shortId) LIMIT 1;";
+        cmd.Parameters.AddWithValue("$shortId", shortId);
+        return cmd.ExecuteScalar() is not null;
+    }
+
+    private static WorkspaceDto ReadWorkspace(SqliteDataReader reader)
+        => new(
+            reader.GetString(0),
+            reader.GetString(1),
+            reader.GetString(2),
+            DateTimeOffset.Parse(reader.GetString(3)));
+
+    private static SessionDto ReadSession(SqliteDataReader reader)
+    {
+        SessionStatus status = string.Equals(reader.GetString(7), "running", StringComparison.OrdinalIgnoreCase)
+            ? SessionStatus.Running
+            : SessionStatus.Idle;
+        return new SessionDto(
+            reader.GetString(0),
+            reader.GetString(1),
+            reader.GetString(2),
+            reader.GetString(3),
+            reader.GetString(4),
+            reader.IsDBNull(5) ? null : reader.GetString(5),
+            reader.GetString(6),
+            status,
+            DateTimeOffset.Parse(reader.GetString(8)),
+            DateTimeOffset.Parse(reader.GetString(9)));
+    }
+
+    private static TurnDto ReadTurn(SqliteDataReader reader)
+    {
+        TurnStatus status = reader.GetString(3).ToLowerInvariant() switch
+        {
+            "completed" => TurnStatus.Completed,
+            "failed" => TurnStatus.Failed,
+            "interrupted" => TurnStatus.Interrupted,
+            _ => TurnStatus.Running,
+        };
+        return new TurnDto(
+            reader.GetString(0),
+            reader.GetString(1),
+            reader.GetString(2),
+            status,
+            reader.IsDBNull(4) ? null : reader.GetString(4),
+            reader.IsDBNull(5) ? null : reader.GetString(5),
+            DateTimeOffset.Parse(reader.GetString(6)),
+            reader.IsDBNull(7) ? null : DateTimeOffset.Parse(reader.GetString(7)));
+    }
+
+    private static string NormalizePath(string path)
+        => Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+
+    public void Dispose()
+    {
+        // Connections are short-lived and unpooled so database files can be cleanly moved/removed.
+    }
+}

@@ -1,0 +1,601 @@
+using System.Diagnostics;
+using System.Text;
+using PocketPilot.Contracts;
+using PocketPilot.Core;
+using PocketPilot.Runtime.Approvals;
+using PocketPilot.Runtime.Events;
+using PocketPilot.Runtime.Handoff;
+using PocketPilot.Runtime.Persistence;
+
+namespace PocketPilot.Runtime;
+
+/// <summary>
+/// Authoritative local runtime coordinating workspaces, sessions, agent providers,
+/// turns, approvals, handoff, and channel bindings.
+/// </summary>
+public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
+{
+    public const string RuntimeVersion = "0.2.0";
+
+    private sealed class LiveTurn
+    {
+        public required SessionDto Session { get; set; }
+        public required string TurnId { get; init; }
+        public required CancellationTokenSource Cts { get; init; }
+        public string? ProviderTurnId { get; set; }
+        public bool StopRequested { get; set; }
+        public StringBuilder AssistantText { get; } = new();
+        public TaskCompletionSource Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    private sealed class TurnEventCollector(RuntimeEventBus bus, LiveTurn liveTurn) : ITurnEventSink
+    {
+        public void Publish(RuntimeEvent runtimeEvent)
+        {
+            if (runtimeEvent is TextDeltaEvent delta)
+            {
+                lock (liveTurn.AssistantText)
+                    liveTurn.AssistantText.Append(delta.Delta);
+            }
+            bus.Publish(runtimeEvent);
+        }
+    }
+
+    private readonly AppConfig _config;
+    private readonly SqliteSessionStore _store;
+    private readonly WorkspaceService _workspaces;
+    private readonly RuntimeEventBus _eventBus;
+    private readonly ApprovalManager _approvals;
+    private readonly Dictionary<string, IAgentProvider> _providers;
+    private readonly List<string> _channelNames = new();
+    private readonly object _turnsLock = new();
+    private readonly Dictionary<string, LiveTurn> _activeTurns = new();
+    private readonly DateTimeOffset _startedAt = DateTimeOffset.UtcNow;
+
+    public AppConfig Config => _config;
+    public SqliteSessionStore Store => _store;
+    public IWorkspaceService Workspaces => _workspaces;
+    public RuntimeEventBus EventBus => _eventBus;
+    public IApprovalService Approvals => _approvals;
+
+    public PocketPilotRuntime(
+        AppConfig config,
+        SqliteSessionStore store,
+        RuntimeEventBus eventBus,
+        ApprovalManager approvals,
+        IEnumerable<IAgentProvider> providers)
+    {
+        _config = config;
+        _store = store;
+        _eventBus = eventBus;
+        _approvals = approvals;
+        _workspaces = new WorkspaceService(config, store);
+        _providers = providers.ToDictionary(p => p.Name, StringComparer.OrdinalIgnoreCase);
+
+        (int interruptedTurns, int cancelledDecisions) = _store.RecoverInterruptedState();
+        if (interruptedTurns > 0 || cancelledDecisions > 0)
+            Log.Info($"Recovered runtime state: {interruptedTurns} interrupted turn(s), {cancelledDecisions} cancelled decision(s).");
+
+        LegacyJsonMigrator.MigrateIfNeeded(config.DataDir, _store);
+    }
+
+    public void RegisterChannelName(string name)
+    {
+        lock (_channelNames)
+        {
+            if (!_channelNames.Contains(name, StringComparer.OrdinalIgnoreCase))
+                _channelNames.Add(name);
+        }
+    }
+
+    public Task<RuntimeStatusDto> GetStatusAsync(CancellationToken ct = default)
+    {
+        int activeCount;
+        lock (_turnsLock) activeCount = _activeTurns.Count;
+
+        IReadOnlyList<string> channels;
+        lock (_channelNames) channels = _channelNames.ToList();
+
+        RuntimeStatusDto status = new RuntimeStatusDto(
+            RuntimeVersion,
+            Environment.ProcessId,
+            _startedAt,
+            _store.ListWorkspaces().Count,
+            _store.ListSessions().Count,
+            activeCount,
+            _approvals.ListPending().Count,
+            _providers.Keys.OrderBy(k => k, StringComparer.OrdinalIgnoreCase).ToList(),
+            channels);
+        return Task.FromResult(status);
+    }
+
+    public Task<IReadOnlyList<WorkspaceDto>> ListWorkspacesAsync(CancellationToken ct = default)
+        => _workspaces.ListWorkspacesAsync(ct);
+
+    public Task<WorkspaceDto> EnsureWorkspaceAsync(string path, CancellationToken ct = default)
+        => _workspaces.EnsureWorkspaceAsync(path, ct);
+
+    public Task<IReadOnlyList<SessionDto>> ListSessionsAsync(string? workspaceId = null, CancellationToken ct = default)
+        => Task.FromResult(_store.ListSessions(workspaceId));
+
+    public Task<SessionDto?> GetSessionAsync(string sessionId, CancellationToken ct = default)
+        => Task.FromResult(_store.GetSession(sessionId));
+
+    public Task<SessionDto> CreateSessionAsync(CreateSessionRequest request, CancellationToken ct = default)
+    {
+        string provider = request.Provider.Trim().ToLowerInvariant();
+        if (!_providers.ContainsKey(provider))
+            throw new InvalidOperationException($"Unknown provider '{request.Provider}'.");
+
+        string cwd = _config.ResolveProjectPath(request.Cwd);
+        WorkspaceDto workspace = _store.EnsureWorkspace(cwd);
+        SessionDto session = _store.CreateSession(
+            workspace.Id,
+            provider,
+            cwd,
+            request.EngineSessionId,
+            request.Title);
+
+        if (!string.IsNullOrWhiteSpace(request.ChannelType) && !string.IsNullOrWhiteSpace(request.ChannelPeerId))
+            _store.BindChannelSession(request.ChannelType, request.ChannelPeerId, session.Id, setActive: true);
+
+        _eventBus.Publish(new SessionUpdatedEvent(session, DateTimeOffset.UtcNow));
+        return Task.FromResult(session);
+    }
+
+    public async Task<SessionDto> AttachSessionAsync(AttachSessionRequest request, CancellationToken ct = default)
+    {
+        string engineSessionId = request.EngineSessionId.Trim().TrimStart('#');
+        string? requestedProvider = string.IsNullOrWhiteSpace(request.Provider)
+            ? null
+            : request.Provider.Trim().ToLowerInvariant();
+
+        SavedSessionInfoDto? found = null;
+        if (requestedProvider is not null)
+        {
+            if (!_providers.TryGetValue(requestedProvider, out IAgentProvider? provider))
+                throw new InvalidOperationException($"Unknown provider '{requestedProvider}'.");
+            found = await provider.FindSavedSessionAsync(engineSessionId, ct);
+        }
+        else
+        {
+            foreach (IAgentProvider provider in _providers.Values)
+            {
+                try
+                {
+                    found = await provider.FindSavedSessionAsync(engineSessionId, ct);
+                    if (found is not null) break;
+                }
+                catch (Exception ex)
+                {
+                    Log.Debug($"Saved session lookup failed for {provider.Name}: {ex.Message}");
+                }
+            }
+        }
+
+        if (found is null)
+            throw new InvalidOperationException("No saved session with that id was found under ALLOWED_ROOTS.");
+
+        if (!Directory.Exists(found.Cwd))
+            throw new InvalidOperationException($"The saved project folder no longer exists: {found.Cwd}");
+
+        SessionDto? existing = _store.FindSessionByEngineId(found.Provider, found.EngineSessionId);
+        SessionDto session;
+        if (existing is not null)
+        {
+            session = existing;
+        }
+        else
+        {
+            WorkspaceDto workspace = _store.EnsureWorkspace(found.Cwd);
+            string title = found.Preview.Length > 60 ? found.Preview[..60] : found.Preview;
+            session = _store.CreateSession(workspace.Id, found.Provider, found.Cwd, found.EngineSessionId, title);
+            _eventBus.Publish(new SessionUpdatedEvent(session, DateTimeOffset.UtcNow));
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.ChannelType) && !string.IsNullOrWhiteSpace(request.ChannelPeerId))
+            _store.BindChannelSession(request.ChannelType, request.ChannelPeerId, session.Id, setActive: true);
+
+        return session;
+    }
+
+    public async Task<IReadOnlyList<SavedSessionInfoDto>> ListSavedSessionsAsync(
+        string? provider = null,
+        int limit = 10,
+        CancellationToken ct = default)
+    {
+        List<SavedSessionInfoDto> results = new();
+        IEnumerable<IAgentProvider> targets = string.IsNullOrWhiteSpace(provider)
+            ? _providers.Values
+            : _providers.TryGetValue(provider.Trim(), out IAgentProvider? single) ? new[] { single } : Array.Empty<IAgentProvider>();
+
+        foreach (IAgentProvider target in targets)
+        {
+            try
+            {
+                IReadOnlyList<SavedSessionInfoDto> items = await target.ListSavedSessionsAsync(limit, ct);
+                results.AddRange(items);
+            }
+            catch (Exception ex)
+            {
+                Log.Debug($"ListSavedSessions failed for {target.Name}: {ex.Message}");
+            }
+        }
+
+        return results;
+    }
+
+    public async Task<bool> DeleteSessionAsync(string sessionId, CancellationToken ct = default)
+    {
+        SessionDto? session = _store.GetSession(sessionId);
+        if (session is null) return false;
+        await StopTurnAsync(session.Id, ct);
+        return _store.DeleteSession(session.Id);
+    }
+
+    public Task<TurnDto> StartTurnAsync(StartTurnRequest request, CancellationToken ct = default)
+    {
+        SessionDto session = _store.GetSession(request.SessionId)
+            ?? throw new InvalidOperationException($"Session '{request.SessionId}' not found.");
+
+        if (!_providers.TryGetValue(session.Provider, out IAgentProvider? provider))
+            throw new InvalidOperationException($"Provider '{session.Provider}' is not registered.");
+
+        TurnDto turn = _store.CreateTurn(session.Id, request.Prompt);
+        LiveTurn liveTurn = new LiveTurn
+        {
+            Session = session,
+            TurnId = turn.Id,
+            Cts = new CancellationTokenSource(),
+        };
+
+        lock (_turnsLock)
+        {
+            if (_activeTurns.ContainsKey(session.Id))
+            {
+                _store.CompleteTurn(turn.Id, TurnStatus.Failed, null, "Session already has a running turn.");
+                throw new InvalidOperationException("Session is already working on another turn.");
+            }
+            _activeTurns[session.Id] = liveTurn;
+        }
+
+        SessionDto runningSession = _store.UpdateSessionStatus(session.Id, SessionStatus.Running) ?? session with { Status = SessionStatus.Running };
+        liveTurn.Session = runningSession;
+        _eventBus.Publish(new SessionUpdatedEvent(runningSession, DateTimeOffset.UtcNow));
+        _eventBus.Publish(new TurnStartedEvent(
+            session.Id,
+            turn.Id,
+            request.Prompt,
+            request.Announced,
+            request.Attachment,
+            DateTimeOffset.UtcNow));
+
+        _ = Task.Run(() => ExecuteTurnAsync(provider, liveTurn, request));
+        return Task.FromResult(turn);
+    }
+
+    public async Task StopTurnAsync(string sessionId, CancellationToken ct = default)
+    {
+        SessionDto? session = _store.GetSession(sessionId);
+        string resolvedId = session?.Id ?? sessionId;
+
+        LiveTurn? liveTurn;
+        lock (_turnsLock)
+        {
+            if (!_activeTurns.TryGetValue(resolvedId, out liveTurn))
+                return;
+            liveTurn.StopRequested = true;
+        }
+
+        _approvals.CancelForSession(resolvedId, "Session stopped");
+
+        try
+        {
+            if (_providers.TryGetValue(liveTurn.Session.Provider, out IAgentProvider? provider))
+                await provider.InterruptAsync(liveTurn.Session, liveTurn.ProviderTurnId, ct);
+        }
+        catch (Exception ex)
+        {
+            Log.Debug($"Provider interrupt failed for {resolvedId}: {ex.Message}");
+        }
+
+        try { liveTurn.Cts.Cancel(); } catch { /* already disposed */ }
+
+        using CancellationTokenSource waitCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        waitCts.CancelAfter(TimeSpan.FromSeconds(15));
+        try
+        {
+            await liveTurn.Completion.Task.WaitAsync(waitCts.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            // Best-effort wait
+        }
+    }
+
+    public bool IsSessionBusy(string sessionId)
+    {
+        lock (_turnsLock)
+            return _activeTurns.ContainsKey(sessionId);
+    }
+
+    /// <summary>Correlates an external approval request (e.g. Claude hook) to an active session and turn.</summary>
+    public (string? SessionId, string? TurnId, string? SessionLabel) CorrelateApproval(string? engineSessionId, string cwd)
+    {
+        lock (_turnsLock)
+        {
+            if (!string.IsNullOrWhiteSpace(engineSessionId))
+            {
+                LiveTurn? byEngine = _activeTurns.Values.FirstOrDefault(t =>
+                    string.Equals(t.Session.EngineSessionId, engineSessionId, StringComparison.Ordinal));
+                if (byEngine is not null)
+                    return (byEngine.Session.Id, byEngine.TurnId, byEngine.Session.Label);
+            }
+
+            if (!string.IsNullOrWhiteSpace(cwd))
+            {
+                string full = Path.GetFullPath(cwd).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                StringComparison cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+                LiveTurn? byCwd = _activeTurns.Values.FirstOrDefault(t =>
+                    string.Equals(t.Session.Cwd.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), full, cmp));
+                if (byCwd is not null)
+                    return (byCwd.Session.Id, byCwd.TurnId, byCwd.Session.Label);
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(engineSessionId))
+        {
+            SessionDto? persisted = _store.FindSessionByEngineId("claude", engineSessionId);
+            if (persisted is not null)
+                return (persisted.Id, null, persisted.Label);
+        }
+
+        return (null, null, null);
+    }
+
+    public Task<IReadOnlyList<PendingDecisionDto>> ListPendingDecisionsAsync(CancellationToken ct = default)
+        => Task.FromResult(_approvals.ListPending());
+
+    public Task<DecisionResolutionResult> ResolveApprovalAsync(
+        string decisionId,
+        ApprovalDecision decision,
+        string resolvedBy,
+        CancellationToken ct = default)
+        => Task.FromResult(_approvals.ResolveApproval(decisionId, decision, resolvedBy));
+
+    public Task<DecisionResolutionResult> ResolveQuestionAsync(
+        string decisionId,
+        IReadOnlyList<QuestionAnswerDto>? answers,
+        string resolvedBy,
+        CancellationToken ct = default)
+        => Task.FromResult(_approvals.ResolveQuestion(decisionId, answers, resolvedBy));
+
+    public IAsyncEnumerable<RuntimeEvent> SubscribeEventsAsync(string? sessionId = null, CancellationToken ct = default)
+        => _eventBus.SubscribeAsync(sessionId, ct);
+
+    /// <summary>Stops an active session and resumes it in a local PC terminal.</summary>
+    public async Task<(bool Ok, string Message)> MoveSessionToPcAsync(
+        string sessionId,
+        string? unbindChannelType = null,
+        string? unbindChannelPeerId = null,
+        CancellationToken ct = default)
+    {
+        SessionDto? session = _store.GetSession(sessionId);
+        if (session is null)
+            return (false, "No active session.");
+        if (session.Provider is not ("claude" or "codex"))
+            return (false, "Moving a session to the PC is only supported for Claude and Codex sessions.");
+        if (string.IsNullOrWhiteSpace(session.EngineSessionId))
+            return (false, "This session has no saved conversation yet. Send a message first.");
+
+        await StopTurnAsync(session.Id, ct);
+
+        string? error = session.Provider == "codex"
+            ? TerminalLauncher.LaunchCodex(session.Cwd, _config.CodexBin, session.EngineSessionId)
+            : TerminalLauncher.Launch(session.Cwd, _config.ClaudeBin, session.EngineSessionId);
+        if (error is not null)
+            return (false, $"Could not open a terminal on the PC: {error}");
+
+        string engineSessionId = session.EngineSessionId;
+        if (!string.IsNullOrWhiteSpace(unbindChannelType) && !string.IsNullOrWhiteSpace(unbindChannelPeerId))
+            _store.UnbindChannelSession(unbindChannelType, unbindChannelPeerId, session.Id);
+
+        _store.DeleteSession(session.Id);
+        return (true,
+            $"Opened session #{session.ShortId} in a terminal on the PC.\n" +
+            $"Project: {session.Cwd}\n" +
+            $"Conversation: {engineSessionId}\n\n" +
+            "To bring it back, use /attach " + engineSessionId);
+    }
+
+    /// <summary>Accepts a PC Claude or Codex session handoff and resumes it in the runtime.</summary>
+    public async Task<HandoffResultDto> AcceptPcHandoffAsync(HandoffRequestDto request, CancellationToken ct = default)
+    {
+        string sessionId = request.SessionId.Trim();
+        string providerName = string.Equals(request.Engine, "codex", StringComparison.OrdinalIgnoreCase) ? "codex" : "claude";
+
+        if (!IsValidExternalSessionId(sessionId))
+            return new HandoffResultDto(false, "Invalid session id.");
+        if (!_config.IsPathAllowed(request.Cwd) || !Directory.Exists(request.Cwd))
+            return new HandoffResultDto(false, "The project folder is outside ALLOWED_ROOTS or does not exist.");
+        if (request.Pid <= 0 || !IsRunningProcess(request.Pid))
+            return new HandoffResultDto(false, $"The PC {providerName} process is not running.");
+        if (!_providers.TryGetValue(providerName, out IAgentProvider? provider))
+            return new HandoffResultDto(false, $"Provider {providerName} is not available.");
+
+        string preview = "";
+        SavedSessionInfoDto? saved = await provider.FindSavedSessionAsync(sessionId, ct);
+        if (providerName == "codex")
+        {
+            if (saved is null)
+                return new HandoffResultDto(false, "No saved Codex thread with that id was found.");
+            if (!_config.IsPathAllowed(saved.Cwd) || !Directory.Exists(saved.Cwd))
+                return new HandoffResultDto(false, "The Codex thread folder is outside ALLOWED_ROOTS or does not exist.");
+            preview = saved.Preview;
+        }
+        else if (saved is not null)
+        {
+            preview = saved.Preview;
+        }
+
+        string title = preview.Length > 60 ? preview[..60] : preview;
+        if (title.Length == 0)
+            title = Path.GetFileName(request.Cwd.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+
+        WorkspaceDto workspace = _store.EnsureWorkspace(request.Cwd);
+        SessionDto? session = _store.FindSessionByEngineId(providerName, sessionId);
+        if (session is null)
+        {
+            session = _store.CreateSession(workspace.Id, providerName, request.Cwd, sessionId, title);
+        }
+        else
+        {
+            session = _store.UpdateSessionCwd(session.Id, request.Cwd, workspace.Id) ?? session;
+        }
+
+        if (_config.Telegram is not null)
+            _store.BindChannelSession("telegram", _config.Telegram.AllowedChatId, session.Id, setActive: true);
+
+        _eventBus.Publish(new SessionUpdatedEvent(session, DateTimeOffset.UtcNow));
+
+        await StopTurnAsync(session.Id, ct);
+
+        TerminalReset.CloseProcess(request.Pid);
+
+        await StartTurnAsync(new StartTurnRequest(session.Id, _config.HandoffSeedMessage, Announced: true), ct);
+        return new HandoffResultDto(true, "Continuing in PocketPilot.", session);
+    }
+
+    private async Task ExecuteTurnAsync(IAgentProvider provider, LiveTurn liveTurn, StartTurnRequest request)
+    {
+        TurnEventCollector sink = new TurnEventCollector(_eventBus, liveTurn);
+        TurnStatus finalStatus = TurnStatus.Completed;
+        string? failureReason = null;
+
+        try
+        {
+            ProviderTurnContext context = new ProviderTurnContext
+            {
+                Session = liveTurn.Session,
+                TurnId = liveTurn.TurnId,
+                Prompt = request.Prompt,
+                Attachment = request.Attachment,
+                OnEngineSessionId = engineId =>
+                {
+                    if (string.IsNullOrWhiteSpace(engineId) ||
+                        string.Equals(liveTurn.Session.EngineSessionId, engineId, StringComparison.Ordinal))
+                        return;
+                    SessionDto? updated = _store.UpdateSessionEngineId(liveTurn.Session.Id, engineId);
+                    if (updated is not null)
+                    {
+                        liveTurn.Session = updated;
+                        _eventBus.Publish(new SessionUpdatedEvent(updated, DateTimeOffset.UtcNow));
+                    }
+                },
+                OnProviderTurnId = providerTurnId => liveTurn.ProviderTurnId = providerTurnId,
+                IsStopRequested = () => liveTurn.StopRequested || liveTurn.Cts.IsCancellationRequested,
+            };
+
+            await provider.RunTurnAsync(context, sink, liveTurn.Cts.Token);
+
+            if (liveTurn.StopRequested || liveTurn.Cts.IsCancellationRequested)
+            {
+                finalStatus = TurnStatus.Interrupted;
+                failureReason = "Stopped by user.";
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            finalStatus = TurnStatus.Interrupted;
+            failureReason = "Stopped by user.";
+            _eventBus.Publish(new TurnFailedEvent(
+                liveTurn.Session.Id,
+                liveTurn.TurnId,
+                failureReason,
+                Interrupted: true,
+                DateTimeOffset.UtcNow));
+        }
+        catch (Exception ex)
+        {
+            finalStatus = TurnStatus.Failed;
+            failureReason = ex.Message;
+            Log.Error($"Turn {liveTurn.TurnId} failed: {ex.Message}");
+            _eventBus.Publish(new TurnFailedEvent(
+                liveTurn.Session.Id,
+                liveTurn.TurnId,
+                ex.Message,
+                Interrupted: false,
+                DateTimeOffset.UtcNow));
+        }
+        finally
+        {
+            string assistantText;
+            lock (liveTurn.AssistantText) assistantText = liveTurn.AssistantText.ToString();
+
+            _store.CompleteTurn(liveTurn.TurnId, finalStatus, assistantText, failureReason);
+            SessionDto? idle = _store.UpdateSessionStatus(liveTurn.Session.Id, SessionStatus.Idle);
+
+            lock (_turnsLock)
+                _activeTurns.Remove(liveTurn.Session.Id);
+
+            if (idle is not null)
+                _eventBus.Publish(new SessionUpdatedEvent(idle, DateTimeOffset.UtcNow));
+
+            if (finalStatus == TurnStatus.Completed)
+                _eventBus.Publish(new TurnCompletedEvent(liveTurn.Session.Id, liveTurn.TurnId, assistantText, DateTimeOffset.UtcNow));
+            else if (finalStatus == TurnStatus.Interrupted)
+                _eventBus.Publish(new TurnFailedEvent(liveTurn.Session.Id, liveTurn.TurnId, failureReason ?? "Stopped.", Interrupted: true, DateTimeOffset.UtcNow));
+
+            CleanupAttachment(request.Attachment);
+            liveTurn.Cts.Dispose();
+            liveTurn.Completion.TrySetResult();
+        }
+    }
+
+    private static void CleanupAttachment(AttachmentDto? attachment)
+    {
+        if (attachment is null) return;
+        try
+        {
+            if (File.Exists(attachment.Path))
+                File.Delete(attachment.Path);
+        }
+        catch (Exception ex)
+        {
+            Log.Debug($"delete attachment: {ex.Message}");
+        }
+    }
+
+    private static bool IsValidExternalSessionId(string id)
+        => id.Length is >= 8 and <= 100 &&
+           id.All(c => char.IsLetterOrDigit(c) || c == '-' || c == '_');
+
+    private static bool IsRunningProcess(int pid)
+    {
+        try
+        {
+            using Process process = Process.GetProcessById(pid);
+            return !process.HasExited;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _approvals.CancelAll("Runtime stopped");
+
+        List<string> activeSessionIds;
+        lock (_turnsLock) activeSessionIds = _activeTurns.Keys.ToList();
+        foreach (string sid in activeSessionIds)
+            await StopTurnAsync(sid);
+
+        foreach (IAgentProvider provider in _providers.Values)
+            await provider.DisposeAsync();
+
+        _eventBus.CompleteAll();
+        _store.Dispose();
+    }
+}
