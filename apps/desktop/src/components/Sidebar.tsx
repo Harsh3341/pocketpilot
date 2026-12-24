@@ -1,0 +1,177 @@
+import {
+  FolderOpen,
+  Inbox,
+  Link2,
+  Plus,
+  ChevronDown,
+  Bot,
+  Circle,
+} from 'lucide-react';
+import { useRuntimeStore } from '../store/useRuntimeStore';
+import type { SessionDto } from '../types';
+
+export function Sidebar() {
+  const {
+    workspaces,
+    sessions,
+    activeSessionId,
+    activeTab,
+    pendingDecisions,
+    selectSession,
+    setActiveTab,
+    setShowNewTaskModal,
+    ensureWorkspace,
+  } = useRuntimeStore();
+
+  const pendingBySession = new Set(
+    pendingDecisions.map((d) => d.sessionId).filter(Boolean),
+  );
+
+  const sessionsByWorkspace = new Map<string, SessionDto[]>();
+  for (const s of sessions) {
+    const list = sessionsByWorkspace.get(s.workspaceId) ?? [];
+    list.push(s);
+    sessionsByWorkspace.set(s.workspaceId, list);
+  }
+
+  const handleOpenFolder = async () => {
+    const folder = await window.pocketpilot?.pickFolder();
+    if (!folder) return;
+    await ensureWorkspace(folder);
+    setShowNewTaskModal(true);
+  };
+
+  return (
+    <aside className="flex h-full w-60 shrink-0 flex-col border-r border-zinc-800 bg-zinc-950/95">
+      <div className="flex items-center justify-between px-3 py-2.5">
+        <span className="text-[11px] font-semibold tracking-wider text-zinc-400">
+          WORKSPACES
+        </span>
+        <div className="flex items-center gap-1">
+          <button
+            onClick={handleOpenFolder}
+            title="Open Folder"
+            className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+          >
+            <FolderOpen className="h-3.5 w-3.5" />
+          </button>
+          <button
+            onClick={() => setShowNewTaskModal(true)}
+            title="New Task"
+            className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+          >
+            <Plus className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+
+      <div className="flex-1 overflow-y-auto px-2 pb-3">
+        {workspaces.length === 0 && sessions.length === 0 ? (
+          <div className="mt-4 rounded-lg border border-dashed border-zinc-800 p-3 text-center">
+            <p className="text-xs text-zinc-400">No workspaces yet</p>
+            <button
+              onClick={handleOpenFolder}
+              className="mt-2 inline-flex items-center gap-1.5 rounded bg-indigo-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-indigo-500"
+            >
+              <FolderOpen className="h-3.5 w-3.5" />
+              Open Project
+            </button>
+          </div>
+        ) : (
+          workspaces.map((ws) => {
+            const wsSessions = sessionsByWorkspace.get(ws.id) ?? [];
+            return (
+              <div key={ws.id} className="mb-3">
+                <div className="flex items-center gap-1.5 px-1.5 py-1 text-xs font-medium text-zinc-300">
+                  <ChevronDown className="h-3.5 w-3.5 text-zinc-500" />
+                  <span className="truncate" title={ws.rootPath}>
+                    {ws.name}
+                  </span>
+                </div>
+                <div className="mt-0.5 space-y-0.5 pl-2">
+                  {wsSessions.length === 0 ? (
+                    <div className="px-2 py-1 text-[11px] text-zinc-500">
+                      No sessions
+                    </div>
+                  ) : (
+                    wsSessions.map((session) => {
+                      const isActive =
+                        session.id === activeSessionId &&
+                        activeTab !== 'inbox' &&
+                        activeTab !== 'connections';
+                      const hasPending = pendingBySession.has(session.id);
+                      const dotClass = hasPending
+                        ? 'fill-amber-400 text-amber-400'
+                        : session.status === 'Running'
+                          ? 'fill-emerald-400 text-emerald-400'
+                          : 'fill-zinc-600 text-zinc-600';
+
+                      return (
+                        <button
+                          key={session.id}
+                          onClick={() => void selectSession(session.id)}
+                          className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition ${
+                            isActive
+                              ? 'bg-zinc-800/90 text-zinc-100'
+                              : 'text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200'
+                          }`}
+                        >
+                          <Circle className={`h-2 w-2 shrink-0 ${dotClass}`} />
+                          <span className="flex-1 truncate">{session.title}</span>
+                          <span className="rounded bg-zinc-900 px-1 py-0.5 text-[10px] uppercase text-zinc-500">
+                            {session.provider === 'claude' ? 'CL' : 'CX'}
+                          </span>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      <div className="border-t border-zinc-800 p-2 space-y-0.5">
+        <button
+          onClick={() => setActiveTab('inbox')}
+          className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-xs font-medium transition ${
+            activeTab === 'inbox'
+              ? 'bg-zinc-800 text-zinc-100'
+              : 'text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200'
+          }`}
+        >
+          <span className="flex items-center gap-2">
+            <Inbox className="h-3.5 w-3.5" />
+            Inbox
+          </span>
+          {pendingDecisions.length > 0 && (
+            <span className="rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">
+              {pendingDecisions.length}
+            </span>
+          )}
+        </button>
+
+        <button
+          onClick={() => setShowNewTaskModal(true)}
+          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200"
+        >
+          <Bot className="h-3.5 w-3.5" />
+          Agents
+        </button>
+
+        <button
+          onClick={() => setActiveTab('connections')}
+          className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium transition ${
+            activeTab === 'connections'
+              ? 'bg-zinc-800 text-zinc-100'
+              : 'text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200'
+          }`}
+        >
+          <Link2 className="h-3.5 w-3.5" />
+          Connections
+        </button>
+      </div>
+    </aside>
+  );
+}

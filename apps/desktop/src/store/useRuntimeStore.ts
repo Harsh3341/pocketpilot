@@ -1,0 +1,459 @@
+import { create } from 'zustand';
+import type {
+  ActivityEntry,
+  ApprovalDecision,
+  FileContentDto,
+  GitFileDiffDto,
+  GitStatusDto,
+  PendingDecisionDto,
+  QuestionAnswerDto,
+  RuntimeEvent,
+  RuntimeStatusDto,
+  SessionDto,
+  TurnDto,
+  WorkspaceDto,
+} from '../types';
+
+export type CenterTab = 'chat' | 'editor' | 'diff' | 'inbox' | 'connections';
+
+interface RuntimeState {
+  connected: boolean;
+  ipcEndpoint: string;
+  status: RuntimeStatusDto | null;
+  workspaces: WorkspaceDto[];
+  sessions: SessionDto[];
+  activeSessionId: string | null;
+  activeTab: CenterTab;
+  turnsBySession: Record<string, TurnDto[]>;
+  streamingTextByTurn: Record<string, string>;
+  activities: ActivityEntry[];
+  pendingDecisions: PendingDecisionDto[];
+  gitStatus: GitStatusDto | null;
+  openFile: FileContentDto | null;
+  openDiff: GitFileDiffDto | null;
+  showNewTaskModal: boolean;
+  showSearchModal: boolean;
+  errorBanner: string | null;
+
+  setConnection: (connected: boolean, endpoint: string) => void;
+  setActiveTab: (tab: CenterTab) => void;
+  setShowNewTaskModal: (open: boolean) => void;
+  setShowSearchModal: (open: boolean) => void;
+  clearError: () => void;
+
+  refreshAll: () => Promise<void>;
+  selectSession: (sessionId: string) => Promise<void>;
+  ensureWorkspace: (folderPath: string) => Promise<WorkspaceDto | null>;
+  createSession: (provider: string, cwd: string, title?: string) => Promise<SessionDto | null>;
+  startTurn: (sessionId: string, prompt: string) => Promise<void>;
+  stopTurn: (sessionId: string) => Promise<void>;
+  resolveApproval: (decisionId: string, decision: ApprovalDecision) => Promise<void>;
+  resolveQuestion: (decisionId: string, answers: QuestionAnswerDto[] | null) => Promise<void>;
+  refreshGitStatus: (cwd: string) => Promise<void>;
+  openWorkspaceFile: (cwd: string, relativePath: string) => Promise<void>;
+  saveOpenFile: (cwd: string, content: string) => Promise<void>;
+  openGitDiff: (cwd: string, relativePath: string) => Promise<void>;
+  handleRuntimeEvent: (ev: RuntimeEvent) => void;
+}
+
+function bridge() {
+  if (!window.pocketpilot) {
+    throw new Error('PocketPilot Electron bridge is unavailable.');
+  }
+  return window.pocketpilot;
+}
+
+export const useRuntimeStore = create<RuntimeState>((set, get) => ({
+  connected: false,
+  ipcEndpoint: '',
+  status: null,
+  workspaces: [],
+  sessions: [],
+  activeSessionId: null,
+  activeTab: 'chat',
+  turnsBySession: {},
+  streamingTextByTurn: {},
+  activities: [],
+  pendingDecisions: [],
+  gitStatus: null,
+  openFile: null,
+  openDiff: null,
+  showNewTaskModal: false,
+  showSearchModal: false,
+  errorBanner: null,
+
+  setConnection: (connected, endpoint) => {
+    set({ connected, ipcEndpoint: endpoint });
+    if (connected) {
+      void get().refreshAll();
+    }
+  },
+
+  setActiveTab: (tab) => set({ activeTab: tab }),
+  setShowNewTaskModal: (open) => set({ showNewTaskModal: open }),
+  setShowSearchModal: (open) => set({ showSearchModal: open }),
+  clearError: () => set({ errorBanner: null }),
+
+  refreshAll: async () => {
+    try {
+      const api = bridge();
+      const [status, workspaces, sessions, pending] = await Promise.all([
+        api.call<RuntimeStatusDto>('runtime.status'),
+        api.call<WorkspaceDto[]>('workspaces.list'),
+        api.call<SessionDto[]>('sessions.list'),
+        api.call<PendingDecisionDto[]>('decisions.list'),
+      ]);
+
+      const currentActive = get().activeSessionId;
+      const nextActive =
+        currentActive && sessions.some((s) => s.id === currentActive)
+          ? currentActive
+          : sessions[0]?.id ?? null;
+
+      set({
+        status,
+        workspaces,
+        sessions,
+        pendingDecisions: pending,
+        activeSessionId: nextActive,
+        errorBanner: null,
+      });
+
+      if (nextActive) {
+        const activeSession = sessions.find((s) => s.id === nextActive);
+        if (activeSession) {
+          const turns = await api.call<TurnDto[]>('turns.list', { sessionId: activeSession.id, limit: 100 });
+          set((state) => ({
+            turnsBySession: { ...state.turnsBySession, [activeSession.id]: turns },
+          }));
+          void get().refreshGitStatus(activeSession.cwd);
+        }
+      }
+    } catch (err) {
+      set({ errorBanner: err instanceof Error ? err.message : String(err) });
+    }
+  },
+
+  selectSession: async (sessionId) => {
+    set({ activeSessionId: sessionId, activeTab: 'chat' });
+    const session = get().sessions.find((s) => s.id === sessionId);
+    if (!session) return;
+    try {
+      const turns = await bridge().call<TurnDto[]>('turns.list', { sessionId, limit: 100 });
+      set((state) => ({
+        turnsBySession: { ...state.turnsBySession, [sessionId]: turns },
+      }));
+      void get().refreshGitStatus(session.cwd);
+    } catch (err) {
+      set({ errorBanner: err instanceof Error ? err.message : String(err) });
+    }
+  },
+
+  ensureWorkspace: async (folderPath) => {
+    try {
+      const ws = await bridge().call<WorkspaceDto>('workspaces.ensure', { path: folderPath });
+      set((state) => ({
+        workspaces: state.workspaces.some((w) => w.id === ws.id)
+          ? state.workspaces
+          : [...state.workspaces, ws],
+      }));
+      return ws;
+    } catch (err) {
+      set({ errorBanner: err instanceof Error ? err.message : String(err) });
+      return null;
+    }
+  },
+
+  createSession: async (provider, cwd, title) => {
+    try {
+      const session = await bridge().call<SessionDto>('sessions.create', {
+        provider,
+        cwd,
+        title: title?.trim() || null,
+      });
+      await get().refreshAll();
+      await get().selectSession(session.id);
+      return session;
+    } catch (err) {
+      set({ errorBanner: err instanceof Error ? err.message : String(err) });
+      return null;
+    }
+  },
+
+  startTurn: async (sessionId, prompt) => {
+    try {
+      const turn = await bridge().call<TurnDto>('turns.start', {
+        sessionId,
+        prompt,
+        announced: false,
+      });
+      set((state) => {
+        const existing = state.turnsBySession[sessionId] ?? [];
+        const hasTurn = existing.some((t) => t.id === turn.id);
+        return {
+          turnsBySession: {
+            ...state.turnsBySession,
+            [sessionId]: hasTurn ? existing : [...existing, turn],
+          },
+          errorBanner: null,
+        };
+      });
+    } catch (err) {
+      set({ errorBanner: err instanceof Error ? err.message : String(err) });
+    }
+  },
+
+  stopTurn: async (sessionId) => {
+    try {
+      await bridge().call('turns.stop', { sessionId });
+    } catch (err) {
+      set({ errorBanner: err instanceof Error ? err.message : String(err) });
+    }
+  },
+
+  resolveApproval: async (decisionId, decision) => {
+    try {
+      await bridge().call('decisions.resolveApproval', {
+        decisionId,
+        decision,
+        resolvedBy: 'Desktop IDE',
+      });
+      set((state) => ({
+        pendingDecisions: state.pendingDecisions.filter((d) => d.id !== decisionId),
+      }));
+    } catch (err) {
+      set({ errorBanner: err instanceof Error ? err.message : String(err) });
+    }
+  },
+
+  resolveQuestion: async (decisionId, answers) => {
+    try {
+      await bridge().call('decisions.resolveQuestion', {
+        decisionId,
+        answers,
+        resolvedBy: 'Desktop IDE',
+      });
+      set((state) => ({
+        pendingDecisions: state.pendingDecisions.filter((d) => d.id !== decisionId),
+      }));
+    } catch (err) {
+      set({ errorBanner: err instanceof Error ? err.message : String(err) });
+    }
+  },
+
+  refreshGitStatus: async (cwd) => {
+    try {
+      const gitStatus = await bridge().call<GitStatusDto>('git.status', { cwd });
+      set({ gitStatus });
+    } catch {
+      set({ gitStatus: null });
+    }
+  },
+
+  openWorkspaceFile: async (cwd, relativePath) => {
+    try {
+      const file = await bridge().call<FileContentDto>('files.read', { cwd, relativePath });
+      set({ openFile: file, activeTab: 'editor', errorBanner: null });
+    } catch (err) {
+      set({ errorBanner: err instanceof Error ? err.message : String(err) });
+    }
+  },
+
+  saveOpenFile: async (cwd, content) => {
+    const file = get().openFile;
+    if (!file) return;
+    try {
+      await bridge().call('files.write', { cwd, relativePath: file.relativePath, content });
+      set({ openFile: { ...file, content }, errorBanner: null });
+      void get().refreshGitStatus(cwd);
+    } catch (err) {
+      set({ errorBanner: err instanceof Error ? err.message : String(err) });
+    }
+  },
+
+  openGitDiff: async (cwd, relativePath) => {
+    try {
+      const diff = await bridge().call<GitFileDiffDto>('git.diff', { cwd, relativePath });
+      set({ openDiff: diff, activeTab: 'diff', errorBanner: null });
+    } catch (err) {
+      set({ errorBanner: err instanceof Error ? err.message : String(err) });
+    }
+  },
+
+  handleRuntimeEvent: (ev) => {
+    const pushActivity = (entry: ActivityEntry) => {
+      set((state) => ({
+        activities: [...state.activities.slice(-199), entry],
+      }));
+    };
+
+    switch (ev.type) {
+      case 'session_updated':
+        set((state) => {
+          const exists = state.sessions.some((s) => s.id === ev.session.id);
+          return {
+            sessions: exists
+              ? state.sessions.map((s) => (s.id === ev.session.id ? ev.session : s))
+              : [ev.session, ...state.sessions],
+          };
+        });
+        break;
+
+      case 'turn_started':
+        set((state) => {
+          const existing = state.turnsBySession[ev.sessionId] ?? [];
+          if (existing.some((t) => t.id === ev.turnId)) return state;
+          const newTurn: TurnDto = {
+            id: ev.turnId,
+            sessionId: ev.sessionId,
+            prompt: ev.prompt,
+            status: 'Running',
+            assistantText: '',
+            startedAt: ev.timestamp,
+          };
+          return {
+            turnsBySession: {
+              ...state.turnsBySession,
+              [ev.sessionId]: [...existing, newTurn],
+            },
+          };
+        });
+        break;
+
+      case 'text_delta':
+        set((state) => ({
+          streamingTextByTurn: {
+            ...state.streamingTextByTurn,
+            [ev.turnId]: (state.streamingTextByTurn[ev.turnId] ?? '') + ev.delta,
+          },
+        }));
+        break;
+
+      case 'tool_started':
+        pushActivity({
+          id: `${ev.turnId}:${ev.toolId}:start`,
+          sessionId: ev.sessionId,
+          turnId: ev.turnId,
+          text: ev.summary,
+          status: 'running',
+          timestamp: ev.timestamp,
+        });
+        break;
+
+      case 'tool_completed':
+        pushActivity({
+          id: `${ev.turnId}:${ev.toolId}:done:${ev.timestamp}`,
+          sessionId: ev.sessionId,
+          turnId: ev.turnId,
+          text: ev.outputTail ? `${ev.summary} ${ev.outputTail}` : ev.summary,
+          status: ev.isError ? 'error' : 'done',
+          timestamp: ev.timestamp,
+        });
+        break;
+
+      case 'file_changed': {
+        pushActivity({
+          id: `${ev.turnId}:file:${ev.timestamp}`,
+          sessionId: ev.sessionId,
+          turnId: ev.turnId,
+          text: `Modified ${ev.paths.join(', ')}`,
+          status: 'info',
+          timestamp: ev.timestamp,
+        });
+        const activeSession = get().sessions.find((s) => s.id === get().activeSessionId);
+        if (activeSession && activeSession.id === ev.sessionId) {
+          void get().refreshGitStatus(activeSession.cwd);
+        }
+        break;
+      }
+
+      case 'activity_note':
+        pushActivity({
+          id: `${ev.turnId}:note:${ev.timestamp}`,
+          sessionId: ev.sessionId,
+          turnId: ev.turnId,
+          text: ev.message,
+          status: 'info',
+          timestamp: ev.timestamp,
+        });
+        break;
+
+      case 'approval_requested':
+        set((state) => ({
+          pendingDecisions: state.pendingDecisions.some((d) => d.id === ev.decision.id)
+            ? state.pendingDecisions
+            : [...state.pendingDecisions, ev.decision],
+        }));
+        break;
+
+      case 'approval_resolved':
+        set((state) => ({
+          pendingDecisions: state.pendingDecisions.filter((d) => d.id !== ev.decisionId),
+        }));
+        pushActivity({
+          id: `approval:${ev.decisionId}`,
+          sessionId: ev.sessionId,
+          text: ev.statusText,
+          status: ev.decision === 'Allow' ? 'done' : 'error',
+          timestamp: ev.timestamp,
+        });
+        break;
+
+      case 'question_asked':
+        set((state) => ({
+          pendingDecisions: state.pendingDecisions.some((d) => d.id === ev.decision.id)
+            ? state.pendingDecisions
+            : [...state.pendingDecisions, { ...ev.decision, questions: ev.questions }],
+        }));
+        break;
+
+      case 'question_resolved':
+        set((state) => ({
+          pendingDecisions: state.pendingDecisions.filter((d) => d.id !== ev.decisionId),
+        }));
+        break;
+
+      case 'turn_completed':
+      case 'turn_failed': {
+        const sessionId = ev.sessionId;
+        const finalText = ev.type === 'turn_completed' ? ev.finalText : undefined;
+        const errorText = ev.type === 'turn_failed' ? ev.reason : undefined;
+        const turnStatus =
+          ev.type === 'turn_completed'
+            ? 'Completed'
+            : ev.interrupted
+              ? 'Interrupted'
+              : 'Failed';
+
+        set((state) => {
+          const streamed = state.streamingTextByTurn[ev.turnId] ?? '';
+          const nextStreaming = { ...state.streamingTextByTurn };
+          delete nextStreaming[ev.turnId];
+
+          const existing = state.turnsBySession[sessionId] ?? [];
+          const updatedTurns = existing.map((t) =>
+            t.id === ev.turnId
+              ? {
+                  ...t,
+                  status: turnStatus as TurnDto['status'],
+                  assistantText: finalText ?? (streamed || t.assistantText),
+                  error: errorText ?? t.error,
+                  completedAt: ev.timestamp,
+                }
+              : t,
+          );
+          return {
+            turnsBySession: { ...state.turnsBySession, [sessionId]: updatedTurns },
+            streamingTextByTurn: nextStreaming,
+          };
+        });
+
+        const activeSession = get().sessions.find((s) => s.id === sessionId);
+        if (activeSession) {
+          void get().refreshGitStatus(activeSession.cwd);
+        }
+        break;
+      }
+    }
+  },
+}));

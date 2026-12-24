@@ -1,0 +1,160 @@
+export type SessionStatus = 'Idle' | 'Running';
+export type TurnStatus = 'Running' | 'Completed' | 'Failed' | 'Interrupted';
+export type DecisionKind = 'Approval' | 'Question';
+export type ApprovalDecision = 'Allow' | 'Deny';
+
+export interface WorkspaceDto {
+  id: string;
+  name: string;
+  rootPath: string;
+  createdAt: string;
+}
+
+export interface SessionDto {
+  id: string;
+  shortId: string;
+  workspaceId: string;
+  provider: string;
+  cwd: string;
+  engineSessionId?: string | null;
+  title: string;
+  status: SessionStatus;
+  createdAt: string;
+  updatedAt: string;
+  label?: string;
+}
+
+export interface TurnDto {
+  id: string;
+  sessionId: string;
+  prompt: string;
+  status: TurnStatus;
+  assistantText?: string | null;
+  error?: string | null;
+  startedAt: string;
+  completedAt?: string | null;
+}
+
+export interface QuestionOptionDto {
+  label: string;
+  description: string;
+}
+
+export interface QuestionItemDto {
+  question: string;
+  header: string;
+  multiSelect: boolean;
+  options: QuestionOptionDto[];
+  isSecret?: boolean;
+}
+
+export interface QuestionAnswerDto {
+  question: string;
+  answer: string;
+}
+
+export interface PendingDecisionDto {
+  id: string;
+  sessionId?: string | null;
+  turnId?: string | null;
+  kind: DecisionKind;
+  source: string;
+  cwd: string;
+  toolName: string;
+  payload: Record<string, unknown>;
+  sessionLabel?: string | null;
+  hasSecretFields: boolean;
+  createdAt: string;
+  questions?: QuestionItemDto[];
+}
+
+export interface RuntimeStatusDto {
+  version: string;
+  processId: number;
+  startedAt: string;
+  workspaceCount: number;
+  sessionCount: number;
+  activeTurnCount: number;
+  pendingDecisionCount: number;
+  providers: string[];
+  channels: string[];
+}
+
+export interface FileEntryDto {
+  name: string;
+  relativePath: string;
+  isDirectory: boolean;
+  size?: number | null;
+}
+
+export interface FileContentDto {
+  relativePath: string;
+  content: string;
+}
+
+export interface GitFileChangeDto {
+  path: string;
+  status: string;
+  additions: number;
+  deletions: number;
+}
+
+export interface GitStatusDto {
+  isGitRepo: boolean;
+  branch?: string | null;
+  totalAdditions: number;
+  totalDeletions: number;
+  changes: GitFileChangeDto[];
+}
+
+export interface GitFileDiffDto {
+  path: string;
+  originalContent: string;
+  modifiedContent: string;
+}
+
+export interface ActivityEntry {
+  id: string;
+  sessionId?: string | null;
+  turnId?: string | null;
+  text: string;
+  status: 'running' | 'done' | 'error' | 'info';
+  timestamp: string;
+}
+
+export type RuntimeEvent =
+  | { type: 'turn_started'; sessionId: string; turnId: string; prompt: string; announced: boolean; timestamp: string }
+  | { type: 'text_delta'; sessionId: string; turnId: string; delta: string; timestamp: string }
+  | { type: 'tool_started'; sessionId: string; turnId: string; toolId: string; toolName: string; summary: string; command?: string; timestamp: string }
+  | { type: 'tool_output_delta'; sessionId: string; turnId: string; toolId: string; tailOutput: string; timestamp: string }
+  | { type: 'tool_completed'; sessionId: string; turnId: string; toolId: string; isError: boolean; summary: string; outputTail?: string; timestamp: string }
+  | { type: 'file_changed'; sessionId: string; turnId: string; paths: string[]; status: string; timestamp: string }
+  | { type: 'activity_note'; sessionId: string; turnId: string; message: string; timestamp: string }
+  | { type: 'approval_requested'; decision: PendingDecisionDto; timestamp: string }
+  | { type: 'approval_resolved'; decisionId: string; sessionId?: string; decision: ApprovalDecision; resolvedBy: string; statusText: string; timestamp: string }
+  | { type: 'question_asked'; decision: PendingDecisionDto; questions: QuestionItemDto[]; timestamp: string }
+  | { type: 'question_resolved'; decisionId: string; sessionId?: string; answers?: QuestionAnswerDto[]; resolvedBy: string; statusText: string; timestamp: string }
+  | { type: 'turn_completed'; sessionId: string; turnId: string; finalText?: string; timestamp: string }
+  | { type: 'turn_failed'; sessionId: string; turnId: string; reason: string; interrupted: boolean; timestamp: string }
+  | { type: 'session_updated'; session: SessionDto; timestamp: string };
+
+export interface PocketPilotBridgeApi {
+  call<T = unknown>(method: string, params?: Record<string, unknown>): Promise<T>;
+  getConnection(): Promise<{ connected: boolean; endpoint: string }>;
+  pickFolder(): Promise<string | null>;
+  onRuntimeEvent(cb: (event: RuntimeEvent) => void): () => void;
+  onConnectionChanged(cb: (state: { connected: boolean; endpoint: string }) => void): () => void;
+  terminal: {
+    create(id: string, cwd: string): Promise<{ id: string; cwd: string }>;
+    write(id: string, data: string): Promise<void>;
+    kill(id: string): Promise<void>;
+    onData(cb: (payload: { id: string; data: string }) => void): () => void;
+    onExit(cb: (payload: { id: string; code: number | null }) => void): () => void;
+  };
+}
+
+declare global {
+  interface Window {
+    pocketpilot?: PocketPilotBridgeApi;
+  }
+}
