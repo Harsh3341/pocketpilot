@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import {
   FolderOpen,
   Inbox,
@@ -7,6 +8,9 @@ import {
   ChevronDown,
   Bot,
   Circle,
+  Trash2,
+  Check,
+  X,
 } from 'lucide-react';
 import { useRuntimeStore } from '../store/useRuntimeStore';
 import type { SessionDto } from '../types';
@@ -20,10 +24,13 @@ export function Sidebar() {
     activeTab,
     pendingDecisions,
     selectSession,
+    deleteSession,
     setActiveTab,
     setShowNewTaskModal,
     ensureWorkspace,
   } = useRuntimeStore();
+
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const pendingBySession = new Set(
     pendingDecisions.map((d) => d.sessionId).filter(Boolean),
@@ -110,22 +117,70 @@ export function Sidebar() {
                           ? 'fill-emerald-400 text-emerald-400'
                           : 'fill-zinc-600 text-zinc-600';
 
+                      const isConfirmingDelete = confirmDeleteId === session.id;
+
                       return (
-                        <button
+                        <div
                           key={session.id}
-                          onClick={() => void selectSession(session.id)}
-                          className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition ${
+                          className={`group flex w-full items-center gap-1 rounded-md px-2 py-1.5 text-xs transition ${
                             isActive
                               ? 'bg-zinc-800/90 text-zinc-100'
                               : 'text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200'
                           }`}
                         >
-                          <Circle className={`h-2 w-2 shrink-0 ${dotClass}`} />
-                          <span className="flex-1 truncate">{session.title}</span>
-                          <span className="rounded bg-zinc-900 px-1 py-0.5 text-[10px] uppercase text-zinc-500">
-                            {formatProviderBadge(session.provider)}
-                          </span>
-                        </button>
+                          <button
+                            onClick={() => {
+                              setConfirmDeleteId(null);
+                              void selectSession(session.id);
+                            }}
+                            className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                          >
+                            <Circle className={`h-2 w-2 shrink-0 ${dotClass}`} />
+                            <span className="flex-1 truncate">{session.title}</span>
+                          </button>
+
+                          {isConfirmingDelete ? (
+                            <div className="flex shrink-0 items-center gap-0.5">
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setConfirmDeleteId(null);
+                                  void deleteSession(session.id);
+                                }}
+                                title="Confirm delete chat"
+                                className="rounded p-0.5 text-rose-400 hover:bg-rose-500/20 hover:text-rose-200"
+                              >
+                                <Check className="h-3 w-3" />
+                              </button>
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setConfirmDeleteId(null);
+                                }}
+                                title="Cancel"
+                                className="rounded p-0.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+                              >
+                                <X className="h-3 w-3" />
+                              </button>
+                            </div>
+                          ) : (
+                            <>
+                              <span className="shrink-0 rounded bg-zinc-900 px-1 py-0.5 text-[10px] uppercase text-zinc-500">
+                                {formatProviderBadge(session.provider)}
+                              </span>
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setConfirmDeleteId(session.id);
+                                }}
+                                title="Delete chat"
+                                className="shrink-0 rounded p-0.5 text-zinc-500 opacity-0 transition hover:bg-zinc-800 hover:text-rose-400 group-hover:opacity-100 focus:opacity-100"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                              </button>
+                            </>
+                          )}
+                        </div>
                       );
                     })
                   )}

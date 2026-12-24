@@ -57,6 +57,7 @@ interface RuntimeState {
   selectSession: (sessionId: string) => Promise<void>;
   ensureWorkspace: (folderPath: string) => Promise<WorkspaceDto | null>;
   createSession: (provider: string, cwd: string, title?: string) => Promise<SessionDto | null>;
+  deleteSession: (sessionId: string) => Promise<boolean>;
   startTurn: (sessionId: string, prompt: string) => Promise<void>;
   enqueueTurn: (sessionId: string, prompt: string, mode?: FollowUpMode) => Promise<void>;
   cancelQueuedTurn: (sessionId: string, queuedTurnId: string) => Promise<void>;
@@ -71,7 +72,9 @@ interface RuntimeState {
   refreshGitStatus: (cwd: string) => Promise<void>;
   openWorkspaceFile: (cwd: string, relativePath: string) => Promise<void>;
   saveOpenFile: (cwd: string, content: string) => Promise<void>;
+  closeOpenFile: () => void;
   openGitDiff: (cwd: string, relativePath: string, baseRef?: string, targetRef?: string, switchTab?: boolean) => Promise<void>;
+  closeOpenDiff: () => void;
   addReviewComment: (chip: Omit<ReviewCommentChip, 'id'>) => void;
   removeReviewComment: (id: string) => void;
   clearReviewComments: () => void;
@@ -210,6 +213,42 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => ({
     } catch (err) {
       set({ errorBanner: err instanceof Error ? err.message : String(err) });
       return null;
+    }
+  },
+
+  deleteSession: async (sessionId) => {
+    try {
+      const deleted = await bridge().call<boolean>('sessions.delete', { sessionId });
+      if (!deleted) return false;
+
+      let nextActive: string | null = null;
+      set((state) => {
+        const remaining = state.sessions.filter((s) => s.id !== sessionId);
+        const { [sessionId]: _removedTurns, ...restTurns } = state.turnsBySession;
+        const { [sessionId]: _removedQueue, ...restQueue } = state.queuedTurnsBySession;
+        nextActive =
+          state.activeSessionId === sessionId
+            ? remaining[0]?.id ?? null
+            : state.activeSessionId;
+
+        return {
+          sessions: remaining,
+          activeSessionId: nextActive,
+          turnsBySession: restTurns,
+          queuedTurnsBySession: restQueue,
+          activities: state.activities.filter((a) => a.sessionId !== sessionId),
+          pendingDecisions: state.pendingDecisions.filter((d) => d.sessionId !== sessionId),
+          errorBanner: null,
+        };
+      });
+
+      if (nextActive && nextActive !== sessionId) {
+        await get().selectSession(nextActive);
+      }
+      return true;
+    } catch (err) {
+      set({ errorBanner: err instanceof Error ? err.message : String(err) });
+      return false;
     }
   },
 
@@ -388,6 +427,13 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => ({
     }
   },
 
+  closeOpenFile: () => {
+    set((state) => ({
+      openFile: null,
+      activeTab: state.activeTab === 'editor' ? 'chat' : state.activeTab,
+    }));
+  },
+
   openGitDiff: async (cwd, relativePath, baseRef, targetRef, switchTab = true) => {
     try {
       const diff = await bridge().call<GitFileDiffDto>('git.diff', {
@@ -406,6 +452,13 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => ({
         set({ errorBanner: err instanceof Error ? err.message : String(err) });
       }
     }
+  },
+
+  closeOpenDiff: () => {
+    set((state) => ({
+      openDiff: null,
+      activeTab: state.activeTab === 'diff' ? 'chat' : state.activeTab,
+    }));
   },
 
   addReviewComment: (chip) => {
@@ -542,27 +595,49 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => ({
         }));
         break;
 
-      case 'tool_started':
-        pushActivity({
-          id: `${ev.turnId}:${ev.toolId}:start`,
-          sessionId: ev.sessionId,
-          turnId: ev.turnId,
-          text: ev.summary,
-          status: 'running',
-          timestamp: ev.timestamp,
+      case 'tool_started': {
+        const activityId = `${ev.turnId}:${ev.toolId}`;
+        set((state) => {
+          const entry: ActivityEntry = {
+            id: activityId,
+            sessionId: ev.sessionId,
+            turnId: ev.turnId,
+            text: ev.summary,
+            status: 'running',
+            timestamp: ev.timestamp,
+          };
+          const idx = state.activities.findIndex((a) => a.id === activityId);
+          if (idx >= 0) {
+            const next = [...state.activities];
+            next[idx] = entry;
+            return { activities: next };
+          }
+          return { activities: [...state.activities.slice(-199), entry] };
         });
         break;
+      }
 
-      case 'tool_completed':
-        pushActivity({
-          id: `${ev.turnId}:${ev.toolId}:done:${ev.timestamp}`,
-          sessionId: ev.sessionId,
-          turnId: ev.turnId,
-          text: ev.outputTail ? `${ev.summary} ${ev.outputTail}` : ev.summary,
-          status: ev.isError ? 'error' : 'done',
-          timestamp: ev.timestamp,
+      case 'tool_completed': {
+        const activityId = `${ev.turnId}:${ev.toolId}`;
+        set((state) => {
+          const entry: ActivityEntry = {
+            id: activityId,
+            sessionId: ev.sessionId,
+            turnId: ev.turnId,
+            text: ev.outputTail ? `${ev.summary} ${ev.outputTail}` : ev.summary,
+            status: ev.isError ? 'error' : 'done',
+            timestamp: ev.timestamp,
+          };
+          const idx = state.activities.findIndex((a) => a.id === activityId);
+          if (idx >= 0) {
+            const next = [...state.activities];
+            next[idx] = entry;
+            return { activities: next };
+          }
+          return { activities: [...state.activities.slice(-199), entry] };
         });
         break;
+      }
 
       case 'file_changed': {
         pushActivity({

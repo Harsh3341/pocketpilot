@@ -315,8 +315,14 @@ export interface PocketPilotBridgeApi {
   pickFolder(): Promise<string | null>;
   onRuntimeEvent(cb: (event: RuntimeEvent) => void): () => void;
   onConnectionChanged(cb: (state: { connected: boolean; endpoint: string }) => void): () => void;
+  onCloseShortcut?(cb: () => void): () => void;
   terminal: {
-    create(id: string, cwd: string): Promise<{ id: string; cwd: string }>;
+    listProfiles(): Promise<Array<{ id: string; label: string; shell: string; kind: string }>>;
+    create(
+      id: string,
+      cwd: string,
+      profileId?: string,
+    ): Promise<{ id: string; cwd: string; profileId: string; profileLabel: string; scrollback?: string }>;
     write(id: string, data: string): Promise<void>;
     kill(id: string): Promise<void>;
     onData(cb: (payload: { id: string; data: string }) => void): () => void;

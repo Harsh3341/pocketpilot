@@ -52,6 +52,14 @@ function createWindow(): BrowserWindow {
     void win.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
   }
 
+  // Let Ctrl/Cmd+W close the open editor file in the renderer instead of closing the whole window.
+  win.webContents.on('before-input-event', (event, input) => {
+    if ((input.control || input.meta) && !input.alt && input.key.toLowerCase() === 'w' && input.type === 'keyDown') {
+      event.preventDefault();
+      win.webContents.send('editor:close-shortcut');
+    }
+  });
+
   // Closing the IDE window hides it to the system tray without stopping agents or runtime.
   win.on('close', (event) => {
     if (!isQuitting) {

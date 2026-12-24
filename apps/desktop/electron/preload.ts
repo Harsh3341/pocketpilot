@@ -6,6 +6,7 @@ export interface PocketPilotBridgeApi {
   pickFolder(): Promise<string | null>;
   onRuntimeEvent(cb: (event: unknown) => void): () => void;
   onConnectionChanged(cb: (state: { connected: boolean; endpoint: string }) => void): () => void;
+  onCloseShortcut(cb: () => void): () => void;
   terminal: {
     listProfiles(): Promise<Array<{ id: string; label: string; shell: string; kind: string }>>;
     create(id: string, cwd: string, profileId?: string): Promise<{ id: string; cwd: string; profileId: string; profileLabel: string; scrollback?: string }>;
@@ -29,6 +30,11 @@ const api: PocketPilotBridgeApi = {
     const listener = (_event: Electron.IpcRendererEvent, state: { connected: boolean; endpoint: string }) => cb(state);
     ipcRenderer.on('runtime:connection-changed', listener);
     return () => ipcRenderer.off('runtime:connection-changed', listener);
+  },
+  onCloseShortcut: (cb) => {
+    const listener = () => cb();
+    ipcRenderer.on('editor:close-shortcut', listener);
+    return () => ipcRenderer.off('editor:close-shortcut', listener);
   },
   terminal: {
     listProfiles: () => ipcRenderer.invoke('terminal:profiles'),
