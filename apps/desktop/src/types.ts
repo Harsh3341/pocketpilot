@@ -51,6 +51,70 @@ export interface TurnDto {
   error?: string | null;
   startedAt: string;
   completedAt?: string | null;
+  usage?: TurnUsageDto | null;
+}
+
+export interface ModelUsageDto {
+  model: string;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  costUsd?: number | null;
+  contextWindowTokens?: number | null;
+}
+
+export interface TurnUsageDto {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  costUsd?: number | null;
+  model?: string | null;
+  contextUsedTokens?: number | null;
+  contextWindowTokens?: number | null;
+  models?: ModelUsageDto[] | null;
+}
+
+export interface UsageTotalsDto {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  costUsd?: number | null;
+  turnCount: number;
+}
+
+export interface SessionUsageDto {
+  sessionId: string;
+  sessionLabel: string;
+  provider: string;
+  workspaceId: string;
+  totals: UsageTotalsDto;
+  contextUsedTokens?: number | null;
+  contextWindowTokens?: number | null;
+  model?: string | null;
+}
+
+export interface ModelUsageTotalsDto {
+  model: string;
+  provider: string;
+  totals: UsageTotalsDto;
+}
+
+export interface DailyUsageDto {
+  date: string;
+  totals: UsageTotalsDto;
+}
+
+export interface WorkspaceUsageDto {
+  workspaceId: string;
+  workspaceName: string;
+  days: number;
+  totals: UsageTotalsDto;
+  sessions: SessionUsageDto[];
+  models: ModelUsageTotalsDto[];
+  daily: DailyUsageDto[];
 }
 
 export interface QuestionOptionDto {
@@ -293,6 +357,7 @@ export interface ActivityEntry {
 export type RuntimeEvent =
   | { type: 'turn_started'; sessionId: string; turnId: string; prompt: string; announced: boolean; timestamp: string }
   | { type: 'text_delta'; sessionId: string; turnId: string; delta: string; timestamp: string }
+  | { type: 'turn_usage'; sessionId: string; turnId: string; usage: TurnUsageDto; timestamp: string }
   | { type: 'tool_started'; sessionId: string; turnId: string; toolId: string; toolName: string; summary: string; command?: string; timestamp: string }
   | { type: 'tool_output_delta'; sessionId: string; turnId: string; toolId: string; tailOutput: string; timestamp: string }
   | { type: 'tool_completed'; sessionId: string; turnId: string; toolId: string; isError: boolean; summary: string; outputTail?: string; timestamp: string }
@@ -304,8 +369,8 @@ export type RuntimeEvent =
   | { type: 'question_resolved'; decisionId: string; sessionId?: string; answers?: QuestionAnswerDto[]; resolvedBy: string; statusText: string; timestamp: string }
   | { type: 'git_status_changed'; cwd: string; status: GitStatusDto; timestamp: string }
   | { type: 'turn_queue_updated'; sessionId: string; queue: QueuedTurnDto[]; timestamp: string }
-  | { type: 'turn_completed'; sessionId: string; turnId: string; finalText?: string; timestamp: string }
-  | { type: 'turn_failed'; sessionId: string; turnId: string; reason: string; interrupted: boolean; timestamp: string }
+  | { type: 'turn_completed'; sessionId: string; turnId: string; finalText?: string; timestamp: string; usage?: TurnUsageDto | null }
+  | { type: 'turn_failed'; sessionId: string; turnId: string; reason: string; interrupted: boolean; timestamp: string; usage?: TurnUsageDto | null }
   | { type: 'session_updated'; session: SessionDto; timestamp: string }
   | { type: 'away_mode_changed'; enabled: boolean; enabledAt?: string | null; timestamp: string };
 

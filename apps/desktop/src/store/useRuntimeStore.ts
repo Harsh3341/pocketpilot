@@ -17,8 +17,11 @@ import type {
   RuntimeEvent,
   RuntimeStatusDto,
   SessionDto,
+  SessionUsageDto,
   TurnDto,
+  TurnUsageDto,
   WorkspaceDto,
+  WorkspaceUsageDto,
 } from '../types';
 
 export type CenterTab = 'chat' | 'editor' | 'diff' | 'inbox' | 'agents' | 'village' | 'connections';
@@ -34,6 +37,12 @@ interface RuntimeState {
   turnsBySession: Record<string, TurnDto[]>;
   queuedTurnsBySession: Record<string, QueuedTurnDto[]>;
   streamingTextByTurn: Record<string, string>;
+  liveUsageByTurn: Record<string, TurnUsageDto>;
+  sessionUsage: SessionUsageDto | null;
+  workspaceUsage: WorkspaceUsageDto | null;
+  usageLoading: boolean;
+  usageError: string | null;
+  usageWorkspaceId: string | null;
   activities: ActivityEntry[];
   pendingDecisions: PendingDecisionDto[];
   approvalRules: ApprovalRuleDto[];
@@ -81,6 +90,9 @@ interface RuntimeState {
   toggleAwayMode: (enabled: boolean) => Promise<void>;
   loadAwaySummary: (clear?: boolean) => Promise<void>;
   dismissAwaySummary: () => void;
+  loadSessionUsage: (sessionId: string) => Promise<void>;
+  loadWorkspaceUsage: (workspaceId: string, days?: number) => Promise<void>;
+  setUsageWorkspaceId: (workspaceId: string | null) => void;
   handleRuntimeEvent: (ev: RuntimeEvent) => void;
 }
 
@@ -102,6 +114,12 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => ({
   turnsBySession: {},
   queuedTurnsBySession: {},
   streamingTextByTurn: {},
+  liveUsageByTurn: {},
+  sessionUsage: null,
+  workspaceUsage: null,
+  usageLoading: false,
+  usageError: null,
+  usageWorkspaceId: null,
   activities: [],
   pendingDecisions: [],
   approvalRules: [],
@@ -161,8 +179,11 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => ({
           set((state) => ({
             turnsBySession: { ...state.turnsBySession, [activeSession.id]: turns },
           }));
+          void get().loadSessionUsage(activeSession.id);
           void get().refreshGitStatus(activeSession.cwd);
         }
+      } else {
+        set({ sessionUsage: null });
       }
     } catch (err) {
       set({ errorBanner: err instanceof Error ? err.message : String(err) });
@@ -170,7 +191,7 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => ({
   },
 
   selectSession: async (sessionId) => {
-    set({ activeSessionId: sessionId, activeTab: 'chat' });
+    set({ activeSessionId: sessionId, activeTab: 'chat', sessionUsage: null });
     const session = get().sessions.find((s) => s.id === sessionId);
     if (!session) return;
     try {
@@ -178,6 +199,7 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => ({
       set((state) => ({
         turnsBySession: { ...state.turnsBySession, [sessionId]: turns },
       }));
+      void get().loadSessionUsage(sessionId);
       void get().refreshGitStatus(session.cwd);
     } catch (err) {
       set({ errorBanner: err instanceof Error ? err.message : String(err) });
@@ -505,6 +527,34 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => ({
 
   dismissAwaySummary: () => set({ awaySummary: null }),
 
+  loadSessionUsage: async (sessionId) => {
+    try {
+      const usage = await bridge().call<SessionUsageDto | null>('usage.session', { sessionId });
+      if (get().activeSessionId === sessionId) {
+        set({ sessionUsage: usage });
+      }
+    } catch {
+      // Session usage strip is best-effort; do not interrupt the chat with a banner.
+    }
+  },
+
+  loadWorkspaceUsage: async (workspaceId, days = 14) => {
+    set({ usageLoading: true, usageError: null });
+    try {
+      const usage = await bridge().call<WorkspaceUsageDto | null>('usage.workspace', { workspaceId, days });
+      const current = get().usageWorkspaceId;
+      if (current === null || current === workspaceId) {
+        set({ workspaceUsage: usage, usageLoading: false, usageError: null });
+      } else {
+        set({ usageLoading: false });
+      }
+    } catch (err) {
+      set({ usageLoading: false, usageError: err instanceof Error ? err.message : String(err) });
+    }
+  },
+
+  setUsageWorkspaceId: (workspaceId) => set({ usageWorkspaceId: workspaceId }),
+
   handleRuntimeEvent: (ev) => {
     const pushActivity = (entry: ActivityEntry) => {
       set((state) => ({
@@ -577,11 +627,14 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => ({
             assistantText: '',
             startedAt: ev.timestamp,
           };
+          const nextLiveUsage = { ...state.liveUsageByTurn };
+          delete nextLiveUsage[ev.turnId];
           return {
             turnsBySession: {
               ...state.turnsBySession,
               [ev.sessionId]: [...existing, newTurn],
             },
+            liveUsageByTurn: nextLiveUsage,
           };
         });
         break;
@@ -591,6 +644,15 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => ({
           streamingTextByTurn: {
             ...state.streamingTextByTurn,
             [ev.turnId]: (state.streamingTextByTurn[ev.turnId] ?? '') + ev.delta,
+          },
+        }));
+        break;
+
+      case 'turn_usage':
+        set((state) => ({
+          liveUsageByTurn: {
+            ...state.liveUsageByTurn,
+            [ev.turnId]: ev.usage,
           },
         }));
         break;
@@ -717,6 +779,8 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => ({
           const streamed = state.streamingTextByTurn[ev.turnId] ?? '';
           const nextStreaming = { ...state.streamingTextByTurn };
           delete nextStreaming[ev.turnId];
+          const nextLiveUsage = { ...state.liveUsageByTurn };
+          delete nextLiveUsage[ev.turnId];
 
           const existing = state.turnsBySession[sessionId] ?? [];
           const updatedTurns = existing.map((t) =>
@@ -727,15 +791,22 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => ({
                   assistantText: finalText ?? (streamed || t.assistantText),
                   error: errorText ?? t.error,
                   completedAt: ev.timestamp,
+                  usage: ev.usage ?? t.usage,
                 }
               : t,
           );
           return {
             turnsBySession: { ...state.turnsBySession, [sessionId]: updatedTurns },
             streamingTextByTurn: nextStreaming,
+            liveUsageByTurn: nextLiveUsage,
           };
         });
 
+        void get().loadSessionUsage(sessionId);
+        const usageWorkspaceId = get().usageWorkspaceId;
+        if (usageWorkspaceId) {
+          void get().loadWorkspaceUsage(usageWorkspaceId);
+        }
         const activeSession = get().sessions.find((s) => s.id === sessionId);
         if (activeSession) {
           void get().refreshGitStatus(activeSession.cwd);
