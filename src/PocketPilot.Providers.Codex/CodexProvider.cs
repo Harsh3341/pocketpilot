@@ -15,6 +15,7 @@ public sealed class CodexProvider(AppConfig config, IApprovalService approvals) 
         public required ProviderTurnContext Context { get; init; }
         public required ITurnEventSink Sink { get; init; }
         public required TaskCompletionSource Completion { get; init; }
+        public CodexUsageTracker UsageTracker { get; } = new();
     }
 
     private readonly SemaphoreSlim _rpcLock = new(1, 1);
@@ -235,9 +236,37 @@ public sealed class CodexProvider(AppConfig config, IApprovalService approvals) 
             case "turn/completed":
                 HandleTurnCompleted(p);
                 break;
+            case "thread/tokenUsage/updated":
+            case "token_count":
+                HandleTokenUsage(p);
+                break;
             case "error":
                 HandleError(p);
                 break;
+        }
+    }
+
+    private void HandleTokenUsage(JsonElement p)
+    {
+        ActiveTurn? active = null;
+        string? threadId = Str(p, "threadId");
+        if (threadId is not null)
+        {
+            _active.TryGetValue(threadId, out active);
+        }
+        else if (_active.Count == 1)
+        {
+            active = _active.Values.First();
+        }
+        if (active is null) return;
+
+        if (active.UsageTracker.Observe(p, config.CodexModel) is { } usage)
+        {
+            active.Sink.Publish(new TurnUsageEvent(
+                active.Context.Session.Id,
+                active.Context.TurnId,
+                usage,
+                DateTimeOffset.UtcNow));
         }
     }
 
