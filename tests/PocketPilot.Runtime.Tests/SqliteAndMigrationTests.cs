@@ -116,6 +116,70 @@ public sealed class SqliteAndMigrationTests : IDisposable
         Assert.Equal("cancelled", store.GetDecisionStatus("dec001"));
     }
 
+    [Fact]
+    public void CompleteTurn_PersistsUsageAndListTurnsReturnsIt()
+    {
+        using SqliteSessionStore store = new SqliteSessionStore(_tempDir);
+        WorkspaceDto ws = store.EnsureWorkspace(_projectDir);
+        SessionDto session = store.CreateSession(ws.Id, "claude", _projectDir);
+        TurnDto turn = store.CreateTurn(session.Id, "hi");
+        TurnUsageDto usage = new(1200, 300, 4000, 50, 0.12m, "claude-opus-5-5", 5250, 200000,
+            [new ModelUsageDto("claude-opus-5-5", 1200, 300, 4000, 50, 0.12m, 200000)]);
+
+        store.CompleteTurn(turn.Id, TurnStatus.Failed, "partial", "boom", usage);
+
+        TurnDto stored = Assert.Single(store.ListTurns(session.Id));
+        Assert.NotNull(stored.Usage);
+        Assert.Equal(1200, stored.Usage!.InputTokens);
+        Assert.Equal(0.12m, stored.Usage.CostUsd);
+        Assert.Equal("claude-opus-5-5", stored.Usage.Model);
+        Assert.Equal(5250, stored.Usage.ContextUsedTokens);
+        Assert.Equal(200000, stored.Usage.ContextWindowTokens);
+        Assert.Equal("claude-opus-5-5", stored.Usage.Models!.Single().Model);
+    }
+
+    [Fact]
+    public void TurnWithoutUsage_ReadsUsageAsNull()
+    {
+        using SqliteSessionStore store = new SqliteSessionStore(_tempDir);
+        WorkspaceDto ws = store.EnsureWorkspace(_projectDir);
+        SessionDto session = store.CreateSession(ws.Id, "claude", _projectDir);
+        TurnDto turn = store.CreateTurn(session.Id, "old");
+        store.CompleteTurn(turn.Id, TurnStatus.Completed, "done", null);
+
+        Assert.Null(Assert.Single(store.ListTurns(session.Id)).Usage);
+    }
+
+    [Fact]
+    public void LegacyTurnsTable_GetsUsageColumnsOnStartup()
+    {
+        string dbPath = Path.Combine(_tempDir, "pocketpilot.db");
+        using (Microsoft.Data.Sqlite.SqliteConnection conn = new($"Data Source={dbPath}"))
+        {
+            conn.Open();
+            using Microsoft.Data.Sqlite.SqliteCommand cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                CREATE TABLE turns (
+                    id TEXT PRIMARY KEY, session_id TEXT NOT NULL, prompt TEXT NOT NULL,
+                    status TEXT NOT NULL, assistant_text TEXT, error TEXT,
+                    started_at TEXT NOT NULL, completed_at TEXT
+                );
+                """;
+            cmd.ExecuteNonQuery();
+        }
+
+        using SqliteSessionStore store = new SqliteSessionStore(_tempDir);
+        WorkspaceDto ws = store.EnsureWorkspace(_projectDir);
+        SessionDto session = store.CreateSession(ws.Id, "claude", _projectDir);
+        TurnDto turn = store.CreateTurn(session.Id, "migrated");
+        store.CompleteTurn(turn.Id, TurnStatus.Completed, "ok", null,
+            new TurnUsageDto(1, 2, 0, 0, null, null, null, null));
+
+        TurnDto stored = Assert.Single(store.ListTurns(session.Id));
+        Assert.Equal(1, stored.Usage!.InputTokens);
+        Assert.Null(stored.Usage.CostUsd);
+    }
+
     public void Dispose()
     {
         try { Directory.Delete(_tempDir, recursive: true); } catch { }

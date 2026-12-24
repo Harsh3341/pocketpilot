@@ -11,6 +11,11 @@ public sealed class SqliteSessionStore : IDisposable
 {
     private readonly string _connectionString;
     private readonly object _lock = new();
+    private static readonly JsonSerializerOptions UsageJsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        PropertyNameCaseInsensitive = true,
+    };
 
     public string DatabasePath { get; }
 
@@ -142,6 +147,15 @@ public sealed class SqliteSessionStore : IDisposable
             cmd.ExecuteNonQuery();
 
             EnsureColumnExists(conn, "sessions", "permission_mode", "TEXT NOT NULL DEFAULT 'Supervised'");
+            EnsureColumnExists(conn, "turns", "input_tokens", "INTEGER");
+            EnsureColumnExists(conn, "turns", "output_tokens", "INTEGER");
+            EnsureColumnExists(conn, "turns", "cache_read_tokens", "INTEGER");
+            EnsureColumnExists(conn, "turns", "cache_write_tokens", "INTEGER");
+            EnsureColumnExists(conn, "turns", "cost_usd", "REAL");
+            EnsureColumnExists(conn, "turns", "model", "TEXT");
+            EnsureColumnExists(conn, "turns", "context_used_tokens", "INTEGER");
+            EnsureColumnExists(conn, "turns", "context_window_tokens", "INTEGER");
+            EnsureColumnExists(conn, "turns", "models_json", "TEXT");
         }
     }
 
@@ -777,7 +791,7 @@ public sealed class SqliteSessionStore : IDisposable
         return turn;
     }
 
-    public void CompleteTurn(string turnId, TurnStatus status, string? assistantText, string? error)
+    public void CompleteTurn(string turnId, TurnStatus status, string? assistantText, string? error, TurnUsageDto? usage = null)
     {
         string statusStr = status switch
         {
@@ -794,13 +808,28 @@ public sealed class SqliteSessionStore : IDisposable
             using SqliteCommand cmd = conn.CreateCommand();
             cmd.CommandText = """
                 UPDATE turns
-                SET status = $status, assistant_text = $text, error = $error, completed_at = $now
+                SET status = $status, assistant_text = $text, error = $error, completed_at = $now,
+                    input_tokens = $input, output_tokens = $output, cache_read_tokens = $cacheRead,
+                    cache_write_tokens = $cacheWrite, cost_usd = $cost, model = $model,
+                    context_used_tokens = $contextUsed, context_window_tokens = $contextWindow,
+                    models_json = $modelsJson
                 WHERE id = $id;
                 """;
             cmd.Parameters.AddWithValue("$status", statusStr);
             cmd.Parameters.AddWithValue("$text", (object?)assistantText ?? DBNull.Value);
             cmd.Parameters.AddWithValue("$error", (object?)error ?? DBNull.Value);
             cmd.Parameters.AddWithValue("$now", now);
+            cmd.Parameters.AddWithValue("$input", (object?)usage?.InputTokens ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$output", (object?)usage?.OutputTokens ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$cacheRead", (object?)usage?.CacheReadTokens ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$cacheWrite", (object?)usage?.CacheWriteTokens ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$cost", usage?.CostUsd is { } cost ? (double)cost : DBNull.Value);
+            cmd.Parameters.AddWithValue("$model", (object?)usage?.Model ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$contextUsed", (object?)usage?.ContextUsedTokens ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$contextWindow", (object?)usage?.ContextWindowTokens ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$modelsJson", usage?.Models is { Count: > 0 } models
+                ? JsonSerializer.Serialize(models, UsageJsonOptions)
+                : DBNull.Value);
             cmd.Parameters.AddWithValue("$id", turnId);
             cmd.ExecuteNonQuery();
         }
@@ -813,7 +842,9 @@ public sealed class SqliteSessionStore : IDisposable
             using SqliteConnection conn = OpenConnection();
             using SqliteCommand cmd = conn.CreateCommand();
             cmd.CommandText = """
-                SELECT id, session_id, prompt, status, assistant_text, error, started_at, completed_at
+                SELECT id, session_id, prompt, status, assistant_text, error, started_at, completed_at,
+                       input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd,
+                       model, context_used_tokens, context_window_tokens, models_json
                 FROM turns
                 WHERE session_id = $sessionId
                 ORDER BY started_at ASC
@@ -970,7 +1001,36 @@ public sealed class SqliteSessionStore : IDisposable
             reader.IsDBNull(4) ? null : reader.GetString(4),
             reader.IsDBNull(5) ? null : reader.GetString(5),
             DateTimeOffset.Parse(reader.GetString(6)),
-            reader.IsDBNull(7) ? null : DateTimeOffset.Parse(reader.GetString(7)));
+            reader.IsDBNull(7) ? null : DateTimeOffset.Parse(reader.GetString(7)),
+            ReadTurnUsage(reader));
+    }
+
+    private static TurnUsageDto? ReadTurnUsage(SqliteDataReader reader)
+    {
+        bool any = false;
+        for (int i = 8; i <= 16; i++)
+        {
+            if (!reader.IsDBNull(i)) { any = true; break; }
+        }
+        if (!any) return null;
+
+        IReadOnlyList<ModelUsageDto>? models = null;
+        if (!reader.IsDBNull(16))
+        {
+            try { models = JsonSerializer.Deserialize<List<ModelUsageDto>>(reader.GetString(16), UsageJsonOptions); }
+            catch (JsonException) { models = null; }
+        }
+
+        return new TurnUsageDto(
+            reader.IsDBNull(8) ? 0 : reader.GetInt64(8),
+            reader.IsDBNull(9) ? 0 : reader.GetInt64(9),
+            reader.IsDBNull(10) ? 0 : reader.GetInt64(10),
+            reader.IsDBNull(11) ? 0 : reader.GetInt64(11),
+            reader.IsDBNull(12) ? null : (decimal)reader.GetDouble(12),
+            reader.IsDBNull(13) ? null : reader.GetString(13),
+            reader.IsDBNull(14) ? null : reader.GetInt64(14),
+            reader.IsDBNull(15) ? null : reader.GetInt64(15),
+            models);
     }
 
     public IReadOnlyList<VillageDistrictDto> ListVillageDistricts()
