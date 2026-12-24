@@ -1,0 +1,260 @@
+using System.Collections.Concurrent;
+using System.IO.Pipes;
+using System.Net.Sockets;
+using System.Runtime.CompilerServices;
+using System.Text;
+using System.Text.Json;
+using System.Threading.Channels;
+using PocketPilot.Contracts;
+
+namespace PocketPilot.Runtime.Ipc;
+
+/// <summary>JSON-RPC 2.0 client connecting to PocketPilotRuntime over Named Pipes or Unix Sockets.</summary>
+public sealed class RuntimeIpcClient(string endpoint) : IRuntimeClient, IAsyncDisposable
+{
+    private readonly SemaphoreSlim _connectLock = new(1, 1);
+    private readonly SemaphoreSlim _writeLock = new(1, 1);
+    private readonly ConcurrentDictionary<int, TaskCompletionSource<JsonElement>> _pending = new();
+    private readonly object _subLock = new();
+    private readonly List<Channel<RuntimeEvent>> _eventChannels = new();
+    private readonly CancellationTokenSource _disposeCts = new();
+    private Stream? _stream;
+    private StreamWriter? _writer;
+    private Task? _readLoop;
+    private int _nextId;
+    private bool _subscribed;
+
+    public async Task ConnectAsync(CancellationToken ct = default)
+    {
+        if (_stream is not null) return;
+        await _connectLock.WaitAsync(ct);
+        try
+        {
+            if (_stream is not null) return;
+            Stream stream;
+            if (OperatingSystem.IsWindows())
+            {
+                NamedPipeClientStream pipe = new NamedPipeClientStream(".", endpoint, PipeDirection.InOut, PipeOptions.Asynchronous);
+                await pipe.ConnectAsync(5000, ct);
+                stream = pipe;
+            }
+            else
+            {
+                Socket socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+                await socket.ConnectAsync(new UnixDomainSocketEndPoint(endpoint), ct);
+                stream = new NetworkStream(socket, ownsSocket: true);
+            }
+
+            _stream = stream;
+            _writer = new StreamWriter(stream, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
+            _readLoop = Task.Run(() => ReadLoopAsync(stream, _disposeCts.Token), CancellationToken.None);
+        }
+        finally
+        {
+            _connectLock.Release();
+        }
+    }
+
+    public Task<RuntimeStatusDto> GetStatusAsync(CancellationToken ct = default)
+        => CallAsync<RuntimeStatusDto>(IpcJson.RuntimeStatus, null, ct);
+
+    public Task<IReadOnlyList<WorkspaceDto>> ListWorkspacesAsync(CancellationToken ct = default)
+        => CallAsync<IReadOnlyList<WorkspaceDto>>(IpcJson.WorkspacesList, null, ct);
+
+    public Task<WorkspaceDto> EnsureWorkspaceAsync(string path, CancellationToken ct = default)
+        => CallAsync<WorkspaceDto>(IpcJson.WorkspacesEnsure, new { path }, ct);
+
+    public Task<IReadOnlyList<SessionDto>> ListSessionsAsync(string? workspaceId = null, CancellationToken ct = default)
+        => CallAsync<IReadOnlyList<SessionDto>>(IpcJson.SessionsList, new { workspaceId }, ct);
+
+    public Task<SessionDto?> GetSessionAsync(string sessionId, CancellationToken ct = default)
+        => CallAsync<SessionDto?>(IpcJson.SessionsGet, new { sessionId }, ct);
+
+    public Task<SessionDto> CreateSessionAsync(CreateSessionRequest request, CancellationToken ct = default)
+        => CallAsync<SessionDto>(IpcJson.SessionsCreate, request, ct);
+
+    public Task<SessionDto> AttachSessionAsync(AttachSessionRequest request, CancellationToken ct = default)
+        => CallAsync<SessionDto>(IpcJson.SessionsAttach, request, ct);
+
+    public Task<IReadOnlyList<SavedSessionInfoDto>> ListSavedSessionsAsync(string? provider = null, int limit = 10, CancellationToken ct = default)
+        => CallAsync<IReadOnlyList<SavedSessionInfoDto>>(IpcJson.SessionsSaved, new { provider, limit }, ct);
+
+    public Task<bool> DeleteSessionAsync(string sessionId, CancellationToken ct = default)
+        => CallAsync<bool>(IpcJson.SessionsDelete, new { sessionId }, ct);
+
+    public Task<TurnDto> StartTurnAsync(StartTurnRequest request, CancellationToken ct = default)
+        => CallAsync<TurnDto>(IpcJson.TurnsStart, request, ct);
+
+    public async Task StopTurnAsync(string sessionId, CancellationToken ct = default)
+        => await CallAsync<JsonElement>(IpcJson.TurnsStop, new { sessionId }, ct);
+
+    public Task<IReadOnlyList<PendingDecisionDto>> ListPendingDecisionsAsync(CancellationToken ct = default)
+        => CallAsync<IReadOnlyList<PendingDecisionDto>>(IpcJson.DecisionsList, null, ct);
+
+    public Task<DecisionResolutionResult> ResolveApprovalAsync(
+        string decisionId, ApprovalDecision decision, string resolvedBy, CancellationToken ct = default)
+        => CallAsync<DecisionResolutionResult>(
+            IpcJson.DecisionsResolveApproval,
+            new { decisionId, decision = decision.ToString(), resolvedBy },
+            ct);
+
+    public Task<DecisionResolutionResult> ResolveQuestionAsync(
+        string decisionId, IReadOnlyList<QuestionAnswerDto>? answers, string resolvedBy, CancellationToken ct = default)
+        => CallAsync<DecisionResolutionResult>(
+            IpcJson.DecisionsResolveQuestion,
+            new { decisionId, answers, resolvedBy },
+            ct);
+
+    public async IAsyncEnumerable<RuntimeEvent> SubscribeEventsAsync(
+        string? sessionId = null,
+        [EnumeratorCancellation] CancellationToken ct = default)
+    {
+        await ConnectAsync(ct);
+
+        Channel<RuntimeEvent> channel = Channel.CreateBounded<RuntimeEvent>(new BoundedChannelOptions(512)
+        {
+            SingleReader = true,
+            SingleWriter = false,
+            FullMode = BoundedChannelFullMode.DropOldest,
+        });
+
+        bool shouldSendSubscribe;
+        lock (_subLock)
+        {
+            _eventChannels.Add(channel);
+            shouldSendSubscribe = !_subscribed;
+            _subscribed = true;
+        }
+
+        if (shouldSendSubscribe)
+            await CallAsync<JsonElement>(IpcJson.EventsSubscribe, new { sessionId }, ct);
+
+        try
+        {
+            await foreach (RuntimeEvent ev in channel.Reader.ReadAllAsync(ct))
+            {
+                if (sessionId is null || ev.SessionId is null || string.Equals(sessionId, ev.SessionId, StringComparison.Ordinal))
+                    yield return ev;
+            }
+        }
+        finally
+        {
+            lock (_subLock) _eventChannels.Remove(channel);
+            channel.Writer.TryComplete();
+        }
+    }
+
+    private async Task<T> CallAsync<T>(string method, object? @params, CancellationToken ct)
+    {
+        await ConnectAsync(ct);
+
+        int id = Interlocked.Increment(ref _nextId);
+        TaskCompletionSource<JsonElement> tcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        _pending[id] = tcs;
+
+        string json = JsonSerializer.Serialize(new { jsonrpc = "2.0", id, method, @params }, IpcJson.Options);
+        await _writeLock.WaitAsync(ct);
+        try
+        {
+            await _writer!.WriteLineAsync(json);
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+
+        using CancellationTokenRegistration reg = ct.Register(() =>
+        {
+            if (_pending.TryRemove(id, out TaskCompletionSource<JsonElement>? p))
+                p.TrySetCanceled(ct);
+        });
+
+        JsonElement result = await tcs.Task;
+        if (typeof(T) == typeof(JsonElement))
+            return (T)(object)result;
+        if (result.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
+            return default!;
+        return result.Deserialize<T>(IpcJson.Options)!;
+    }
+
+    private async Task ReadLoopAsync(Stream stream, CancellationToken ct)
+    {
+        try
+        {
+            using StreamReader reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
+            while (!ct.IsCancellationRequested)
+            {
+                string? line = await reader.ReadLineAsync(ct);
+                if (line is null) break;
+                if (string.IsNullOrWhiteSpace(line)) continue;
+
+                using JsonDocument doc = JsonDocument.Parse(line);
+                JsonElement root = doc.RootElement;
+
+                if (root.TryGetProperty("id", out JsonElement idProp) && idProp.TryGetInt32(out int id))
+                {
+                    if (_pending.TryRemove(id, out TaskCompletionSource<JsonElement>? tcs))
+                    {
+                        if (root.TryGetProperty("error", out JsonElement err))
+                        {
+                            string msg = err.TryGetProperty("message", out JsonElement m) ? m.GetString() ?? "IPC error" : "IPC error";
+                            tcs.TrySetException(new InvalidOperationException(msg));
+                        }
+                        else if (root.TryGetProperty("result", out JsonElement res))
+                        {
+                            tcs.TrySetResult(res.Clone());
+                        }
+                        else
+                        {
+                            tcs.TrySetResult(default);
+                        }
+                    }
+                    continue;
+                }
+
+                if (root.TryGetProperty("method", out JsonElement methodProp) &&
+                    string.Equals(methodProp.GetString(), IpcJson.EventNotification, StringComparison.Ordinal) &&
+                    root.TryGetProperty("params", out JsonElement evProp))
+                {
+                    RuntimeEvent? ev = evProp.Deserialize<RuntimeEvent>(IpcJson.Options);
+                    if (ev is not null)
+                    {
+                        List<Channel<RuntimeEvent>> targets;
+                        lock (_subLock) targets = _eventChannels.ToList();
+                        foreach (Channel<RuntimeEvent> ch in targets)
+                            ch.Writer.TryWrite(ev);
+                    }
+                }
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (IOException) { }
+        finally
+        {
+            foreach (int key in _pending.Keys)
+            {
+                if (_pending.TryRemove(key, out TaskCompletionSource<JsonElement>? tcs))
+                    tcs.TrySetException(new IOException("Disconnected from PocketPilot runtime."));
+            }
+            lock (_subLock)
+            {
+                foreach (Channel<RuntimeEvent> ch in _eventChannels)
+                    ch.Writer.TryComplete();
+            }
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _disposeCts.Cancel();
+        if (_writer is not null) await _writer.DisposeAsync();
+        if (_stream is not null) await _stream.DisposeAsync();
+        if (_readLoop is not null)
+        {
+            try { await _readLoop.WaitAsync(TimeSpan.FromSeconds(2)); } catch { }
+        }
+        _connectLock.Dispose();
+        _writeLock.Dispose();
+        _disposeCts.Dispose();
+    }
+}

@@ -1,0 +1,128 @@
+using System.Text.Json;
+using PocketPilot.Contracts;
+using PocketPilot.Core;
+using PocketPilot.Runtime.Approvals;
+using PocketPilot.Runtime.Events;
+using PocketPilot.Runtime.Ipc;
+using PocketPilot.Runtime.Persistence;
+using Xunit;
+
+namespace PocketPilot.Runtime.Tests;
+
+public sealed class RuntimeIpcTests : IDisposable
+{
+    private readonly string _tempDir = Path.Combine(Path.GetTempPath(), "pp-ipc-test-" + Guid.NewGuid().ToString("N"));
+    private readonly string _projectDir;
+
+    public RuntimeIpcTests()
+    {
+        Directory.CreateDirectory(_tempDir);
+        _projectDir = Path.Combine(_tempDir, "repo-ipc");
+        Directory.CreateDirectory(_projectDir);
+    }
+
+    private sealed class ApprovalRequestingProvider(IApprovalService approvals) : IAgentProvider
+    {
+        public string Name => "claude";
+
+        public async Task RunTurnAsync(ProviderTurnContext context, ITurnEventSink sink, CancellationToken ct)
+        {
+            ApprovalDecision decision = await approvals.RequestApprovalAsync(new ApprovalRequestContext(
+                "claude",
+                context.Session.Cwd,
+                "Bash",
+                JsonDocument.Parse("{\"command\":\"echo ok\"}").RootElement.Clone(),
+                context.Session.Id,
+                context.TurnId,
+                context.Session.EngineSessionId,
+                context.Session.Label), ct);
+
+            sink.Publish(new TextDeltaEvent(
+                context.Session.Id,
+                context.TurnId,
+                decision == ApprovalDecision.Allow ? "Approved and ran!" : "Denied!",
+                DateTimeOffset.UtcNow));
+        }
+
+        public Task InterruptAsync(SessionDto session, string? providerTurnId, CancellationToken ct = default)
+            => Task.CompletedTask;
+
+        public Task<IReadOnlyList<SavedSessionInfoDto>> ListSavedSessionsAsync(int limit = 10, CancellationToken ct = default)
+            => Task.FromResult<IReadOnlyList<SavedSessionInfoDto>>([]);
+
+        public Task<SavedSessionInfoDto?> FindSavedSessionAsync(string engineSessionId, CancellationToken ct = default)
+            => Task.FromResult<SavedSessionInfoDto?>(null);
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    [Fact]
+    public async Task IpcClientAndServer_RoundTripsSessionsEventsAndApprovals()
+    {
+        string endpoint = OperatingSystem.IsWindows()
+            ? "pocketpilot-test-" + Guid.NewGuid().ToString("N")
+            : Path.Combine(_tempDir, "test.sock");
+
+        AppConfig config = new AppConfig
+        {
+            AllowedRoots = new[] { _tempDir },
+            DataDir = _tempDir,
+            IpcEndpoint = endpoint,
+        };
+
+        using SqliteSessionStore store = new SqliteSessionStore(_tempDir);
+        RuntimeEventBus bus = new RuntimeEventBus();
+        ApprovalManager approvals = new ApprovalManager(store, bus, 30);
+        await using PocketPilotRuntime runtime = new PocketPilotRuntime(
+            config, store, bus, approvals, new IAgentProvider[] { new ApprovalRequestingProvider(approvals) });
+
+        await using RuntimeIpcServer server = new RuntimeIpcServer(runtime, endpoint);
+        await server.StartAsync();
+
+        await using RuntimeIpcClient client = new RuntimeIpcClient(endpoint);
+        RuntimeStatusDto status = await client.GetStatusAsync();
+        Assert.Equal(PocketPilotRuntime.RuntimeVersion, status.Version);
+        Assert.Contains("claude", status.Providers);
+
+        SessionDto session = await client.CreateSessionAsync(new CreateSessionRequest("claude", _projectDir));
+        Assert.Equal("claude", session.Provider);
+
+        using CancellationTokenSource cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        TaskCompletionSource<ApprovalRequestedEvent> approvalSeen = new();
+        TaskCompletionSource<TurnCompletedEvent> turnDone = new();
+        List<RuntimeEvent> received = new();
+
+        Task subTask = Task.Run(async () =>
+        {
+            await foreach (RuntimeEvent ev in client.SubscribeEventsAsync(session.Id, cts.Token))
+            {
+                received.Add(ev);
+                if (ev is ApprovalRequestedEvent req) approvalSeen.TrySetResult(req);
+                if (ev is TurnCompletedEvent done)
+                {
+                    turnDone.TrySetResult(done);
+                    break;
+                }
+            }
+        });
+
+        await Task.Delay(100);
+        await client.StartTurnAsync(new StartTurnRequest(session.Id, "Run command"));
+
+        ApprovalRequestedEvent approvalEvent = await approvalSeen.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        DecisionResolutionResult resolution = await client.ResolveApprovalAsync(
+            approvalEvent.Decision.Id, ApprovalDecision.Allow, "desktop");
+        Assert.Equal(DecisionResolutionStatus.Resolved, resolution.Status);
+
+        TurnCompletedEvent completed = await turnDone.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal("Approved and ran!", completed.FinalText);
+
+        cts.Cancel();
+        try { await subTask; } catch (OperationCanceledException) { }
+    }
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_tempDir, recursive: true); } catch { }
+    }
+}

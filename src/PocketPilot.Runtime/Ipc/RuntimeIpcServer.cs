@@ -1,0 +1,334 @@
+using System.IO.Pipes;
+using System.Net.Sockets;
+using System.Text;
+using System.Text.Json;
+using PocketPilot.Contracts;
+using PocketPilot.Core;
+
+namespace PocketPilot.Runtime.Ipc;
+
+/// <summary>
+/// Local JSON-RPC 2.0 server over Windows Named Pipes or Unix Domain Sockets.
+/// Uses newline-delimited JSON framing so both .NET and Node.js/Electron clients can connect easily.
+/// </summary>
+public sealed class RuntimeIpcServer(PocketPilotRuntime runtime, string endpoint) : IAsyncDisposable
+{
+    private readonly CancellationTokenSource _cts = new();
+    private Socket? _unixListener;
+    private Task? _acceptLoop;
+
+    public string Endpoint { get; } = endpoint;
+
+    public Task StartAsync(CancellationToken ct = default)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            _acceptLoop = Task.Run(() => AcceptNamedPipesLoopAsync(_cts.Token), CancellationToken.None);
+        }
+        else
+        {
+            string? dir = Path.GetDirectoryName(Endpoint);
+            if (!string.IsNullOrWhiteSpace(dir)) Directory.CreateDirectory(dir);
+            if (File.Exists(Endpoint)) File.Delete(Endpoint);
+
+            _unixListener = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+            _unixListener.Bind(new UnixDomainSocketEndPoint(Endpoint));
+            _unixListener.Listen(16);
+            try { File.SetUnixFileMode(Endpoint, UnixFileMode.UserRead | UnixFileMode.UserWrite); }
+            catch { /* best effort */ }
+
+            _acceptLoop = Task.Run(() => AcceptUnixLoopAsync(_cts.Token), CancellationToken.None);
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private async Task AcceptNamedPipesLoopAsync(CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            NamedPipeServerStream? pipe = null;
+            try
+            {
+                pipe = new NamedPipeServerStream(
+                    Endpoint,
+                    PipeDirection.InOut,
+                    NamedPipeServerStream.MaxAllowedServerInstances,
+                    PipeTransmissionMode.Byte,
+                    PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+
+                await pipe.WaitForConnectionAsync(ct);
+                NamedPipeServerStream connected = pipe;
+                pipe = null;
+                _ = Task.Run(() => HandleClientAsync(connected, ct), CancellationToken.None);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                pipe?.Dispose();
+                break;
+            }
+            catch (Exception ex)
+            {
+                pipe?.Dispose();
+                Log.Debug($"IPC pipe accept error: {ex.Message}");
+                try { await Task.Delay(200, ct); } catch (OperationCanceledException) { break; }
+            }
+        }
+    }
+
+    private async Task AcceptUnixLoopAsync(CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested && _unixListener is not null)
+        {
+            try
+            {
+                Socket client = await _unixListener.AcceptAsync(ct);
+                _ = Task.Run(async () =>
+                {
+                    await using NetworkStream stream = new NetworkStream(client, ownsSocket: true);
+                    await HandleClientAsync(stream, ct);
+                }, CancellationToken.None);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (Exception ex)
+            {
+                Log.Debug($"IPC unix accept error: {ex.Message}");
+                try { await Task.Delay(200, ct); } catch (OperationCanceledException) { break; }
+            }
+        }
+    }
+
+    private async Task HandleClientAsync(Stream stream, CancellationToken serverCt)
+    {
+        using CancellationTokenSource clientCts = CancellationTokenSource.CreateLinkedTokenSource(serverCt);
+        SemaphoreSlim writeLock = new(1, 1);
+        Task? subscriptionTask = null;
+
+        try
+        {
+            using StreamReader reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
+            using StreamWriter writer = new StreamWriter(stream, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
+
+            async Task WriteLineAsync(object message)
+            {
+                string json = JsonSerializer.Serialize(message, IpcJson.Options);
+                await writeLock.WaitAsync(clientCts.Token);
+                try
+                {
+                    await writer.WriteLineAsync(json);
+                }
+                finally
+                {
+                    writeLock.Release();
+                }
+            }
+
+            while (!clientCts.IsCancellationRequested)
+            {
+                string? line = await reader.ReadLineAsync(clientCts.Token);
+                if (line is null) break;
+                if (string.IsNullOrWhiteSpace(line)) continue;
+
+                JsonElement? idElement = null;
+                try
+                {
+                    using JsonDocument doc = JsonDocument.Parse(line);
+                    JsonElement root = doc.RootElement;
+                    if (root.TryGetProperty("id", out JsonElement idProp))
+                        idElement = idProp.Clone();
+
+                    string? method = root.TryGetProperty("method", out JsonElement m) ? m.GetString() : null;
+                    JsonElement @params = root.TryGetProperty("params", out JsonElement p) ? p.Clone() : default;
+
+                    if (string.IsNullOrWhiteSpace(method))
+                    {
+                        if (idElement is not null)
+                            await WriteLineAsync(ErrorResponse(idElement.Value, -32600, "Missing method"));
+                        continue;
+                    }
+
+                    if (string.Equals(method, IpcJson.EventsSubscribe, StringComparison.Ordinal))
+                    {
+                        string? sessionFilter = @params.ValueKind == JsonValueKind.Object &&
+                            @params.TryGetProperty("sessionId", out JsonElement sf) &&
+                            sf.ValueKind == JsonValueKind.String
+                            ? sf.GetString()
+                            : null;
+
+                        if (idElement is not null)
+                            await WriteLineAsync(ResultResponse(idElement.Value, new { subscribed = true }));
+
+                        subscriptionTask ??= Task.Run(async () =>
+                        {
+                            try
+                            {
+                                await foreach (RuntimeEvent ev in runtime.SubscribeEventsAsync(sessionFilter, clientCts.Token))
+                                {
+                                    await WriteLineAsync(new
+                                    {
+                                        jsonrpc = "2.0",
+                                        method = IpcJson.EventNotification,
+                                        @params = ev,
+                                    });
+                                }
+                            }
+                            catch (OperationCanceledException) { }
+                            catch (IOException) { }
+                            catch (Exception ex) { Log.Debug($"IPC event stream ended: {ex.Message}"); }
+                        }, CancellationToken.None);
+                        continue;
+                    }
+
+                    object? result = await DispatchAsync(method, @params, clientCts.Token);
+                    if (idElement is not null)
+                        await WriteLineAsync(ResultResponse(idElement.Value, result));
+                }
+                catch (Exception ex)
+                {
+                    if (idElement is not null)
+                    {
+                        try { await WriteLineAsync(ErrorResponse(idElement.Value, -32000, ex.Message)); }
+                        catch { break; }
+                    }
+                }
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (IOException) { }
+        catch (Exception ex)
+        {
+            Log.Debug($"IPC client error: {ex.Message}");
+        }
+        finally
+        {
+            clientCts.Cancel();
+            if (subscriptionTask is not null)
+            {
+                try { await subscriptionTask; } catch { }
+            }
+            writeLock.Dispose();
+            await stream.DisposeAsync();
+        }
+    }
+
+    private async Task<object?> DispatchAsync(string method, JsonElement p, CancellationToken ct)
+    {
+        switch (method)
+        {
+            case IpcJson.RuntimeStatus:
+                return await runtime.GetStatusAsync(ct);
+
+            case IpcJson.WorkspacesList:
+                return await runtime.ListWorkspacesAsync(ct);
+
+            case IpcJson.WorkspacesEnsure:
+                return await runtime.EnsureWorkspaceAsync(RequireString(p, "path"), ct);
+
+            case IpcJson.SessionsList:
+                return await runtime.ListSessionsAsync(OptionalString(p, "workspaceId"), ct);
+
+            case IpcJson.SessionsGet:
+                return await runtime.GetSessionAsync(RequireString(p, "sessionId"), ct);
+
+            case IpcJson.SessionsCreate:
+            {
+                CreateSessionRequest req = p.Deserialize<CreateSessionRequest>(IpcJson.Options)
+                    ?? throw new InvalidOperationException("Invalid create session request.");
+                return await runtime.CreateSessionAsync(req, ct);
+            }
+
+            case IpcJson.SessionsAttach:
+            {
+                AttachSessionRequest req = p.Deserialize<AttachSessionRequest>(IpcJson.Options)
+                    ?? throw new InvalidOperationException("Invalid attach session request.");
+                return await runtime.AttachSessionAsync(req, ct);
+            }
+
+            case IpcJson.SessionsSaved:
+            {
+                string? provider = OptionalString(p, "provider");
+                int limit = p.ValueKind == JsonValueKind.Object &&
+                            p.TryGetProperty("limit", out JsonElement l) &&
+                            l.TryGetInt32(out int n)
+                    ? n
+                    : 10;
+                return await runtime.ListSavedSessionsAsync(provider, limit, ct);
+            }
+
+            case IpcJson.SessionsDelete:
+                return await runtime.DeleteSessionAsync(RequireString(p, "sessionId"), ct);
+
+            case IpcJson.TurnsStart:
+            {
+                StartTurnRequest req = p.Deserialize<StartTurnRequest>(IpcJson.Options)
+                    ?? throw new InvalidOperationException("Invalid start turn request.");
+                return await runtime.StartTurnAsync(req, ct);
+            }
+
+            case IpcJson.TurnsStop:
+                await runtime.StopTurnAsync(RequireString(p, "sessionId"), ct);
+                return new { ok = true };
+
+            case IpcJson.DecisionsList:
+                return await runtime.ListPendingDecisionsAsync(ct);
+
+            case IpcJson.DecisionsResolveApproval:
+            {
+                string decisionId = RequireString(p, "decisionId");
+                string rawDecision = RequireString(p, "decision");
+                ApprovalDecision decision = Enum.Parse<ApprovalDecision>(rawDecision, ignoreCase: true);
+                string resolvedBy = OptionalString(p, "resolvedBy") ?? "ipc";
+                return await runtime.ResolveApprovalAsync(decisionId, decision, resolvedBy, ct);
+            }
+
+            case IpcJson.DecisionsResolveQuestion:
+            {
+                string decisionId = RequireString(p, "decisionId");
+                IReadOnlyList<QuestionAnswerDto>? answers = p.ValueKind == JsonValueKind.Object &&
+                    p.TryGetProperty("answers", out JsonElement a) &&
+                    a.ValueKind == JsonValueKind.Array
+                    ? a.Deserialize<List<QuestionAnswerDto>>(IpcJson.Options)
+                    : null;
+                string resolvedBy = OptionalString(p, "resolvedBy") ?? "ipc";
+                return await runtime.ResolveQuestionAsync(decisionId, answers, resolvedBy, ct);
+            }
+
+            default:
+                throw new InvalidOperationException($"Unknown IPC method '{method}'.");
+        }
+    }
+
+    private static string RequireString(JsonElement p, string name)
+        => OptionalString(p, name) ?? throw new InvalidOperationException($"Missing required parameter '{name}'.");
+
+    private static string? OptionalString(JsonElement p, string name)
+        => p.ValueKind == JsonValueKind.Object &&
+           p.TryGetProperty(name, out JsonElement val) &&
+           val.ValueKind == JsonValueKind.String
+            ? val.GetString()
+            : null;
+
+    private static object ResultResponse(JsonElement id, object? result)
+        => new { jsonrpc = "2.0", id, result };
+
+    private static object ErrorResponse(JsonElement id, int code, string message)
+        => new { jsonrpc = "2.0", id, error = new { code, message } };
+
+    public async ValueTask DisposeAsync()
+    {
+        _cts.Cancel();
+        if (_unixListener is not null)
+        {
+            try { _unixListener.Dispose(); } catch { }
+            try { if (File.Exists(Endpoint)) File.Delete(Endpoint); } catch { }
+        }
+        if (_acceptLoop is not null)
+        {
+            try { await _acceptLoop.WaitAsync(TimeSpan.FromSeconds(2)); } catch { }
+        }
+        _cts.Dispose();
+    }
+}
