@@ -860,6 +860,264 @@ public sealed class SqliteSessionStore : IDisposable
         }
     }
 
+    private sealed class UsageAccumulator
+    {
+        public long InputTokens;
+        public long OutputTokens;
+        public long CacheReadTokens;
+        public long CacheWriteTokens;
+        public decimal? CostUsd;
+        public int TurnCount;
+
+        public long TotalTokens => InputTokens + OutputTokens + CacheReadTokens + CacheWriteTokens;
+
+        public void Add(long input, long output, long cacheRead, long cacheWrite, decimal? cost)
+        {
+            InputTokens += input;
+            OutputTokens += output;
+            CacheReadTokens += cacheRead;
+            CacheWriteTokens += cacheWrite;
+            if (cost is not null) CostUsd = (CostUsd ?? 0m) + cost.Value;
+        }
+
+        public void AddTurn(TurnUsageDto usage)
+        {
+            Add(usage.InputTokens, usage.OutputTokens, usage.CacheReadTokens, usage.CacheWriteTokens, usage.CostUsd);
+            TurnCount++;
+        }
+
+        public UsageTotalsDto ToTotals() =>
+            new(InputTokens, OutputTokens, CacheReadTokens, CacheWriteTokens, CostUsd, TurnCount);
+    }
+
+    private sealed record UsageTurnRow(string SessionId, DateTimeOffset StartedAt, long RowId, TurnUsageDto Usage);
+
+    public SessionUsageDto? GetSessionUsage(string sessionId)
+    {
+        SessionDto? session = GetSession(sessionId);
+        if (session is null) return null;
+
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            using SqliteCommand cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                SELECT rowid, session_id, started_at, input_tokens, output_tokens, cache_read_tokens,
+                       cache_write_tokens, cost_usd, model, context_used_tokens, context_window_tokens, models_json
+                FROM turns
+                WHERE session_id = $sessionId
+                ORDER BY started_at ASC, rowid ASC;
+                """;
+            cmd.Parameters.AddWithValue("$sessionId", session.Id);
+            List<UsageTurnRow> rows = ReadUsageRows(cmd);
+
+            UsageAccumulator totals = new();
+            UsageTurnRow? latest = null;
+            foreach (UsageTurnRow row in rows)
+            {
+                totals.AddTurn(row.Usage);
+                latest = row;
+            }
+
+            return new SessionUsageDto(
+                session.Id,
+                session.Label,
+                session.Provider,
+                session.WorkspaceId,
+                totals.ToTotals(),
+                latest?.Usage.ContextUsedTokens,
+                latest?.Usage.ContextWindowTokens,
+                latest?.Usage.Model);
+        }
+    }
+
+    public WorkspaceUsageDto? GetWorkspaceUsage(string workspaceId, int days = 14)
+    {
+        int clampedDays = Math.Clamp(days, 1, 90);
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            WorkspaceDto? workspace;
+            using (SqliteCommand cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = "SELECT id, name, root_path, created_at FROM workspaces WHERE id = $id LIMIT 1;";
+                cmd.Parameters.AddWithValue("$id", workspaceId);
+                using SqliteDataReader reader = cmd.ExecuteReader();
+                workspace = reader.Read() ? ReadWorkspace(reader) : null;
+            }
+            if (workspace is null) return null;
+
+            Dictionary<string, SessionDto> sessionsById = new();
+            using (SqliteCommand cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = """
+                    SELECT id, short_id, workspace_id, provider, cwd, engine_session_id, title, status, created_at, updated_at, permission_mode
+                    FROM sessions
+                    WHERE workspace_id = $workspaceId;
+                    """;
+                cmd.Parameters.AddWithValue("$workspaceId", workspaceId);
+                using SqliteDataReader reader = cmd.ExecuteReader();
+                while (reader.Read())
+                {
+                    SessionDto s = ReadSession(reader);
+                    sessionsById[s.Id] = s;
+                }
+            }
+
+            using SqliteCommand turnsCmd = conn.CreateCommand();
+            turnsCmd.CommandText = """
+                SELECT t.rowid, t.session_id, t.started_at, t.input_tokens, t.output_tokens, t.cache_read_tokens,
+                       t.cache_write_tokens, t.cost_usd, t.model, t.context_used_tokens, t.context_window_tokens, t.models_json
+                FROM turns t
+                JOIN sessions s ON s.id = t.session_id
+                WHERE s.workspace_id = $workspaceId
+                ORDER BY t.started_at ASC, t.rowid ASC;
+                """;
+            turnsCmd.Parameters.AddWithValue("$workspaceId", workspaceId);
+            List<UsageTurnRow> rows = ReadUsageRows(turnsCmd);
+
+            UsageAccumulator totals = new();
+            Dictionary<string, UsageAccumulator> sessionTotals = new();
+            Dictionary<string, UsageTurnRow> latestBySession = new();
+            Dictionary<(string Model, string Provider), UsageAccumulator> modelTotals = new();
+
+            foreach (UsageTurnRow row in rows)
+            {
+                totals.AddTurn(row.Usage);
+                if (!sessionTotals.TryGetValue(row.SessionId, out UsageAccumulator? sa))
+                {
+                    sa = new UsageAccumulator();
+                    sessionTotals[row.SessionId] = sa;
+                }
+                sa.AddTurn(row.Usage);
+                latestBySession[row.SessionId] = row;
+
+                string provider = sessionsById.TryGetValue(row.SessionId, out SessionDto? s) ? s.Provider : "unknown";
+                if (row.Usage.Models is { Count: > 0 } modelEntries)
+                {
+                    foreach (ModelUsageDto m in modelEntries)
+                    {
+                        (string, string) key = (m.Model, provider);
+                        if (!modelTotals.TryGetValue(key, out UsageAccumulator? ma))
+                        {
+                            ma = new UsageAccumulator();
+                            modelTotals[key] = ma;
+                        }
+                        ma.Add(m.InputTokens, m.OutputTokens, m.CacheReadTokens, m.CacheWriteTokens, m.CostUsd);
+                        ma.TurnCount++;
+                    }
+                }
+                else
+                {
+                    (string, string) key = (row.Usage.Model ?? "unknown", provider);
+                    if (!modelTotals.TryGetValue(key, out UsageAccumulator? ma))
+                    {
+                        ma = new UsageAccumulator();
+                        modelTotals[key] = ma;
+                    }
+                    ma.AddTurn(row.Usage);
+                }
+            }
+
+            List<SessionUsageDto> sessions = sessionTotals
+                .OrderByDescending(p => p.Value.TotalTokens)
+                .Select(p =>
+                {
+                    SessionDto? s = sessionsById.GetValueOrDefault(p.Key);
+                    UsageTurnRow? latest = latestBySession.GetValueOrDefault(p.Key);
+                    return new SessionUsageDto(
+                        p.Key,
+                        s?.Label ?? p.Key,
+                        s?.Provider ?? "unknown",
+                        workspace.Id,
+                        p.Value.ToTotals(),
+                        latest?.Usage.ContextUsedTokens,
+                        latest?.Usage.ContextWindowTokens,
+                        latest?.Usage.Model);
+                })
+                .ToList();
+
+            List<ModelUsageTotalsDto> models = modelTotals
+                .OrderByDescending(p => p.Value.TotalTokens)
+                .Select(p => new ModelUsageTotalsDto(p.Key.Model, p.Key.Provider, p.Value.ToTotals()))
+                .ToList();
+
+            DateOnly today = DateOnly.FromDateTime(DateTime.UtcNow);
+            DateOnly start = today.AddDays(-(clampedDays - 1));
+            Dictionary<string, UsageAccumulator> dailyMap = new();
+            foreach (UsageTurnRow row in rows)
+            {
+                DateOnly day = DateOnly.FromDateTime(row.StartedAt.UtcDateTime);
+                if (day < start || day > today) continue;
+                string key = day.ToString("yyyy-MM-dd");
+                if (!dailyMap.TryGetValue(key, out UsageAccumulator? da))
+                {
+                    da = new UsageAccumulator();
+                    dailyMap[key] = da;
+                }
+                da.AddTurn(row.Usage);
+            }
+
+            List<DailyUsageDto> daily = new();
+            for (int i = 0; i < clampedDays; i++)
+            {
+                DateOnly day = start.AddDays(i);
+                string key = day.ToString("yyyy-MM-dd");
+                UsageAccumulator acc = dailyMap.TryGetValue(key, out UsageAccumulator? found) ? found : new UsageAccumulator();
+                daily.Add(new DailyUsageDto(key, acc.ToTotals()));
+            }
+
+            return new WorkspaceUsageDto(
+                workspace.Id,
+                workspace.Name,
+                clampedDays,
+                totals.ToTotals(),
+                sessions,
+                models,
+                daily);
+        }
+    }
+
+    private static List<UsageTurnRow> ReadUsageRows(SqliteCommand cmd)
+    {
+        List<UsageTurnRow> rows = new();
+        using SqliteDataReader reader = cmd.ExecuteReader();
+        while (reader.Read())
+        {
+            bool any = false;
+            for (int i = 3; i <= 11; i++)
+            {
+                if (!reader.IsDBNull(i)) { any = true; break; }
+            }
+            if (!any) continue;
+
+            IReadOnlyList<ModelUsageDto>? models = null;
+            if (!reader.IsDBNull(11))
+            {
+                try { models = JsonSerializer.Deserialize<List<ModelUsageDto>>(reader.GetString(11), UsageJsonOptions); }
+                catch (JsonException) { models = null; }
+            }
+
+            TurnUsageDto usage = new(
+                reader.IsDBNull(3) ? 0 : reader.GetInt64(3),
+                reader.IsDBNull(4) ? 0 : reader.GetInt64(4),
+                reader.IsDBNull(5) ? 0 : reader.GetInt64(5),
+                reader.IsDBNull(6) ? 0 : reader.GetInt64(6),
+                reader.IsDBNull(7) ? null : (decimal)reader.GetDouble(7),
+                reader.IsDBNull(8) ? null : reader.GetString(8),
+                reader.IsDBNull(9) ? null : reader.GetInt64(9),
+                reader.IsDBNull(10) ? null : reader.GetInt64(10),
+                models);
+
+            rows.Add(new UsageTurnRow(
+                reader.GetString(1),
+                DateTimeOffset.Parse(reader.GetString(2)),
+                reader.GetInt64(0),
+                usage));
+        }
+        return rows;
+    }
+
     public void InsertDecision(PendingDecisionDto decision)
     {
         lock (_lock)

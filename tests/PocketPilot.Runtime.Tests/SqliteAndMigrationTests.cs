@@ -180,6 +180,63 @@ public sealed class SqliteAndMigrationTests : IDisposable
         Assert.Null(stored.Usage.CostUsd);
     }
 
+    [Fact]
+    public void GetSessionUsage_SumsAllOutcomesAndUsesLatestTurnContext()
+    {
+        using SqliteSessionStore store = new SqliteSessionStore(_tempDir);
+        WorkspaceDto ws = store.EnsureWorkspace(_projectDir);
+        SessionDto session = store.CreateSession(ws.Id, "claude", _projectDir);
+        TurnDto t1 = store.CreateTurn(session.Id, "one");
+        store.CompleteTurn(t1.Id, TurnStatus.Failed, null, "err",
+            new TurnUsageDto(100, 10, 200, 0, 0.01m, "m1", 300, 200000));
+        TurnDto t2 = store.CreateTurn(session.Id, "two");
+        store.CompleteTurn(t2.Id, TurnStatus.Completed, "ok", null,
+            new TurnUsageDto(50, 5, 0, 0, null, "m2", 60, 100000));
+
+        SessionUsageDto? usage = store.GetSessionUsage(session.Id);
+        Assert.NotNull(usage);
+        Assert.Equal(150, usage!.Totals.InputTokens);
+        Assert.Equal(15, usage.Totals.OutputTokens);
+        Assert.Equal(200, usage.Totals.CacheReadTokens);
+        Assert.Equal(2, usage.Totals.TurnCount);
+        Assert.Equal(0.01m, usage.Totals.CostUsd);
+        Assert.Equal(60, usage.ContextUsedTokens);
+        Assert.Equal(100000, usage.ContextWindowTokens);
+        Assert.Equal("m2", usage.Model);
+        Assert.Null(store.GetSessionUsage("missing-session"));
+    }
+
+    [Fact]
+    public void GetWorkspaceUsage_AggregatesAllTimeAndClampsDailyWindow()
+    {
+        using SqliteSessionStore store = new SqliteSessionStore(_tempDir);
+        WorkspaceDto ws = store.EnsureWorkspace(_projectDir);
+        SessionDto s1 = store.CreateSession(ws.Id, "claude", _projectDir);
+        SessionDto s2 = store.CreateSession(ws.Id, "codex", _projectDir);
+        TurnDto t1 = store.CreateTurn(s1.Id, "one");
+        store.CompleteTurn(t1.Id, TurnStatus.Completed, "ok", null,
+            new TurnUsageDto(100, 10, 0, 0, 0.10m, "claude-opus-5-5", 100, 200000,
+                [new ModelUsageDto("claude-opus-5-5", 100, 10, 0, 0, 0.10m, 200000)]));
+        TurnDto t2 = store.CreateTurn(s2.Id, "two");
+        store.CompleteTurn(t2.Id, TurnStatus.Interrupted, null, "stopped",
+            new TurnUsageDto(200, 40, 100, 0, null, null, 300, 128000));
+
+        WorkspaceUsageDto? usage = store.GetWorkspaceUsage(ws.Id, 90);
+        Assert.NotNull(usage);
+        Assert.Equal(90, usage!.Days);
+        Assert.Equal(90, usage.Daily.Count);
+        Assert.Equal(300, usage.Totals.InputTokens);
+        Assert.Equal(2, usage.Totals.TurnCount);
+        Assert.Equal(0.10m, usage.Totals.CostUsd);
+        Assert.Equal(2, usage.Sessions.Count);
+        Assert.Equal(s2.Id, usage.Sessions[0].SessionId);
+        Assert.Contains(usage.Models, m => m.Model == "claude-opus-5-5" && m.Provider == "claude");
+        Assert.Contains(usage.Models, m => m.Model == "unknown" && m.Provider == "codex");
+        Assert.Equal(300, usage.Daily[^1].Totals.InputTokens);
+        Assert.Equal(0, usage.Daily[0].Totals.TurnCount);
+        Assert.Null(store.GetWorkspaceUsage("missing-workspace", 14));
+    }
+
     public void Dispose()
     {
         try { Directory.Delete(_tempDir, recursive: true); } catch { }
