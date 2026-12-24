@@ -298,6 +298,13 @@ public sealed class AcpProvider(AcpProviderConfig config, IApprovalService appro
             if (!string.IsNullOrEmpty(text))
                 sink.Publish(new TextDeltaEvent(context.Session.Id, context.TurnId, text, now));
         }
+        else if (kind is "usage_update" or "usage")
+        {
+            if (AcpUsageParser.TryParse(update) is { } usage)
+            {
+                sink.Publish(new TurnUsageEvent(context.Session.Id, context.TurnId, usage, now));
+            }
+        }
         else if (kind is "tool_call" or "tool_call_update")
         {
             string toolId = update.TryGetProperty("toolCallId", out JsonElement tidEl) ? tidEl.GetString() ?? "tool" : "tool";

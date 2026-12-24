@@ -1,3 +1,4 @@
+using System.Text.Json;
 using PocketPilot.Contracts;
 using PocketPilot.Core;
 using PocketPilot.Providers.Acp;
@@ -313,6 +314,32 @@ public sealed class AcpProviderTests : IDisposable
             """;
         File.WriteAllText(scriptPath, js);
         return scriptPath;
+    }
+
+    [Fact]
+    public void AcpUsageParser_MapsUsageUpdateFields()
+    {
+        JsonElement update = JsonDocument.Parse("""
+        {"sessionUpdate":"usage_update","used":1200,"size":200000,
+         "inputTokens":10,"outputTokens":5,"model":"acp-model"}
+        """).RootElement.Clone();
+        TurnUsageDto? usage = AcpUsageParser.TryParse(update);
+        Assert.NotNull(usage);
+        Assert.Equal(1200, usage!.ContextUsedTokens);
+        Assert.Equal(200000, usage.ContextWindowTokens);
+        Assert.Equal(10, usage.InputTokens);
+        Assert.Equal(5, usage.OutputTokens);
+        Assert.Equal("acp-model", usage.Model);
+        Assert.Null(usage.CostUsd);
+    }
+
+    [Fact]
+    public void AcpUsageParser_IgnoresUnrelatedOrMalformedUpdates()
+    {
+        Assert.Null(AcpUsageParser.TryParse(
+            JsonDocument.Parse("""{"sessionUpdate":"agent_message_chunk","used":"x"}""").RootElement.Clone()));
+        Assert.Null(AcpUsageParser.TryParse(
+            JsonDocument.Parse("""{"sessionUpdate":"usage_update"}""").RootElement.Clone()));
     }
 
     private sealed class CapturingSink : ITurnEventSink
