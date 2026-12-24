@@ -2,12 +2,14 @@ import { create } from 'zustand';
 import type {
   ActivityEntry,
   ApprovalDecision,
+  ApprovalRuleDto,
   AwayModeStateDto,
   AwaySummaryDto,
   FileContentDto,
   GitFileDiffDto,
   GitStatusDto,
   PendingDecisionDto,
+  PermissionMode,
   QuestionAnswerDto,
   RuntimeEvent,
   RuntimeStatusDto,
@@ -30,6 +32,7 @@ interface RuntimeState {
   streamingTextByTurn: Record<string, string>;
   activities: ActivityEntry[];
   pendingDecisions: PendingDecisionDto[];
+  approvalRules: ApprovalRuleDto[];
   awayMode: AwayModeStateDto;
   awaySummary: AwaySummaryDto | null;
   gitStatus: GitStatusDto | null;
@@ -51,8 +54,11 @@ interface RuntimeState {
   createSession: (provider: string, cwd: string, title?: string) => Promise<SessionDto | null>;
   startTurn: (sessionId: string, prompt: string) => Promise<void>;
   stopTurn: (sessionId: string) => Promise<void>;
-  resolveApproval: (decisionId: string, decision: ApprovalDecision) => Promise<void>;
+  resolveApproval: (decisionId: string, decision: ApprovalDecision, alwaysAllowInProject?: boolean) => Promise<void>;
   resolveQuestion: (decisionId: string, answers: QuestionAnswerDto[] | null) => Promise<void>;
+  setSessionPermissionMode: (sessionId: string, mode: PermissionMode) => Promise<void>;
+  refreshApprovalRules: () => Promise<void>;
+  deleteApprovalRule: (ruleId: string) => Promise<void>;
   refreshGitStatus: (cwd: string) => Promise<void>;
   openWorkspaceFile: (cwd: string, relativePath: string) => Promise<void>;
   saveOpenFile: (cwd: string, content: string) => Promise<void>;
@@ -82,6 +88,7 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => ({
   streamingTextByTurn: {},
   activities: [],
   pendingDecisions: [],
+  approvalRules: [],
   awayMode: { enabled: false, enabledAt: null, queuedSummaryCount: 0 },
   awaySummary: null,
   gitStatus: null,
@@ -223,15 +230,54 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => ({
     }
   },
 
-  resolveApproval: async (decisionId, decision) => {
+  resolveApproval: async (decisionId, decision, alwaysAllowInProject = false) => {
     try {
       await bridge().call('decisions.resolveApproval', {
         decisionId,
         decision,
         resolvedBy: 'Desktop IDE',
+        alwaysAllowInProject,
       });
       set((state) => ({
         pendingDecisions: state.pendingDecisions.filter((d) => d.id !== decisionId),
+      }));
+      if (alwaysAllowInProject) {
+        void get().refreshApprovalRules();
+      }
+    } catch (err) {
+      set({ errorBanner: err instanceof Error ? err.message : String(err) });
+    }
+  },
+
+  setSessionPermissionMode: async (sessionId, mode) => {
+    try {
+      const updated = await bridge().call<SessionDto>('sessions.setPermissionMode', {
+        sessionId,
+        mode,
+      });
+      set((state) => ({
+        sessions: state.sessions.map((s) => (s.id === updated.id ? updated : s)),
+        errorBanner: null,
+      }));
+    } catch (err) {
+      set({ errorBanner: err instanceof Error ? err.message : String(err) });
+    }
+  },
+
+  refreshApprovalRules: async () => {
+    try {
+      const approvalRules = await bridge().call<ApprovalRuleDto[]>('approvals.rules.list');
+      set({ approvalRules });
+    } catch {
+      // ignore if unavailable
+    }
+  },
+
+  deleteApprovalRule: async (ruleId) => {
+    try {
+      await bridge().call<boolean>('approvals.rules.delete', { ruleId });
+      set((state) => ({
+        approvalRules: state.approvalRules.filter((r) => r.id !== ruleId),
       }));
     } catch (err) {
       set({ errorBanner: err instanceof Error ? err.message : String(err) });

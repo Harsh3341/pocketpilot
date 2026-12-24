@@ -31,12 +31,12 @@ export function DecisionCard({ decision }: { decision: PendingDecisionDto }) {
           {summary}
         </pre>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             disabled={submitting}
             onClick={async () => {
               setSubmitting(true);
-              await resolveApproval(decision.id, 'Allow');
+              await resolveApproval(decision.id, 'Allow', false);
             }}
             className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
           >
@@ -47,7 +47,17 @@ export function DecisionCard({ decision }: { decision: PendingDecisionDto }) {
             disabled={submitting}
             onClick={async () => {
               setSubmitting(true);
-              await resolveApproval(decision.id, 'Deny');
+              await resolveApproval(decision.id, 'Allow', true);
+            }}
+            className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-200 hover:bg-emerald-500/20 disabled:opacity-50"
+          >
+            Always allow in project
+          </button>
+          <button
+            disabled={submitting}
+            onClick={async () => {
+              setSubmitting(true);
+              await resolveApproval(decision.id, 'Deny', false);
             }}
             className="inline-flex items-center gap-1 rounded-md bg-zinc-800 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-rose-600 hover:text-white disabled:opacity-50"
           >

@@ -13,6 +13,7 @@ public interface IRuntimeClient
     Task<SessionDto> AttachSessionAsync(AttachSessionRequest request, CancellationToken ct = default);
     Task<IReadOnlyList<SavedSessionInfoDto>> ListSavedSessionsAsync(string? provider = null, int limit = 10, CancellationToken ct = default);
     Task<bool> DeleteSessionAsync(string sessionId, CancellationToken ct = default);
+    Task<SessionDto> SetSessionPermissionModeAsync(string sessionId, PermissionMode mode, CancellationToken ct = default);
 
     Task<TurnDto> StartTurnAsync(StartTurnRequest request, CancellationToken ct = default);
     Task<IReadOnlyList<TurnDto>> ListTurnsAsync(string sessionId, int limit = 50, CancellationToken ct = default);
@@ -29,7 +30,10 @@ public interface IRuntimeClient
 
     Task<IReadOnlyList<PendingDecisionDto>> ListPendingDecisionsAsync(CancellationToken ct = default);
     Task<DecisionResolutionResult> ResolveApprovalAsync(string decisionId, ApprovalDecision decision, string resolvedBy, CancellationToken ct = default);
+    Task<DecisionResolutionResult> ResolveApprovalAsync(string decisionId, ApprovalDecision decision, string resolvedBy, bool alwaysAllowInProject, CancellationToken ct = default);
     Task<DecisionResolutionResult> ResolveQuestionAsync(string decisionId, IReadOnlyList<QuestionAnswerDto>? answers, string resolvedBy, CancellationToken ct = default);
+    Task<IReadOnlyList<ApprovalRuleDto>> ListApprovalRulesAsync(string? workspacePath = null, CancellationToken ct = default);
+    Task<bool> DeleteApprovalRuleAsync(string ruleId, CancellationToken ct = default);
 
     Task<AwayModeStateDto> GetAwayModeAsync(CancellationToken ct = default);
     Task<AwayModeStateDto> SetAwayModeAsync(bool enabled, CancellationToken ct = default);

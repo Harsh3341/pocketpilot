@@ -11,6 +11,7 @@ import {
 import { useRuntimeStore } from '../store/useRuntimeStore';
 import { DecisionCard } from './DecisionCard';
 import { formatProviderName } from '../utils/providers';
+import type { PermissionMode } from '../types';
 
 export function ChatPane() {
   const {
@@ -22,6 +23,7 @@ export function ChatPane() {
     pendingDecisions,
     startTurn,
     stopTurn,
+    setSessionPermissionMode,
     setShowNewTaskModal,
   } = useRuntimeStore();
 
@@ -89,12 +91,25 @@ export function ChatPane() {
           </div>
           <p className="text-[11px] text-zinc-500">{session.cwd}</p>
         </div>
-        {isRunning && (
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 px-2.5 py-1 text-[11px] font-medium text-emerald-300">
-            <Loader2 className="h-3 w-3 animate-spin" />
-            Working
-          </span>
-        )}
+        <div className="flex items-center gap-2">
+          <select
+            value={session.permissionMode ?? 'Supervised'}
+            onChange={(e) => void setSessionPermissionMode(session.id, e.target.value as PermissionMode)}
+            title="Session permission mode"
+            className="rounded-md border border-zinc-800 bg-zinc-900 px-2 py-1 text-[11px] text-zinc-200 focus:border-indigo-500 focus:outline-none"
+          >
+            <option value="Supervised">Supervised</option>
+            <option value="AutoAcceptEdits">Auto-accept edits</option>
+            <option value="Auto">Auto</option>
+            <option value="FullAccess">Full access</option>
+          </select>
+          {isRunning && (
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 px-2.5 py-1 text-[11px] font-medium text-emerald-300">
+              <Loader2 className="h-3 w-3 animate-spin" />
+              Working
+            </span>
+          )}
+        </div>
       </div>
 
       <div className="flex-1 overflow-y-auto px-5 py-4 space-y-5">

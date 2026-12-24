@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { Bell, CheckCircle2, Circle, Cpu, KeyRound, MessageSquare, Radio, Trash2 } from 'lucide-react';
+import { Bell, CheckCircle2, Circle, Cpu, KeyRound, MessageSquare, Radio, ShieldCheck, Trash2 } from 'lucide-react';
 import { useRuntimeStore } from '../store/useRuntimeStore';
 import type { CredentialStoreStatusDto } from '../types';
+import { formatProviderName } from '../utils/providers';
 
 const CREDENTIAL_KEY_OPTIONS = [
   'TELEGRAM_BOT_TOKEN',
@@ -17,7 +18,16 @@ const CREDENTIAL_KEY_OPTIONS = [
 ];
 
 export function ConnectionsPane() {
-  const { connected, ipcEndpoint, status, awayMode, toggleAwayMode } = useRuntimeStore();
+  const {
+    connected,
+    ipcEndpoint,
+    status,
+    awayMode,
+    approvalRules,
+    toggleAwayMode,
+    refreshApprovalRules,
+    deleteApprovalRule,
+  } = useRuntimeStore();
   const hasTelegram = status?.channels.includes('telegram') ?? false;
   const hasDiscord = status?.channels.includes('discord') ?? false;
   const hasSlack = status?.channels.includes('slack') ?? false;
@@ -40,7 +50,10 @@ export function ConnectionsPane() {
 
   useEffect(() => {
     void loadCredentials();
-  }, [connected]);
+    if (connected) {
+      void refreshApprovalRules();
+    }
+  }, [connected, refreshApprovalRules]);
 
   const handleSaveCredential = async () => {
     if (!window.pocketpilot || !secretValue.trim()) return;
@@ -167,10 +180,10 @@ export function ConnectionsPane() {
                 >
                   <div>
                     <div className="text-xs font-semibold text-zinc-100">
-                      {p === 'claude' ? 'Claude Code' : p === 'codex' ? 'Codex' : p}
+                      {formatProviderName(p)}
                     </div>
                     <div className="text-[11px] text-zinc-500">
-                      {p === 'claude' || p === 'codex' ? 'Native CLI adapter' : 'ACP provider'}
+                      {p === 'claude' || p === 'codex' || p === 'antigravity' ? 'Built-in provider adapter' : 'ACP provider'}
                     </div>
                   </div>
                   <span
@@ -279,6 +292,49 @@ export function ConnectionsPane() {
                     disabled={credBusy}
                     className="rounded p-1 text-zinc-400 hover:bg-rose-500/15 hover:text-rose-300"
                     title={`Delete ${k}`}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Saved Project Approval Rules */}
+        <div className="rounded-xl border border-zinc-800 bg-zinc-900/50 p-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2 text-sm font-medium text-zinc-100">
+              <ShieldCheck className="h-4 w-4 text-emerald-400" />
+              Saved Project Approval Rules
+            </div>
+            <span className="text-[11px] text-zinc-400">
+              {approvalRules.length} rule{approvalRules.length === 1 ? '' : 's'}
+            </span>
+          </div>
+          <p className="text-xs text-zinc-400">
+            Tools approved with <strong>Always allow in project</strong> auto-approve for that workspace. Revoke any rule below to require prompts again.
+          </p>
+
+          {approvalRules.length === 0 ? (
+            <p className="text-xs text-zinc-500">No saved project approval rules.</p>
+          ) : (
+            <div className="space-y-1.5">
+              {approvalRules.map((rule) => (
+                <div
+                  key={rule.id}
+                  className="flex items-center justify-between gap-2 rounded-md border border-zinc-800 bg-zinc-950/70 px-2.5 py-2 text-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="font-mono text-zinc-100">{rule.toolName}</div>
+                    <div className="truncate text-[11px] text-zinc-500" title={rule.workspacePath}>
+                      {rule.workspacePath}
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => void deleteApprovalRule(rule.id)}
+                    className="rounded p-1 text-zinc-400 hover:bg-rose-500/15 hover:text-rose-300"
+                    title="Revoke rule"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>

@@ -34,6 +34,22 @@ public enum ApprovalDecision
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter))]
+public enum PermissionMode
+{
+    Supervised,
+    AutoAcceptEdits,
+    Auto,
+    FullAccess,
+}
+
+public sealed record ApprovalRuleDto(
+    string Id,
+    string WorkspacePath,
+    string ToolName,
+    string? Pattern,
+    DateTimeOffset CreatedAt);
+
+[JsonConverter(typeof(JsonStringEnumConverter))]
 public enum DecisionResolutionStatus
 {
     Resolved,
@@ -58,7 +74,8 @@ public sealed record SessionDto(
     string Title,
     SessionStatus Status,
     DateTimeOffset CreatedAt,
-    DateTimeOffset UpdatedAt)
+    DateTimeOffset UpdatedAt,
+    PermissionMode PermissionMode = PermissionMode.Supervised)
 {
     public string Label
     {
@@ -171,7 +188,8 @@ public sealed record CreateSessionRequest(
     string? EngineSessionId = null,
     string? Title = null,
     string? ChannelType = null,
-    string? ChannelPeerId = null);
+    string? ChannelPeerId = null,
+    PermissionMode? PermissionMode = null);
 
 public sealed record AttachSessionRequest(
     string? Provider,

@@ -110,9 +110,38 @@ public sealed class SqliteSessionStore : IDisposable
                     created_at TEXT NOT NULL,
                     resolved_at TEXT
                 );
+
+                CREATE TABLE IF NOT EXISTS approval_rules (
+                    id TEXT PRIMARY KEY,
+                    workspace_path TEXT NOT NULL,
+                    tool_name TEXT NOT NULL,
+                    pattern TEXT,
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_approval_rules_ws ON approval_rules(workspace_path, tool_name);
                 """;
             cmd.ExecuteNonQuery();
+
+            EnsureColumnExists(conn, "sessions", "permission_mode", "TEXT NOT NULL DEFAULT 'Supervised'");
         }
+    }
+
+    private static void EnsureColumnExists(SqliteConnection conn, string table, string column, string definition)
+    {
+        using SqliteCommand check = conn.CreateCommand();
+        check.CommandText = $"PRAGMA table_info({table});";
+        using SqliteDataReader reader = check.ExecuteReader();
+        while (reader.Read())
+        {
+            if (string.Equals(reader.GetString(1), column, StringComparison.OrdinalIgnoreCase))
+                return;
+        }
+        reader.Close();
+
+        using SqliteCommand alter = conn.CreateCommand();
+        alter.CommandText = $"ALTER TABLE {table} ADD COLUMN {column} {definition};";
+        alter.ExecuteNonQuery();
     }
 
     public string? GetMetadata(string key)
@@ -249,7 +278,8 @@ public sealed class SqliteSessionStore : IDisposable
         string? engineSessionId = null,
         string? title = null,
         string? preferredShortId = null,
-        DateTimeOffset? createdAt = null)
+        DateTimeOffset? createdAt = null,
+        PermissionMode permissionMode = PermissionMode.Supervised)
     {
         string normalizedCwd = NormalizePath(cwd);
         string resolvedTitle = string.IsNullOrWhiteSpace(title)
@@ -272,12 +302,13 @@ public sealed class SqliteSessionStore : IDisposable
                 resolvedTitle,
                 SessionStatus.Idle,
                 now,
-                now);
+                now,
+                permissionMode);
 
             using SqliteCommand cmd = conn.CreateCommand();
             cmd.CommandText = """
-                INSERT INTO sessions (id, short_id, workspace_id, provider, cwd, engine_session_id, title, status, created_at, updated_at)
-                VALUES ($id, $shortId, $workspaceId, $provider, $cwd, $engineSessionId, $title, $status, $createdAt, $updatedAt);
+                INSERT INTO sessions (id, short_id, workspace_id, provider, cwd, engine_session_id, title, status, created_at, updated_at, permission_mode)
+                VALUES ($id, $shortId, $workspaceId, $provider, $cwd, $engineSessionId, $title, $status, $createdAt, $updatedAt, $permissionMode);
                 """;
             cmd.Parameters.AddWithValue("$id", session.Id);
             cmd.Parameters.AddWithValue("$shortId", session.ShortId);
@@ -289,8 +320,163 @@ public sealed class SqliteSessionStore : IDisposable
             cmd.Parameters.AddWithValue("$status", "idle");
             cmd.Parameters.AddWithValue("$createdAt", session.CreatedAt.ToString("O"));
             cmd.Parameters.AddWithValue("$updatedAt", session.UpdatedAt.ToString("O"));
+            cmd.Parameters.AddWithValue("$permissionMode", session.PermissionMode.ToString());
             cmd.ExecuteNonQuery();
             return session;
+        }
+    }
+
+    public SessionDto? UpdateSessionPermissionMode(string sessionId, PermissionMode mode)
+    {
+        string now = DateTimeOffset.UtcNow.ToString("O");
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            using SqliteCommand cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                UPDATE sessions
+                SET permission_mode = $mode, updated_at = $now
+                WHERE id = $id;
+                """;
+            cmd.Parameters.AddWithValue("$mode", mode.ToString());
+            cmd.Parameters.AddWithValue("$now", now);
+            cmd.Parameters.AddWithValue("$id", sessionId);
+            cmd.ExecuteNonQuery();
+        }
+        return GetSession(sessionId);
+    }
+
+    public ApprovalRuleDto UpsertApprovalRule(string workspacePath, string toolName, string? pattern = null)
+    {
+        string normalizedWs = NormalizePath(workspacePath);
+        string cleanTool = toolName.Trim();
+        string? cleanPattern = string.IsNullOrWhiteSpace(pattern) ? null : pattern.Trim();
+
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            using (SqliteCommand find = conn.CreateCommand())
+            {
+                find.CommandText = """
+                    SELECT id, workspace_path, tool_name, pattern, created_at
+                    FROM approval_rules
+                    WHERE lower(workspace_path) = lower($ws)
+                      AND lower(tool_name) = lower($tool)
+                      AND COALESCE(pattern, '') = COALESCE($pattern, '')
+                    LIMIT 1;
+                    """;
+                find.Parameters.AddWithValue("$ws", normalizedWs);
+                find.Parameters.AddWithValue("$tool", cleanTool);
+                find.Parameters.AddWithValue("$pattern", (object?)cleanPattern ?? DBNull.Value);
+                using SqliteDataReader r = find.ExecuteReader();
+                if (r.Read())
+                {
+                    return new ApprovalRuleDto(
+                        r.GetString(0),
+                        r.GetString(1),
+                        r.GetString(2),
+                        r.IsDBNull(3) ? null : r.GetString(3),
+                        DateTimeOffset.Parse(r.GetString(4)));
+                }
+            }
+
+            ApprovalRuleDto created = new(
+                Guid.NewGuid().ToString("N")[..12],
+                normalizedWs,
+                cleanTool,
+                cleanPattern,
+                DateTimeOffset.UtcNow);
+
+            using SqliteCommand insert = conn.CreateCommand();
+            insert.CommandText = """
+                INSERT INTO approval_rules (id, workspace_path, tool_name, pattern, created_at)
+                VALUES ($id, $ws, $tool, $pattern, $createdAt);
+                """;
+            insert.Parameters.AddWithValue("$id", created.Id);
+            insert.Parameters.AddWithValue("$ws", created.WorkspacePath);
+            insert.Parameters.AddWithValue("$tool", created.ToolName);
+            insert.Parameters.AddWithValue("$pattern", (object?)created.Pattern ?? DBNull.Value);
+            insert.Parameters.AddWithValue("$createdAt", created.CreatedAt.ToString("O"));
+            insert.ExecuteNonQuery();
+            return created;
+        }
+    }
+
+    public bool HasMatchingApprovalRule(string cwd, string toolName)
+    {
+        if (string.IsNullOrWhiteSpace(cwd) || string.IsNullOrWhiteSpace(toolName))
+            return false;
+        string normalizedCwd = NormalizePath(cwd);
+        string cleanTool = toolName.Trim();
+        StringComparison cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            using SqliteCommand cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                SELECT workspace_path
+                FROM approval_rules
+                WHERE lower(tool_name) = lower($tool);
+                """;
+            cmd.Parameters.AddWithValue("$tool", cleanTool);
+            using SqliteDataReader reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                string ws = reader.GetString(0);
+                if (string.Equals(normalizedCwd, ws, cmp) ||
+                    normalizedCwd.StartsWith(ws + Path.DirectorySeparatorChar, cmp))
+                    return true;
+            }
+            return false;
+        }
+    }
+
+    public IReadOnlyList<ApprovalRuleDto> ListApprovalRules(string? workspacePath = null)
+    {
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            using SqliteCommand cmd = conn.CreateCommand();
+            if (string.IsNullOrWhiteSpace(workspacePath))
+            {
+                cmd.CommandText = "SELECT id, workspace_path, tool_name, pattern, created_at FROM approval_rules ORDER BY created_at DESC;";
+            }
+            else
+            {
+                cmd.CommandText = """
+                    SELECT id, workspace_path, tool_name, pattern, created_at
+                    FROM approval_rules
+                    WHERE lower(workspace_path) = lower($ws)
+                    ORDER BY created_at DESC;
+                    """;
+                cmd.Parameters.AddWithValue("$ws", NormalizePath(workspacePath));
+            }
+
+            using SqliteDataReader reader = cmd.ExecuteReader();
+            List<ApprovalRuleDto> list = new();
+            while (reader.Read())
+            {
+                list.Add(new ApprovalRuleDto(
+                    reader.GetString(0),
+                    reader.GetString(1),
+                    reader.GetString(2),
+                    reader.IsDBNull(3) ? null : reader.GetString(3),
+                    DateTimeOffset.Parse(reader.GetString(4))));
+            }
+            return list;
+        }
+    }
+
+    public bool DeleteApprovalRule(string ruleId)
+    {
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            using SqliteCommand cmd = conn.CreateCommand();
+            cmd.CommandText = "DELETE FROM approval_rules WHERE id = $id;";
+            cmd.Parameters.AddWithValue("$id", ruleId.Trim());
+            return cmd.ExecuteNonQuery() > 0;
         }
     }
 
@@ -303,7 +489,7 @@ public sealed class SqliteSessionStore : IDisposable
             if (string.IsNullOrWhiteSpace(workspaceId))
             {
                 cmd.CommandText = """
-                    SELECT id, short_id, workspace_id, provider, cwd, engine_session_id, title, status, created_at, updated_at
+                    SELECT id, short_id, workspace_id, provider, cwd, engine_session_id, title, status, created_at, updated_at, permission_mode
                     FROM sessions
                     ORDER BY updated_at DESC;
                     """;
@@ -311,7 +497,7 @@ public sealed class SqliteSessionStore : IDisposable
             else
             {
                 cmd.CommandText = """
-                    SELECT id, short_id, workspace_id, provider, cwd, engine_session_id, title, status, created_at, updated_at
+                    SELECT id, short_id, workspace_id, provider, cwd, engine_session_id, title, status, created_at, updated_at, permission_mode
                     FROM sessions
                     WHERE workspace_id = $workspaceId
                     ORDER BY updated_at DESC;
@@ -337,7 +523,7 @@ public sealed class SqliteSessionStore : IDisposable
             using SqliteConnection conn = OpenConnection();
             using SqliteCommand cmd = conn.CreateCommand();
             cmd.CommandText = """
-                SELECT id, short_id, workspace_id, provider, cwd, engine_session_id, title, status, created_at, updated_at
+                SELECT id, short_id, workspace_id, provider, cwd, engine_session_id, title, status, created_at, updated_at, permission_mode
                 FROM sessions
                 WHERE id = $id OR lower(short_id) = lower($id)
                 LIMIT 1;
@@ -356,7 +542,7 @@ public sealed class SqliteSessionStore : IDisposable
             using SqliteConnection conn = OpenConnection();
             using SqliteCommand cmd = conn.CreateCommand();
             cmd.CommandText = """
-                SELECT id, short_id, workspace_id, provider, cwd, engine_session_id, title, status, created_at, updated_at
+                SELECT id, short_id, workspace_id, provider, cwd, engine_session_id, title, status, created_at, updated_at, permission_mode
                 FROM sessions
                 WHERE provider = $provider AND engine_session_id = $engineSessionId
                 LIMIT 1;
@@ -731,6 +917,10 @@ public sealed class SqliteSessionStore : IDisposable
         SessionStatus status = string.Equals(reader.GetString(7), "running", StringComparison.OrdinalIgnoreCase)
             ? SessionStatus.Running
             : SessionStatus.Idle;
+        PermissionMode mode = reader.FieldCount > 10 && !reader.IsDBNull(10) &&
+            Enum.TryParse<PermissionMode>(reader.GetString(10), ignoreCase: true, out PermissionMode parsed)
+            ? parsed
+            : PermissionMode.Supervised;
         return new SessionDto(
             reader.GetString(0),
             reader.GetString(1),
@@ -741,7 +931,8 @@ public sealed class SqliteSessionStore : IDisposable
             reader.GetString(6),
             status,
             DateTimeOffset.Parse(reader.GetString(8)),
-            DateTimeOffset.Parse(reader.GetString(9)));
+            DateTimeOffset.Parse(reader.GetString(9)),
+            mode);
     }
 
     private static TurnDto ReadTurn(SqliteDataReader reader)

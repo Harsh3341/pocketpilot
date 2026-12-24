@@ -183,7 +183,8 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
             provider,
             cwd,
             request.EngineSessionId,
-            request.Title);
+            request.Title,
+            permissionMode: request.PermissionMode ?? PermissionMode.Supervised);
 
         if (!string.IsNullOrWhiteSpace(request.ChannelType) && !string.IsNullOrWhiteSpace(request.ChannelPeerId))
             _store.BindChannelSession(request.ChannelType, request.ChannelPeerId, session.Id, setActive: true);
@@ -435,6 +436,17 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
         return (null, null, null);
     }
 
+    public Task<SessionDto> SetSessionPermissionModeAsync(
+        string sessionId,
+        PermissionMode mode,
+        CancellationToken ct = default)
+    {
+        SessionDto updated = _store.UpdateSessionPermissionMode(sessionId, mode)
+            ?? throw new InvalidOperationException($"Session '{sessionId}' not found.");
+        _eventBus.Publish(new SessionUpdatedEvent(updated, DateTimeOffset.UtcNow));
+        return Task.FromResult(updated);
+    }
+
     public Task<IReadOnlyList<PendingDecisionDto>> ListPendingDecisionsAsync(CancellationToken ct = default)
         => Task.FromResult(_approvals.ListPending());
 
@@ -443,7 +455,21 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
         ApprovalDecision decision,
         string resolvedBy,
         CancellationToken ct = default)
-        => Task.FromResult(_approvals.ResolveApproval(decisionId, decision, resolvedBy));
+        => Task.FromResult(_approvals.ResolveApproval(decisionId, decision, resolvedBy, alwaysAllowInProject: false));
+
+    public Task<DecisionResolutionResult> ResolveApprovalAsync(
+        string decisionId,
+        ApprovalDecision decision,
+        string resolvedBy,
+        bool alwaysAllowInProject,
+        CancellationToken ct = default)
+        => Task.FromResult(_approvals.ResolveApproval(decisionId, decision, resolvedBy, alwaysAllowInProject));
+
+    public Task<IReadOnlyList<ApprovalRuleDto>> ListApprovalRulesAsync(string? workspacePath = null, CancellationToken ct = default)
+        => Task.FromResult(_approvals.ListApprovalRules(workspacePath));
+
+    public Task<bool> DeleteApprovalRuleAsync(string ruleId, CancellationToken ct = default)
+        => Task.FromResult(_approvals.DeleteApprovalRule(ruleId));
 
     public Task<DecisionResolutionResult> ResolveQuestionAsync(
         string decisionId,

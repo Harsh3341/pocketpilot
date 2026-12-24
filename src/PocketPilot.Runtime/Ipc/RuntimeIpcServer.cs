@@ -261,6 +261,13 @@ public sealed class RuntimeIpcServer(PocketPilotRuntime runtime, string endpoint
             case IpcJson.SessionsDelete:
                 return await runtime.DeleteSessionAsync(RequireString(p, "sessionId"), ct);
 
+            case IpcJson.SessionsSetPermissionMode:
+            {
+                string sessionId = RequireString(p, "sessionId");
+                PermissionMode mode = Enum.Parse<PermissionMode>(RequireString(p, "mode"), ignoreCase: true);
+                return await runtime.SetSessionPermissionModeAsync(sessionId, mode, ct);
+            }
+
             case IpcJson.TurnsStart:
             {
                 StartTurnRequest req = p.Deserialize<StartTurnRequest>(IpcJson.Options)
@@ -329,8 +336,17 @@ public sealed class RuntimeIpcServer(PocketPilotRuntime runtime, string endpoint
                 string rawDecision = RequireString(p, "decision");
                 ApprovalDecision decision = Enum.Parse<ApprovalDecision>(rawDecision, ignoreCase: true);
                 string resolvedBy = OptionalString(p, "resolvedBy") ?? "ipc";
-                return await runtime.ResolveApprovalAsync(decisionId, decision, resolvedBy, ct);
+                bool alwaysAllow = p.ValueKind == JsonValueKind.Object &&
+                                   p.TryGetProperty("alwaysAllowInProject", out JsonElement aEl) &&
+                                   aEl.ValueKind == JsonValueKind.True;
+                return await runtime.ResolveApprovalAsync(decisionId, decision, resolvedBy, alwaysAllow, ct);
             }
+
+            case IpcJson.ApprovalsRulesList:
+                return await runtime.ListApprovalRulesAsync(OptionalString(p, "workspacePath"), ct);
+
+            case IpcJson.ApprovalsRulesDelete:
+                return await runtime.DeleteApprovalRuleAsync(RequireString(p, "ruleId"), ct);
 
             case IpcJson.DecisionsResolveQuestion:
             {

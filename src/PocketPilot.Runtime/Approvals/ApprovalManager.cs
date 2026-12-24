@@ -33,6 +33,13 @@ public sealed class ApprovalManager(
         public bool Resolved { get; set; }
     }
 
+    private static readonly HashSet<string> FileEditTools = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Edit", "Write", "MultiEdit", "NotebookEdit", "apply_patch",
+        "write_to_file", "replace_file_content", "multi_replace_file_content",
+        "file_edit", "edit_file", "write_file",
+    };
+
     private readonly object _lock = new();
     private readonly Dictionary<string, PendingApproval> _approvals = new();
     private readonly Dictionary<string, PendingQuestion> _questions = new();
@@ -42,6 +49,36 @@ public sealed class ApprovalManager(
         ApprovalRequestContext request,
         CancellationToken ct = default)
     {
+        string? autoAllowReason = EvaluateAutoAllowReason(request);
+        if (autoAllowReason is not null)
+        {
+            string autoId = NewId();
+            DateTimeOffset now = DateTimeOffset.UtcNow;
+            PendingDecisionDto autoDto = new PendingDecisionDto(
+                autoId,
+                request.SessionId,
+                request.TurnId,
+                DecisionKind.Approval,
+                request.Source,
+                request.Cwd,
+                request.ToolName,
+                request.ToolInput.ValueKind == JsonValueKind.Undefined ? JsonDocument.Parse("{}").RootElement.Clone() : request.ToolInput.Clone(),
+                request.SessionLabel,
+                HasSecretFields: false,
+                now);
+            store.InsertDecision(autoDto);
+            store.ResolveDecision(autoId, "approved", autoAllowReason, "{\"decision\":\"Allow\",\"auto\":true}");
+            eventBus.Publish(new ApprovalResolvedEvent(
+                autoId,
+                request.SessionId,
+                request.TurnId,
+                ApprovalDecision.Allow,
+                autoAllowReason,
+                $"Auto-approved ({autoAllowReason}): {request.ToolName}",
+                now));
+            return ApprovalDecision.Allow;
+        }
+
         string id = NewId();
         PendingDecisionDto dto = new PendingDecisionDto(
             id,
@@ -125,7 +162,11 @@ public sealed class ApprovalManager(
         }
     }
 
-    public DecisionResolutionResult ResolveApproval(string decisionId, ApprovalDecision decision, string resolvedBy)
+    public DecisionResolutionResult ResolveApproval(
+        string decisionId,
+        ApprovalDecision decision,
+        string resolvedBy,
+        bool alwaysAllowInProject = false)
     {
         string actor = string.IsNullOrWhiteSpace(resolvedBy) ? "client" : resolvedBy.Trim();
         PendingApproval? pending;
@@ -142,8 +183,15 @@ public sealed class ApprovalManager(
             }
         }
 
+        if (decision == ApprovalDecision.Allow && alwaysAllowInProject &&
+            !string.IsNullOrWhiteSpace(pending.Decision.Cwd) &&
+            !string.IsNullOrWhiteSpace(pending.Decision.ToolName))
+        {
+            store.UpsertApprovalRule(pending.Decision.Cwd, pending.Decision.ToolName);
+        }
+
         string statusText = decision == ApprovalDecision.Allow
-            ? $"Approved from {actor}"
+            ? (alwaysAllowInProject ? $"Approved from {actor} (always allowed in project)" : $"Approved from {actor}")
             : $"Denied from {actor}";
         bool won = CompleteApproval(
             pending,
@@ -155,6 +203,44 @@ public sealed class ApprovalManager(
         return won
             ? new DecisionResolutionResult(DecisionResolutionStatus.Resolved, statusText)
             : new DecisionResolutionResult(DecisionResolutionStatus.AlreadyResolved, "Approval was already handled.");
+    }
+
+    public IReadOnlyList<ApprovalRuleDto> ListApprovalRules(string? workspacePath = null)
+        => store.ListApprovalRules(workspacePath);
+
+    public bool DeleteApprovalRule(string ruleId)
+        => store.DeleteApprovalRule(ruleId);
+
+    private string? EvaluateAutoAllowReason(ApprovalRequestContext request)
+    {
+        if (!string.IsNullOrWhiteSpace(request.SessionId))
+        {
+            SessionDto? session = store.GetSession(request.SessionId);
+            if (session is not null)
+            {
+                if (session.PermissionMode == PermissionMode.FullAccess)
+                    return "policy:full-access";
+                if (session.PermissionMode == PermissionMode.AutoAcceptEdits && IsFileEditTool(request.ToolName))
+                    return "policy:auto-accept-edits";
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.Cwd) &&
+            !string.IsNullOrWhiteSpace(request.ToolName) &&
+            store.HasMatchingApprovalRule(request.Cwd, request.ToolName))
+        {
+            return "policy:project-rule";
+        }
+
+        return null;
+    }
+
+    private static bool IsFileEditTool(string toolName)
+    {
+        if (string.IsNullOrWhiteSpace(toolName)) return false;
+        if (FileEditTools.Contains(toolName.Trim())) return true;
+        string lower = toolName.Trim().ToLowerInvariant();
+        return lower.Contains("edit") || lower.Contains("write_file") || lower.Contains("patch");
     }
 
     public DecisionResolutionResult ResolveQuestion(

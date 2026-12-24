@@ -82,6 +82,9 @@ public sealed class RuntimeIpcClient(string endpoint) : IRuntimeClient, IAsyncDi
     public Task<bool> DeleteSessionAsync(string sessionId, CancellationToken ct = default)
         => CallAsync<bool>(IpcJson.SessionsDelete, new { sessionId }, ct);
 
+    public Task<SessionDto> SetSessionPermissionModeAsync(string sessionId, PermissionMode mode, CancellationToken ct = default)
+        => CallAsync<SessionDto>(IpcJson.SessionsSetPermissionMode, new { sessionId, mode = mode.ToString() }, ct);
+
     public Task<TurnDto> StartTurnAsync(StartTurnRequest request, CancellationToken ct = default)
         => CallAsync<TurnDto>(IpcJson.TurnsStart, request, ct);
 
@@ -120,10 +123,20 @@ public sealed class RuntimeIpcClient(string endpoint) : IRuntimeClient, IAsyncDi
 
     public Task<DecisionResolutionResult> ResolveApprovalAsync(
         string decisionId, ApprovalDecision decision, string resolvedBy, CancellationToken ct = default)
+        => ResolveApprovalAsync(decisionId, decision, resolvedBy, alwaysAllowInProject: false, ct);
+
+    public Task<DecisionResolutionResult> ResolveApprovalAsync(
+        string decisionId, ApprovalDecision decision, string resolvedBy, bool alwaysAllowInProject, CancellationToken ct = default)
         => CallAsync<DecisionResolutionResult>(
             IpcJson.DecisionsResolveApproval,
-            new { decisionId, decision = decision.ToString(), resolvedBy },
+            new { decisionId, decision = decision.ToString(), resolvedBy, alwaysAllowInProject },
             ct);
+
+    public Task<IReadOnlyList<ApprovalRuleDto>> ListApprovalRulesAsync(string? workspacePath = null, CancellationToken ct = default)
+        => CallAsync<IReadOnlyList<ApprovalRuleDto>>(IpcJson.ApprovalsRulesList, new { workspacePath }, ct);
+
+    public Task<bool> DeleteApprovalRuleAsync(string ruleId, CancellationToken ct = default)
+        => CallAsync<bool>(IpcJson.ApprovalsRulesDelete, new { ruleId }, ct);
 
     public Task<DecisionResolutionResult> ResolveQuestionAsync(
         string decisionId, IReadOnlyList<QuestionAnswerDto>? answers, string resolvedBy, CancellationToken ct = default)

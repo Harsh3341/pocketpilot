@@ -72,8 +72,10 @@ public interface IApprovalService
         bool hasSecretFields,
         CancellationToken ct = default);
     IReadOnlyList<PendingDecisionDto> ListPending();
-    DecisionResolutionResult ResolveApproval(string decisionId, ApprovalDecision decision, string resolvedBy);
+    DecisionResolutionResult ResolveApproval(string decisionId, ApprovalDecision decision, string resolvedBy, bool alwaysAllowInProject = false);
     DecisionResolutionResult ResolveQuestion(string decisionId, IReadOnlyList<QuestionAnswerDto>? answers, string resolvedBy);
+    IReadOnlyList<ApprovalRuleDto> ListApprovalRules(string? workspacePath = null);
+    bool DeleteApprovalRule(string ruleId);
     void CancelForSession(string sessionId, string reason);
     void CancelAll(string reason);
 }

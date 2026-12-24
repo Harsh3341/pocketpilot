@@ -2,6 +2,15 @@ export type SessionStatus = 'Idle' | 'Running';
 export type TurnStatus = 'Running' | 'Completed' | 'Failed' | 'Interrupted';
 export type DecisionKind = 'Approval' | 'Question';
 export type ApprovalDecision = 'Allow' | 'Deny';
+export type PermissionMode = 'Supervised' | 'AutoAcceptEdits' | 'Auto' | 'FullAccess';
+
+export interface ApprovalRuleDto {
+  id: string;
+  workspacePath: string;
+  toolName: string;
+  pattern?: string | null;
+  createdAt: string;
+}
 
 export interface WorkspaceDto {
   id: string;
@@ -21,6 +30,7 @@ export interface SessionDto {
   status: SessionStatus;
   createdAt: string;
   updatedAt: string;
+  permissionMode?: PermissionMode;
   label?: string;
 }
 

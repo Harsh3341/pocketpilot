@@ -22,6 +22,7 @@ public static class IpcJson
     public const string SessionsAttach = "sessions.attach";
     public const string SessionsSaved = "sessions.saved";
     public const string SessionsDelete = "sessions.delete";
+    public const string SessionsSetPermissionMode = "sessions.setPermissionMode";
     public const string TurnsStart = "turns.start";
     public const string TurnsList = "turns.list";
     public const string TurnsStop = "turns.stop";
@@ -36,6 +37,8 @@ public static class IpcJson
     public const string DecisionsList = "decisions.list";
     public const string DecisionsResolveApproval = "decisions.resolveApproval";
     public const string DecisionsResolveQuestion = "decisions.resolveQuestion";
+    public const string ApprovalsRulesList = "approvals.rules.list";
+    public const string ApprovalsRulesDelete = "approvals.rules.delete";
     public const string AwayGet = "away.get";
     public const string AwaySet = "away.set";
     public const string AwaySummary = "away.summary";
