@@ -5,6 +5,9 @@ publish/
 apps/desktop/node_modules/
 apps/desktop/dist/
 apps/desktop/dist-electron/
+apps/desktop/runtime/
+apps/desktop/release/
+.pocketpilot-worktrees/
 .env
 *.user
 *.suo
