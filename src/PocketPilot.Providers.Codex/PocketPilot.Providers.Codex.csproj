@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>PocketPilot.Providers.Codex</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\PocketPilot.Core\PocketPilot.Core.csproj" />
+  </ItemGroup>
+</Project>
