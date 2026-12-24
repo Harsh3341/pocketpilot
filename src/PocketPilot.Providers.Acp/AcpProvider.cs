@@ -54,6 +54,8 @@ public sealed class AcpProvider(AcpProviderConfig config, IApprovalService appro
                 await stdin.FlushAsync();
             }
 
+            HashSet<string> startedTools = new(StringComparer.Ordinal);
+
             // 1. ACP initialize handshake
             int initId = nextId++;
             await WriteRpcAsync(new
@@ -69,15 +71,49 @@ public sealed class AcpProvider(AcpProviderConfig config, IApprovalService appro
                 },
             });
 
-            await WaitForResponseAsync(stdout, stdin, initId, context, sink, ct);
+            JsonElement initRes = await WaitForResponseAsync(stdout, stdin, initId, context, sink, startedTools, ct);
+            bool supportsLoadSession = SupportsLoadSession(initRes);
 
-            // 2. ACP session/new (or reuse existing engineSessionId)
-            string acpSessionId;
-            if (!string.IsNullOrWhiteSpace(context.Session.EngineSessionId))
+            // 2. Load existing ACP session (if supported by agent) or create a new one.
+            // Because each turn spawns a fresh ACP subprocess, reusing EngineSessionId without
+            // calling session/load or session/new causes "Session not found" errors on turn 2+.
+            string? acpSessionId = null;
+            if (!string.IsNullOrWhiteSpace(context.Session.EngineSessionId) && supportsLoadSession)
             {
-                acpSessionId = context.Session.EngineSessionId;
+                try
+                {
+                    int loadSessionId = nextId++;
+                    await WriteRpcAsync(new
+                    {
+                        jsonrpc = "2.0",
+                        id = loadSessionId,
+                        method = "session/load",
+                        @params = new
+                        {
+                            sessionId = context.Session.EngineSessionId,
+                            cwd = context.Session.Cwd,
+                            mcpServers = Array.Empty<object>(),
+                        },
+                    });
+
+                    await WaitForResponseAsync(
+                        stdout,
+                        stdin,
+                        loadSessionId,
+                        context,
+                        sink,
+                        startedTools,
+                        ct,
+                        suppressSessionUpdates: true);
+                    acpSessionId = context.Session.EngineSessionId;
+                }
+                catch (AcpRpcException ex)
+                {
+                    Log.Debug($"[ACP '{config.Name}'] session/load failed for '{context.Session.EngineSessionId}' ({ex.Message}); falling back to session/new.");
+                }
             }
-            else
+
+            if (string.IsNullOrWhiteSpace(acpSessionId))
             {
                 int newSessionId = nextId++;
                 await WriteRpcAsync(new
@@ -92,7 +128,7 @@ public sealed class AcpProvider(AcpProviderConfig config, IApprovalService appro
                     },
                 });
 
-                JsonElement sessionRes = await WaitForResponseAsync(stdout, stdin, newSessionId, context, sink, ct);
+                JsonElement sessionRes = await WaitForResponseAsync(stdout, stdin, newSessionId, context, sink, startedTools, ct);
                 acpSessionId = sessionRes.TryGetProperty("sessionId", out JsonElement sidEl) && sidEl.ValueKind == JsonValueKind.String
                     ? sidEl.GetString()!
                     : Guid.NewGuid().ToString("N");
@@ -117,7 +153,7 @@ public sealed class AcpProvider(AcpProviderConfig config, IApprovalService appro
                 },
             });
 
-            await WaitForResponseAsync(stdout, stdin, promptId, context, sink, ct);
+            await WaitForResponseAsync(stdout, stdin, promptId, context, sink, startedTools, ct);
         }
         finally
         {
@@ -153,7 +189,9 @@ public sealed class AcpProvider(AcpProviderConfig config, IApprovalService appro
         int expectedId,
         ProviderTurnContext context,
         ITurnEventSink sink,
-        CancellationToken ct)
+        HashSet<string> startedTools,
+        CancellationToken ct,
+        bool suppressSessionUpdates = false)
     {
         while (!ct.IsCancellationRequested)
         {
@@ -173,11 +211,28 @@ public sealed class AcpProvider(AcpProviderConfig config, IApprovalService appro
 
                 if (method == "session/update")
                 {
-                    EmitSessionUpdate(@params, context, sink);
+                    if (!suppressSessionUpdates)
+                        EmitSessionUpdate(@params, context, sink, startedTools);
                 }
                 else if (method == "session/request_permission" && root.TryGetProperty("id", out JsonElement reqId))
                 {
                     await HandlePermissionRequestAsync(stdin, reqId.Clone(), @params, context, ct);
+                }
+                else if (root.TryGetProperty("id", out JsonElement unhandledReqId))
+                {
+                    // Reply with Method Not Found so the ACP agent never blocks forever waiting for a response.
+                    object errResponse = new
+                    {
+                        jsonrpc = "2.0",
+                        id = unhandledReqId.Clone(),
+                        error = new
+                        {
+                            code = -32601,
+                            message = $"Client does not support method '{method}'.",
+                        },
+                    };
+                    await stdin.WriteLineAsync(JsonSerializer.Serialize(errResponse));
+                    await stdin.FlushAsync();
                 }
                 continue;
             }
@@ -190,7 +245,7 @@ public sealed class AcpProvider(AcpProviderConfig config, IApprovalService appro
                     string msg = errEl.TryGetProperty("message", out JsonElement mEl)
                         ? mEl.GetString() ?? errEl.GetRawText()
                         : errEl.GetRawText();
-                    throw new InvalidOperationException($"ACP '{config.Name}' error: {msg}");
+                    throw new AcpRpcException($"ACP '{config.Name}' error: {msg}");
                 }
 
                 return root.TryGetProperty("result", out JsonElement resEl) ? resEl.Clone() : default;
@@ -200,7 +255,22 @@ public sealed class AcpProvider(AcpProviderConfig config, IApprovalService appro
         throw new OperationCanceledException(ct);
     }
 
-    private void EmitSessionUpdate(JsonElement @params, ProviderTurnContext context, ITurnEventSink sink)
+    private static bool SupportsLoadSession(JsonElement initResult)
+    {
+        return initResult.ValueKind == JsonValueKind.Object
+            && initResult.TryGetProperty("agentCapabilities", out JsonElement capsEl)
+            && capsEl.ValueKind == JsonValueKind.Object
+            && capsEl.TryGetProperty("loadSession", out JsonElement loadEl)
+            && loadEl.ValueKind == JsonValueKind.True;
+    }
+
+    private sealed class AcpRpcException(string message) : InvalidOperationException(message);
+
+    private void EmitSessionUpdate(
+        JsonElement @params,
+        ProviderTurnContext context,
+        ITurnEventSink sink,
+        HashSet<string> startedTools)
     {
         JsonElement update = @params.TryGetProperty("update", out JsonElement uEl) ? uEl : @params;
         string? kind = update.TryGetProperty("sessionUpdate", out JsonElement suEl) ? suEl.GetString()
@@ -235,10 +305,11 @@ public sealed class AcpProvider(AcpProviderConfig config, IApprovalService appro
 
             if (status is "completed" or "failed")
             {
+                startedTools.Remove(toolId);
                 sink.Publish(new ToolCompletedEvent(
                     context.Session.Id, context.TurnId, toolId, status == "failed", title, null, null, null, now));
             }
-            else
+            else if (startedTools.Add(toolId))
             {
                 sink.Publish(new ToolStartedEvent(
                     context.Session.Id, context.TurnId, toolId, title, title, null, now));
@@ -270,20 +341,64 @@ public sealed class AcpProvider(AcpProviderConfig config, IApprovalService appro
                 context.Session.Label),
             ct);
 
+        object outcome;
+        if (decision == ApprovalDecision.Allow)
+        {
+            string optionId = ResolvePermissionOptionId(@params, allow: true) ?? "allow_once";
+            outcome = new { outcome = "selected", optionId };
+        }
+        else
+        {
+            string? rejectOptionId = ResolvePermissionOptionId(@params, allow: false);
+            outcome = rejectOptionId is not null
+                ? new { outcome = "selected", optionId = rejectOptionId }
+                : new { outcome = "cancelled" };
+        }
+
         object response = new
         {
             jsonrpc = "2.0",
             id = requestId,
-            result = new
-            {
-                outcome = decision == ApprovalDecision.Allow
-                    ? (object)new { outcome = "selected", optionId = "allow_once" }
-                    : new { outcome = "cancelled" },
-            },
+            result = new { outcome },
         };
 
         await stdin.WriteLineAsync(JsonSerializer.Serialize(response));
         await stdin.FlushAsync();
+    }
+
+    private static string? ResolvePermissionOptionId(JsonElement @params, bool allow)
+    {
+        if (@params.ValueKind != JsonValueKind.Object ||
+            !@params.TryGetProperty("options", out JsonElement optionsEl) ||
+            optionsEl.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+
+        string[] preferredKinds = allow
+            ? ["allow_once", "allow_always"]
+            : ["reject_once", "reject_always"];
+
+        foreach (string preferredKind in preferredKinds)
+        {
+            foreach (JsonElement opt in optionsEl.EnumerateArray())
+            {
+                if (opt.ValueKind != JsonValueKind.Object) continue;
+                string? kind = opt.TryGetProperty("kind", out JsonElement kEl) && kEl.ValueKind == JsonValueKind.String
+                    ? kEl.GetString()
+                    : null;
+                string? optionId = opt.TryGetProperty("optionId", out JsonElement idEl) && idEl.ValueKind == JsonValueKind.String
+                    ? idEl.GetString()
+                    : null;
+                if (string.Equals(kind, preferredKind, StringComparison.OrdinalIgnoreCase) &&
+                    !string.IsNullOrWhiteSpace(optionId))
+                {
+                    return optionId;
+                }
+            }
+        }
+
+        return null;
     }
 
     private static async Task DrainStderrAsync(StreamReader stderr, ProviderTurnContext context, ITurnEventSink sink)
