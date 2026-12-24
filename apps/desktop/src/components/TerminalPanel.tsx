@@ -1,36 +1,59 @@
 import { useEffect, useRef, useState } from 'react';
 import { Terminal as XTerm } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
-import { Terminal as TerminalIcon, Activity, ChevronDown, ChevronUp } from 'lucide-react';
+import {
+  Terminal as TerminalIcon,
+  Activity,
+  ChevronDown,
+  ChevronUp,
+  Plus,
+  RotateCcw,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { useRuntimeStore } from '../store/useRuntimeStore';
 
+interface TerminalTab {
+  id: string;
+  label: string;
+  cwd: string;
+}
+
 export function TerminalPanel() {
-  const { sessions, activeSessionId, activities } = useRuntimeStore();
+  const { sessions, activeSessionId, workspaces, activities } = useRuntimeStore();
+  const activeSession = sessions.find((s) => s.id === activeSessionId);
+  const defaultCwd = activeSession?.cwd ?? workspaces[0]?.rootPath ?? '';
+
   const [collapsed, setCollapsed] = useState(false);
+  const [panelHeight, setPanelHeight] = useState(210);
   const [activeBottomTab, setActiveBottomTab] = useState<'terminal' | 'activity'>('terminal');
+  const [tabs, setTabs] = useState<TerminalTab[]>([
+    { id: 'terminal-1', label: 'Terminal 1', cwd: '' },
+  ]);
+  const [activeTerminalId, setActiveTerminalId] = useState('terminal-1');
+  const [restartCounter, setRestartCounter] = useState(0);
+
+  const nextNumRef = useRef(2);
   const containerRef = useRef<HTMLDivElement>(null);
   const xtermRef = useRef<XTerm | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
-  const terminalId = 'terminal-1';
 
-  const activeSession = sessions.find((s) => s.id === activeSessionId);
+  const activeTabObj = tabs.find((t) => t.id === activeTerminalId) ?? tabs[0];
 
   useEffect(() => {
-    if (collapsed || activeBottomTab !== 'terminal' || !containerRef.current) return;
-    if (xtermRef.current) {
-      fitRef.current?.fit();
-      return;
-    }
+    if (collapsed || activeBottomTab !== 'terminal' || !containerRef.current || !activeTabObj) return;
 
     const term = new XTerm({
       theme: {
         background: '#09090b',
         foreground: '#e4e4e7',
         cursor: '#818cf8',
+        selectionBackground: '#312e81',
       },
       fontFamily: 'Cascadia Code, Consolas, Menlo, monospace',
       fontSize: 12,
       cursorBlink: true,
+      convertEol: false,
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
@@ -42,13 +65,23 @@ export function TerminalPanel() {
 
     const api = window.pocketpilot?.terminal;
     if (api) {
-      void api.create(terminalId, activeSession?.cwd ?? '');
+      const targetCwd = activeTabObj.cwd || defaultCwd;
+      void api.create(activeTabObj.id, targetCwd).then((res) => {
+        if (res && 'scrollback' in res && typeof res.scrollback === 'string' && res.scrollback.length > 0) {
+          term.write(res.scrollback);
+        }
+      });
+
       const offData = api.onData((payload) => {
-        if (payload.id === terminalId) term.write(payload.data);
+        if (payload.id === activeTabObj.id) {
+          term.write(payload.data);
+        }
       });
+
       const sub = term.onData((data) => {
-        void api.write(terminalId, data);
+        void api.write(activeTabObj.id, data);
       });
+
       const onResize = () => fit.fit();
       window.addEventListener('resize', onResize);
 
@@ -61,37 +94,147 @@ export function TerminalPanel() {
         fitRef.current = null;
       };
     }
-    return undefined;
-  }, [collapsed, activeBottomTab]);
+
+    return () => {
+      term.dispose();
+      xtermRef.current = null;
+      fitRef.current = null;
+    };
+  }, [collapsed, activeBottomTab, activeTabObj?.id, restartCounter]);
+
+  useEffect(() => {
+    if (!collapsed && activeBottomTab === 'terminal') {
+      fitRef.current?.fit();
+    }
+  }, [panelHeight, collapsed, activeBottomTab]);
+
+  const handleNewTerminal = () => {
+    const num = nextNumRef.current++;
+    const newTab: TerminalTab = {
+      id: `terminal-${num}`,
+      label: `Terminal ${num}`,
+      cwd: defaultCwd,
+    };
+    setTabs((prev) => [...prev, newTab]);
+    setActiveTerminalId(newTab.id);
+    setActiveBottomTab('terminal');
+    setCollapsed(false);
+  };
+
+  const handleCloseTerminal = (id: string) => {
+    void window.pocketpilot?.terminal.kill(id);
+    setTabs((prev) => {
+      const next = prev.filter((t) => t.id !== id);
+      if (next.length === 0) {
+        const num = nextNumRef.current++;
+        const replacement = { id: `terminal-${num}`, label: `Terminal ${num}`, cwd: defaultCwd };
+        setActiveTerminalId(replacement.id);
+        return [replacement];
+      }
+      if (activeTerminalId === id) {
+        setActiveTerminalId(next[next.length - 1].id);
+      }
+      return next;
+    });
+  };
+
+  const handleClear = () => {
+    if (!activeTabObj) return;
+    void window.pocketpilot?.terminal.write(activeTabObj.id, '\x0c');
+  };
+
+  const handleRestart = async () => {
+    if (!activeTabObj) return;
+    await window.pocketpilot?.terminal.kill(activeTabObj.id);
+    setTabs((prev) =>
+      prev.map((t) => (t.id === activeTabObj.id ? { ...t, cwd: defaultCwd } : t)),
+    );
+    setRestartCounter((c) => c + 1);
+  };
+
+  const handleDragStart = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const startY = e.clientY;
+    const startHeight = panelHeight;
+    const onMove = (moveEv: MouseEvent) => {
+      const delta = startY - moveEv.clientY;
+      setPanelHeight(Math.max(120, Math.min(520, startHeight + delta)));
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+      fitRef.current?.fit();
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
 
   return (
     <section
+      style={collapsed ? undefined : { height: `${panelHeight}px` }}
       className={`flex flex-col border-t border-zinc-800 bg-zinc-950 ${
-        collapsed ? 'h-8' : 'h-48'
+        collapsed ? 'h-8' : ''
       }`}
     >
-      <div className="flex h-8 shrink-0 items-center justify-between border-b border-zinc-800/80 px-3">
-        <div className="flex items-center gap-1">
+      {!collapsed && (
+        <div
+          onMouseDown={handleDragStart}
+          title="Drag to resize terminal"
+          className="h-1 cursor-row-resize bg-transparent hover:bg-indigo-500/50 transition-colors"
+        />
+      )}
+
+      <div className="flex h-8 shrink-0 items-center justify-between border-b border-zinc-800/80 px-2">
+        <div className="flex items-center gap-1 overflow-x-auto">
+          {tabs.map((tab) => {
+            const isActive = activeBottomTab === 'terminal' && !collapsed && tab.id === activeTerminalId;
+            return (
+              <div
+                key={tab.id}
+                className={`group inline-flex items-center gap-1 rounded px-2 py-0.5 text-xs ${
+                  isActive
+                    ? 'bg-zinc-800 text-zinc-100'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                <button
+                  onClick={() => {
+                    setActiveTerminalId(tab.id);
+                    setActiveBottomTab('terminal');
+                    setCollapsed(false);
+                  }}
+                  className="inline-flex items-center gap-1.5"
+                >
+                  <TerminalIcon className="h-3 w-3" />
+                  <span>{tab.label}</span>
+                </button>
+                {tabs.length > 1 && (
+                  <button
+                    onClick={() => handleCloseTerminal(tab.id)}
+                    title="Close terminal"
+                    className="rounded p-0.5 text-zinc-500 hover:bg-zinc-700 hover:text-zinc-200"
+                  >
+                    <X className="h-2.5 w-2.5" />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+
           <button
-            onClick={() => {
-              setActiveBottomTab('terminal');
-              setCollapsed(false);
-            }}
-            className={`inline-flex items-center gap-1.5 rounded px-2 py-0.5 text-xs ${
-              activeBottomTab === 'terminal' && !collapsed
-                ? 'bg-zinc-800 text-zinc-100'
-                : 'text-zinc-400 hover:text-zinc-200'
-            }`}
+            onClick={handleNewTerminal}
+            title="New terminal tab"
+            className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
           >
-            <TerminalIcon className="h-3 w-3" />
-            Terminal 1
+            <Plus className="h-3.5 w-3.5" />
           </button>
+
           <button
             onClick={() => {
               setActiveBottomTab('activity');
               setCollapsed(false);
             }}
-            className={`inline-flex items-center gap-1.5 rounded px-2 py-0.5 text-xs ${
+            className={`ml-1 inline-flex items-center gap-1.5 rounded px-2 py-0.5 text-xs ${
               activeBottomTab === 'activity' && !collapsed
                 ? 'bg-zinc-800 text-zinc-100'
                 : 'text-zinc-400 hover:text-zinc-200'
@@ -102,13 +245,33 @@ export function TerminalPanel() {
           </button>
         </div>
 
-        <button
-          onClick={() => setCollapsed((c) => !c)}
-          className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
-          title={collapsed ? 'Expand panel' : 'Collapse panel'}
-        >
-          {collapsed ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-        </button>
+        <div className="flex items-center gap-1">
+          {!collapsed && activeBottomTab === 'terminal' && (
+            <>
+              <button
+                onClick={handleClear}
+                title="Clear terminal screen (Ctrl+L)"
+                className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+              >
+                <Trash2 className="h-3 w-3" />
+              </button>
+              <button
+                onClick={() => void handleRestart()}
+                title="Restart terminal in current workspace"
+                className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+              >
+                <RotateCcw className="h-3 w-3" />
+              </button>
+            </>
+          )}
+          <button
+            onClick={() => setCollapsed((c) => !c)}
+            className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+            title={collapsed ? 'Expand panel' : 'Collapse panel'}
+          >
+            {collapsed ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+          </button>
+        </div>
       </div>
 
       {!collapsed && (

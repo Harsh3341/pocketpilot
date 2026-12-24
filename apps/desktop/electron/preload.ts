@@ -7,7 +7,7 @@ export interface PocketPilotBridgeApi {
   onRuntimeEvent(cb: (event: unknown) => void): () => void;
   onConnectionChanged(cb: (state: { connected: boolean; endpoint: string }) => void): () => void;
   terminal: {
-    create(id: string, cwd: string): Promise<{ id: string; cwd: string }>;
+    create(id: string, cwd: string): Promise<{ id: string; cwd: string; scrollback?: string }>;
     write(id: string, data: string): Promise<void>;
     kill(id: string): Promise<void>;
     onData(cb: (payload: { id: string; data: string }) => void): () => void;
