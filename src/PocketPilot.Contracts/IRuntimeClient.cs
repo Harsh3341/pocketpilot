@@ -1,0 +1,25 @@
+namespace PocketPilot.Contracts;
+
+/// <summary>Client contract for driving the local PocketPilot runtime over IPC or in-process.</summary>
+public interface IRuntimeClient
+{
+    Task<RuntimeStatusDto> GetStatusAsync(CancellationToken ct = default);
+    Task<IReadOnlyList<WorkspaceDto>> ListWorkspacesAsync(CancellationToken ct = default);
+    Task<WorkspaceDto> EnsureWorkspaceAsync(string path, CancellationToken ct = default);
+
+    Task<IReadOnlyList<SessionDto>> ListSessionsAsync(string? workspaceId = null, CancellationToken ct = default);
+    Task<SessionDto?> GetSessionAsync(string sessionId, CancellationToken ct = default);
+    Task<SessionDto> CreateSessionAsync(CreateSessionRequest request, CancellationToken ct = default);
+    Task<SessionDto> AttachSessionAsync(AttachSessionRequest request, CancellationToken ct = default);
+    Task<IReadOnlyList<SavedSessionInfoDto>> ListSavedSessionsAsync(string? provider = null, int limit = 10, CancellationToken ct = default);
+    Task<bool> DeleteSessionAsync(string sessionId, CancellationToken ct = default);
+
+    Task<TurnDto> StartTurnAsync(StartTurnRequest request, CancellationToken ct = default);
+    Task StopTurnAsync(string sessionId, CancellationToken ct = default);
+
+    Task<IReadOnlyList<PendingDecisionDto>> ListPendingDecisionsAsync(CancellationToken ct = default);
+    Task<DecisionResolutionResult> ResolveApprovalAsync(string decisionId, ApprovalDecision decision, string resolvedBy, CancellationToken ct = default);
+    Task<DecisionResolutionResult> ResolveQuestionAsync(string decisionId, IReadOnlyList<QuestionAnswerDto>? answers, string resolvedBy, CancellationToken ct = default);
+
+    IAsyncEnumerable<RuntimeEvent> SubscribeEventsAsync(string? sessionId = null, CancellationToken ct = default);
+}
