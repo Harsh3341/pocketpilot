@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Loader2,
+  Paperclip,
   Send,
   Square,
   XCircle,
@@ -10,8 +11,17 @@ import {
 } from 'lucide-react';
 import { useRuntimeStore } from '../store/useRuntimeStore';
 import { DecisionCard } from './DecisionCard';
+import { MarkdownMessage } from './MarkdownMessage';
 import { formatProviderName } from '../utils/providers';
-import type { PermissionMode } from '../types';
+import type { FileEntryDto, PermissionMode } from '../types';
+
+interface ComposerAttachment {
+  id: string;
+  name: string;
+  content?: string;
+  filePath?: string;
+  isLargePaste?: boolean;
+}
 
 export function ChatPane() {
   const {
@@ -36,11 +46,25 @@ export function ChatPane() {
 
   const [prompt, setPrompt] = useState('');
   const [slashNotice, setSlashNotice] = useState<string | null>(null);
+  const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
+  const [workspaceFiles, setWorkspaceFiles] = useState<FileEntryDto[]>([]);
+  const [dragOver, setDragOver] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
 
   const session = sessions.find((s) => s.id === activeSessionId) ?? null;
   const turns = session ? turnsBySession[session.id] ?? [] : [];
   const queuedTurns = session ? queuedTurnsBySession[session.id] ?? [] : [];
+
+  useEffect(() => {
+    if (!session?.cwd) {
+      setWorkspaceFiles([]);
+      return;
+    }
+    void window.pocketpilot
+      ?.call<FileEntryDto[]>('files.tree', { cwd: session.cwd })
+      .then((entries) => setWorkspaceFiles(entries))
+      .catch(() => setWorkspaceFiles([]));
+  }, [session?.cwd]);
   const sessionDecisions = session
     ? pendingDecisions.filter((d) => !d.sessionId || d.sessionId === session.id)
     : [];
@@ -88,10 +112,79 @@ export function ChatPane() {
     ? SLASH_COMMANDS.filter((s) => s.cmd.startsWith(prompt.split(' ')[0].toLowerCase()))
     : [];
 
+  const mentionMatch = prompt.match(/(?:^|\s)@([^\s@]*)$/);
+  const mentionQuery = mentionMatch ? mentionMatch[1].toLowerCase() : null;
+  const mentionCandidates = mentionQuery !== null
+    ? [
+        ...workspaceFiles
+          .filter((f) => f.name.toLowerCase().includes(mentionQuery) || f.relativePath.toLowerCase().includes(mentionQuery))
+          .slice(0, 6)
+          .map((f) => ({ kind: 'file' as const, label: f.relativePath, insert: `@${f.relativePath} ` })),
+        ...sessions
+          .filter((s) => s.id !== session?.id && s.title.toLowerCase().includes(mentionQuery))
+          .slice(0, 3)
+          .map((s) => ({ kind: 'session' as const, label: `${s.title} (#${s.shortId})`, insert: `@session:${s.shortId} ` })),
+      ]
+    : [];
+
+  const handleInsertMention = (insert: string) => {
+    setPrompt((prev) => prev.replace(/(^|\s)@[^\s@]*$/, `$1${insert}`));
+  };
+
+  const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const pastedText = e.clipboardData.getData('text/plain');
+    if (pastedText && pastedText.length > 32 * 1024) {
+      e.preventDefault();
+      setAttachments((prev) => [
+        ...prev,
+        {
+          id: `${Date.now()}-paste`,
+          name: `pasted-text-${Math.round(pastedText.length / 1024)}KB.txt`,
+          content: pastedText,
+          isLargePaste: true,
+        },
+      ]);
+      return;
+    }
+
+    const files = Array.from(e.clipboardData.files);
+    if (files.length > 0) {
+      e.preventDefault();
+      for (const f of files) {
+        const filePath = (f as File & { path?: string }).path;
+        setAttachments((prev) => [
+          ...prev,
+          {
+            id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            name: f.name || 'clipboard-file',
+            filePath,
+          },
+        ]);
+      }
+    }
+  };
+
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    setDragOver(false);
+    const files = Array.from(e.dataTransfer.files);
+    for (const f of files) {
+      const filePath = (f as File & { path?: string }).path;
+      setAttachments((prev) => [
+        ...prev,
+        {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          name: f.name,
+          filePath,
+        },
+      ]);
+    }
+  };
+
   const handleSubmit = async (e?: React.FormEvent, mode: 'Queue' | 'Steer' = 'Queue') => {
     e?.preventDefault();
     const trimmed = prompt.trim();
-    if (!trimmed && reviewComments.length === 0) return;
+    if (!trimmed && reviewComments.length === 0 && attachments.length === 0) return;
     setSlashNotice(null);
 
     if (trimmed.startsWith('/fork')) {
@@ -113,6 +206,18 @@ export function ChatPane() {
     } else if (trimmed.startsWith('/goal ')) {
       const goal = trimmed.slice('/goal '.length).trim();
       finalPrompt = `Goal: ${goal}\n\nWork autonomously until this goal is completely satisfied and verified with build/tests. Report final verification results when done.`;
+    }
+
+    if (attachments.length > 0) {
+      const attachBlock = attachments
+        .map((a) =>
+          a.filePath
+            ? `- Attached file: \`${a.filePath}\``
+            : `- Attached \`${a.name}\`:\n\`\`\`\n${a.content ?? ''}\n\`\`\``,
+        )
+        .join('\n');
+      finalPrompt = `${attachBlock}${finalPrompt ? `\n\n${finalPrompt}` : ''}`;
+      setAttachments([]);
     }
 
     if (reviewComments.length > 0) {
@@ -206,8 +311,8 @@ export function ChatPane() {
                 )}
 
                 {text && (
-                  <div className="rounded-xl border border-zinc-800/80 bg-zinc-900/60 px-4 py-3 text-sm leading-relaxed text-zinc-200 whitespace-pre-wrap">
-                    {text}
+                  <div className="rounded-xl border border-zinc-800/80 bg-zinc-900/60 px-4 py-3">
+                    <MarkdownMessage content={text} cwd={session.cwd} />
                   </div>
                 )}
 
@@ -243,7 +348,15 @@ export function ChatPane() {
 
       <form
         onSubmit={(e) => void handleSubmit(e, 'Queue')}
-        className="border-t border-zinc-800 bg-zinc-950 p-3 space-y-2"
+        onDragOver={(e) => {
+          e.preventDefault();
+          setDragOver(true);
+        }}
+        onDragLeave={() => setDragOver(false)}
+        onDrop={handleDrop}
+        className={`border-t border-zinc-800 bg-zinc-950 p-3 space-y-2 transition-colors ${
+          dragOver ? 'bg-indigo-950/30 border-indigo-500/50' : ''
+        }`}
       >
         {slashNotice && (
           <div className="flex items-center justify-between rounded-md border border-indigo-500/30 bg-indigo-500/10 px-2.5 py-1 text-[11px] text-indigo-200">
@@ -291,6 +404,44 @@ export function ChatPane() {
           </div>
         )}
 
+        {mentionCandidates.length > 0 && (
+          <div className="rounded-lg border border-zinc-800 bg-zinc-900 p-1 space-y-0.5">
+            {mentionCandidates.map((item) => (
+              <button
+                key={`${item.kind}:${item.label}`}
+                type="button"
+                onClick={() => handleInsertMention(item.insert)}
+                className="flex w-full items-center justify-between rounded px-2 py-1 text-left text-xs hover:bg-zinc-800"
+              >
+                <span className="font-mono text-indigo-300">{item.label}</span>
+                <span className="text-[10px] uppercase text-zinc-500">{item.kind}</span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {attachments.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {attachments.map((att) => (
+              <span
+                key={att.id}
+                className="inline-flex items-center gap-1.5 rounded-md border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[11px] text-zinc-200"
+              >
+                <Paperclip className="h-3 w-3 text-zinc-400" />
+                <span className="max-w-[200px] truncate font-mono">{att.name}</span>
+                <button
+                  type="button"
+                  onClick={() => setAttachments((prev) => prev.filter((x) => x.id !== att.id))}
+                  className="text-zinc-400 hover:text-white"
+                  title="Remove attachment"
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+
         {reviewComments.length > 0 && (
           <div className="flex flex-wrap gap-1.5">
             {reviewComments.map((chip) => (
@@ -319,6 +470,7 @@ export function ChatPane() {
           <textarea
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
+            onPaste={handlePaste}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
                 e.preventDefault();
@@ -369,7 +521,7 @@ export function ChatPane() {
           ) : (
             <button
               type="submit"
-              disabled={!prompt.trim() && reviewComments.length === 0}
+              disabled={!prompt.trim() && reviewComments.length === 0 && attachments.length === 0}
               className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-40"
             >
               <Send className="h-3.5 w-3.5" />
