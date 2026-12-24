@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -26,6 +26,38 @@ import type {
   PullRequestInfoDto,
 } from '../types';
 
+const RIGHT_PANEL_WIDTH_STORAGE_KEY = 'pocketpilot.rightPanel.width';
+const DEFAULT_RIGHT_PANEL_WIDTH = 288;
+const MIN_RIGHT_PANEL_WIDTH = 200;
+const MAX_RIGHT_PANEL_WIDTH = 640;
+
+function clampRightPanelWidth(width: number): number {
+  const maxAllowed =
+    typeof window !== 'undefined'
+      ? Math.max(MIN_RIGHT_PANEL_WIDTH, Math.min(MAX_RIGHT_PANEL_WIDTH, window.innerWidth - 360))
+      : MAX_RIGHT_PANEL_WIDTH;
+  return Math.max(MIN_RIGHT_PANEL_WIDTH, Math.min(maxAllowed, Math.round(width)));
+}
+
+function loadSavedRightPanelWidth(): number {
+  try {
+    const raw = window.localStorage.getItem(RIGHT_PANEL_WIDTH_STORAGE_KEY);
+    if (!raw) return DEFAULT_RIGHT_PANEL_WIDTH;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) ? clampRightPanelWidth(parsed) : DEFAULT_RIGHT_PANEL_WIDTH;
+  } catch {
+    return DEFAULT_RIGHT_PANEL_WIDTH;
+  }
+}
+
+function saveRightPanelWidth(width: number): void {
+  try {
+    window.localStorage.setItem(RIGHT_PANEL_WIDTH_STORAGE_KEY, String(Math.round(width)));
+  } catch {
+    // Ignore storage quota or sandbox errors
+  }
+}
+
 export function RightPanel() {
   const {
     sessions,
@@ -45,6 +77,81 @@ export function RightPanel() {
   const [commitStatus, setCommitStatus] = useState<GitStatusDto | null>(null);
   const [rootEntries, setRootEntries] = useState<FileEntryDto[]>([]);
   const [expanded, setExpanded] = useState<Record<string, FileEntryDto[]>>({});
+  const [width, setWidth] = useState<number>(() => loadSavedRightPanelWidth());
+  const [isResizing, setIsResizing] = useState(false);
+  const widthRef = useRef(width);
+  widthRef.current = width;
+  const dragCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    const onWindowResize = () => {
+      setWidth((prev) => clampRightPanelWidth(prev));
+    };
+    window.addEventListener('resize', onWindowResize);
+    return () => {
+      window.removeEventListener('resize', onWindowResize);
+      dragCleanupRef.current?.();
+    };
+  }, []);
+
+  const handleResizeStart = (e: React.MouseEvent) => {
+    e.preventDefault();
+    dragCleanupRef.current?.();
+
+    const startX = e.clientX;
+    const startWidth = widthRef.current;
+    const prevCursor = document.body.style.cursor;
+    const prevUserSelect = document.body.style.userSelect;
+
+    setIsResizing(true);
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+
+    const onMove = (moveEv: MouseEvent) => {
+      const nextWidth = clampRightPanelWidth(startWidth + (startX - moveEv.clientX));
+      setWidth(nextWidth);
+    };
+
+    const cleanup = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+      document.body.style.cursor = prevCursor;
+      document.body.style.userSelect = prevUserSelect;
+      dragCleanupRef.current = null;
+    };
+
+    const onUp = () => {
+      cleanup();
+      setIsResizing(false);
+      saveRightPanelWidth(widthRef.current);
+      window.dispatchEvent(new Event('resize'));
+    };
+
+    dragCleanupRef.current = cleanup;
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  const handleResizeReset = () => {
+    const nextWidth = clampRightPanelWidth(DEFAULT_RIGHT_PANEL_WIDTH);
+    setWidth(nextWidth);
+    saveRightPanelWidth(nextWidth);
+    window.dispatchEvent(new Event('resize'));
+  };
+
+  const handleResizeKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      e.preventDefault();
+      const delta = e.key === 'ArrowLeft' ? 16 : -16;
+      const nextWidth = clampRightPanelWidth(widthRef.current + delta);
+      setWidth(nextWidth);
+      saveRightPanelWidth(nextWidth);
+      window.dispatchEvent(new Event('resize'));
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      handleResizeReset();
+    }
+  };
 
   // Commit / Push / PR state
   const [commitMessage, setCommitMessage] = useState('');
@@ -294,7 +401,10 @@ export function RightPanel() {
   const stagedCount = gitStatus?.changes.filter((c) => c.isStaged).length ?? 0;
 
   return (
-    <aside className="flex h-full w-72 shrink-0 flex-col border-l border-zinc-800 bg-zinc-950/95">
+    <aside
+      style={{ width: `${width}px` }}
+      className="relative flex h-full shrink-0 flex-col border-l border-zinc-800 bg-zinc-950/95"
+    >
       <div className="flex items-center justify-between border-b border-zinc-800 px-2 py-1.5">
         <div className="flex gap-1">
           <button
@@ -660,6 +770,25 @@ export function RightPanel() {
           <div className="space-y-0.5">{renderTree(rootEntries)}</div>
         )}
       </div>
+
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize changes and files panel"
+        aria-valuemin={MIN_RIGHT_PANEL_WIDTH}
+        aria-valuemax={MAX_RIGHT_PANEL_WIDTH}
+        aria-valuenow={width}
+        tabIndex={0}
+        onMouseDown={handleResizeStart}
+        onDoubleClick={handleResizeReset}
+        onKeyDown={handleResizeKeyDown}
+        title="Drag to resize changes and files panel (double-click to reset)"
+        className={`absolute top-0 left-0 z-20 h-full w-1.5 -translate-x-1/2 cursor-col-resize transition-colors focus:outline-none ${
+          isResizing
+            ? 'bg-indigo-500/70'
+            : 'bg-transparent hover:bg-indigo-500/50 focus-visible:bg-indigo-500/60'
+        }`}
+      />
     </aside>
   );
 }
