@@ -141,6 +141,12 @@ public sealed class RuntimeIpcClient(string endpoint) : IRuntimeClient, IAsyncDi
     public Task<AwaySummaryDto> GetAwaySummaryAsync(bool clear = false, CancellationToken ct = default)
         => CallAsync<AwaySummaryDto>(IpcJson.AwaySummary, new { clear }, ct);
 
+    public Task<CrossAgentReviewResultDto> StartCrossAgentReviewAsync(CrossAgentReviewRequest request, CancellationToken ct = default)
+        => CallAsync<CrossAgentReviewResultDto>(IpcJson.OrchestrationReview, request, ct);
+
+    public Task<AgentTeamRunDto> StartAgentTeamAsync(StartAgentTeamRequest request, CancellationToken ct = default)
+        => CallAsync<AgentTeamRunDto>(IpcJson.OrchestrationTeam, request, ct);
+
     public async IAsyncEnumerable<RuntimeEvent> SubscribeEventsAsync(
         string? sessionId = null,
         [EnumeratorCancellation] CancellationToken ct = default)

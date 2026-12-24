@@ -363,6 +363,20 @@ public sealed class RuntimeIpcServer(PocketPilotRuntime runtime, string endpoint
                 return await runtime.GetAwaySummaryAsync(clear, ct);
             }
 
+            case IpcJson.OrchestrationReview:
+            {
+                CrossAgentReviewRequest req = p.Deserialize<CrossAgentReviewRequest>(IpcJson.Options)
+                    ?? throw new InvalidOperationException("Invalid cross-agent review request.");
+                return await runtime.StartCrossAgentReviewAsync(req, ct);
+            }
+
+            case IpcJson.OrchestrationTeam:
+            {
+                StartAgentTeamRequest req = p.Deserialize<StartAgentTeamRequest>(IpcJson.Options)
+                    ?? throw new InvalidOperationException("Invalid agent team request.");
+                return await runtime.StartAgentTeamAsync(req, ct);
+            }
+
             default:
                 throw new InvalidOperationException($"Unknown IPC method '{method}'.");
         }

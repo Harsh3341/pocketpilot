@@ -39,6 +39,8 @@ public static class IpcJson
     public const string AwayGet = "away.get";
     public const string AwaySet = "away.set";
     public const string AwaySummary = "away.summary";
+    public const string OrchestrationReview = "orchestration.review";
+    public const string OrchestrationTeam = "orchestration.team";
     public const string EventsSubscribe = "events.subscribe";
     public const string EventNotification = "runtime.event";
 }

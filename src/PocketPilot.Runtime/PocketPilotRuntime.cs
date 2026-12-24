@@ -6,6 +6,7 @@ using PocketPilot.Runtime.Approvals;
 using PocketPilot.Runtime.Events;
 using PocketPilot.Runtime.Handoff;
 using PocketPilot.Runtime.Notifications;
+using PocketPilot.Runtime.Orchestration;
 using PocketPilot.Runtime.Persistence;
 
 namespace PocketPilot.Runtime;
@@ -49,6 +50,7 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
     private readonly RuntimeEventBus _eventBus;
     private readonly ApprovalManager _approvals;
     private readonly NotificationRouter _notifications;
+    private readonly TaskCoordinator _coordinator;
     private readonly Dictionary<string, IAgentProvider> _providers;
     private readonly List<string> _channelNames = new();
     private readonly object _turnsLock = new();
@@ -79,6 +81,7 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
             eventBus,
             sessionId => _store.GetSession(sessionId)?.Label,
             config.AwayModeDefault);
+        _coordinator = new TaskCoordinator(this, _fileGit);
         _providers = providers.ToDictionary(p => p.Name, StringComparer.OrdinalIgnoreCase);
 
         (int interruptedTurns, int cancelledDecisions) = _store.RecoverInterruptedState();
@@ -127,6 +130,12 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
 
     public Task<AwaySummaryDto> GetAwaySummaryAsync(bool clear = false, CancellationToken ct = default)
         => Task.FromResult(_notifications.GetAwaySummary(clear));
+
+    public Task<CrossAgentReviewResultDto> StartCrossAgentReviewAsync(CrossAgentReviewRequest request, CancellationToken ct = default)
+        => _coordinator.StartCrossAgentReviewAsync(request, ct);
+
+    public Task<AgentTeamRunDto> StartAgentTeamAsync(StartAgentTeamRequest request, CancellationToken ct = default)
+        => _coordinator.StartAgentTeamAsync(request, ct);
 
     public Task<IReadOnlyList<WorkspaceDto>> ListWorkspacesAsync(CancellationToken ct = default)
         => _workspaces.ListWorkspacesAsync(ct);

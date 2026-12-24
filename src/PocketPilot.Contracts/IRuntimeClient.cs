@@ -35,5 +35,8 @@ public interface IRuntimeClient
     Task<AwayModeStateDto> SetAwayModeAsync(bool enabled, CancellationToken ct = default);
     Task<AwaySummaryDto> GetAwaySummaryAsync(bool clear = false, CancellationToken ct = default);
 
+    Task<CrossAgentReviewResultDto> StartCrossAgentReviewAsync(CrossAgentReviewRequest request, CancellationToken ct = default);
+    Task<AgentTeamRunDto> StartAgentTeamAsync(StartAgentTeamRequest request, CancellationToken ct = default);
+
     IAsyncEnumerable<RuntimeEvent> SubscribeEventsAsync(string? sessionId = null, CancellationToken ct = default);
 }
