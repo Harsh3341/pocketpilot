@@ -7,10 +7,29 @@ public sealed record TelegramConfig(
     string AllowedUserId,
     string ApiBase = "https://api.telegram.org");
 
+/// <summary>Optional Discord bot settings (outbound Gateway WebSocket + REST API).</summary>
+public sealed record DiscordConfig(
+    string BotToken,
+    string AllowedChannelId,
+    string AllowedUserId,
+    string ApiBase = "https://discord.com/api/v10",
+    string GatewayUrl = "wss://gateway.discord.gg/?v=10&encoding=json");
+
+/// <summary>Optional Slack app settings (outbound Socket Mode WebSocket + Web API).</summary>
+public sealed record SlackConfig(
+    string BotToken,
+    string AppToken,
+    string AllowedChannelId,
+    string AllowedUserId,
+    string ApiBase = "https://slack.com/api");
+
 /// <summary>Application settings loaded from environment variables and optional .env file.</summary>
 public sealed class AppConfig
 {
     public TelegramConfig? Telegram { get; init; }
+    public DiscordConfig? Discord { get; init; }
+    public SlackConfig? Slack { get; init; }
+    public bool AwayModeDefault { get; init; }
     public required IReadOnlyList<string> AllowedRoots { get; init; }
     public int ApprovalPort { get; init; } = 8787;
     public int ApprovalTimeoutSec { get; init; } = 1800;
@@ -28,6 +47,9 @@ public sealed class AppConfig
         if (loadDotEnv) LoadDotEnv();
 
         TelegramConfig? telegram = LoadTelegramConfig();
+        DiscordConfig? discord = LoadDiscordConfig();
+        SlackConfig? slack = LoadSlackConfig();
+        bool awayModeDefault = ParseBool("POCKETPILOT_AWAY_MODE", false);
 
         string dataDir = Path.GetFullPath(ExpandHome(Environment.GetEnvironmentVariable("AGENT_REMOTE_DATA") ?? ".data"));
 
@@ -55,6 +77,9 @@ public sealed class AppConfig
         return new AppConfig
         {
             Telegram = telegram,
+            Discord = discord,
+            Slack = slack,
+            AwayModeDefault = awayModeDefault,
             AllowedRoots = roots,
             ApprovalPort = ParseInt("APPROVAL_PORT", 8787, 1, 65535),
             ApprovalTimeoutSec = ParseInt("APPROVAL_TIMEOUT_SEC", 1800, 10, 86400),
@@ -146,6 +171,69 @@ public sealed class AppConfig
         string apiBase = NullIfEmpty(Environment.GetEnvironmentVariable("TELEGRAM_API_BASE"))
             ?? "https://api.telegram.org";
         return new TelegramConfig(token!, chat!, user!, apiBase);
+    }
+
+    private static DiscordConfig? LoadDiscordConfig()
+    {
+        string? token = NullIfEmpty(Environment.GetEnvironmentVariable("DISCORD_BOT_TOKEN"));
+        string? channel = NullIfEmpty(Environment.GetEnvironmentVariable("DISCORD_ALLOWED_CHANNEL_ID"));
+        string? user = NullIfEmpty(Environment.GetEnvironmentVariable("DISCORD_ALLOWED_USER_ID"));
+
+        if (token is null && channel is null && user is null)
+            return null;
+
+        List<string> missing = new();
+        if (token is null) missing.Add("DISCORD_BOT_TOKEN");
+        if (channel is null) missing.Add("DISCORD_ALLOWED_CHANNEL_ID");
+        if (user is null) missing.Add("DISCORD_ALLOWED_USER_ID");
+        if (missing.Count > 0)
+        {
+            throw new ConfigException(
+                $"Incomplete Discord configuration. Missing: {string.Join(", ", missing)}. " +
+                "Set all three variables to enable Discord, or unset all three to run without Discord.");
+        }
+
+        string apiBase = NullIfEmpty(Environment.GetEnvironmentVariable("DISCORD_API_BASE"))
+            ?? "https://discord.com/api/v10";
+        string gatewayUrl = NullIfEmpty(Environment.GetEnvironmentVariable("DISCORD_GATEWAY_URL"))
+            ?? "wss://gateway.discord.gg/?v=10&encoding=json";
+        return new DiscordConfig(token!, channel!, user!, apiBase, gatewayUrl);
+    }
+
+    private static SlackConfig? LoadSlackConfig()
+    {
+        string? botToken = NullIfEmpty(Environment.GetEnvironmentVariable("SLACK_BOT_TOKEN"));
+        string? appToken = NullIfEmpty(Environment.GetEnvironmentVariable("SLACK_APP_TOKEN"));
+        string? channel = NullIfEmpty(Environment.GetEnvironmentVariable("SLACK_ALLOWED_CHANNEL_ID"));
+        string? user = NullIfEmpty(Environment.GetEnvironmentVariable("SLACK_ALLOWED_USER_ID"));
+
+        if (botToken is null && appToken is null && channel is null && user is null)
+            return null;
+
+        List<string> missing = new();
+        if (botToken is null) missing.Add("SLACK_BOT_TOKEN");
+        if (appToken is null) missing.Add("SLACK_APP_TOKEN");
+        if (channel is null) missing.Add("SLACK_ALLOWED_CHANNEL_ID");
+        if (user is null) missing.Add("SLACK_ALLOWED_USER_ID");
+        if (missing.Count > 0)
+        {
+            throw new ConfigException(
+                $"Incomplete Slack configuration. Missing: {string.Join(", ", missing)}. " +
+                "Set all four variables to enable Slack Socket Mode, or unset all four to run without Slack.");
+        }
+
+        string apiBase = NullIfEmpty(Environment.GetEnvironmentVariable("SLACK_API_BASE"))
+            ?? "https://slack.com/api";
+        return new SlackConfig(botToken!, appToken!, channel!, user!, apiBase);
+    }
+
+    private static bool ParseBool(string name, bool fallback)
+    {
+        string? raw = NullIfEmpty(Environment.GetEnvironmentVariable(name));
+        if (raw is null) return fallback;
+        return raw.Equals("1", StringComparison.OrdinalIgnoreCase)
+            || raw.Equals("true", StringComparison.OrdinalIgnoreCase)
+            || raw.Equals("yes", StringComparison.OrdinalIgnoreCase);
     }
 
     private static string SanitizePipeSegment(string value)

@@ -5,6 +5,7 @@ using PocketPilot.Core;
 using PocketPilot.Runtime.Approvals;
 using PocketPilot.Runtime.Events;
 using PocketPilot.Runtime.Handoff;
+using PocketPilot.Runtime.Notifications;
 using PocketPilot.Runtime.Persistence;
 
 namespace PocketPilot.Runtime;
@@ -47,6 +48,7 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
     private readonly WorkspaceFileGitService _fileGit;
     private readonly RuntimeEventBus _eventBus;
     private readonly ApprovalManager _approvals;
+    private readonly NotificationRouter _notifications;
     private readonly Dictionary<string, IAgentProvider> _providers;
     private readonly List<string> _channelNames = new();
     private readonly object _turnsLock = new();
@@ -58,6 +60,7 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
     public IWorkspaceService Workspaces => _workspaces;
     public RuntimeEventBus EventBus => _eventBus;
     public IApprovalService Approvals => _approvals;
+    public NotificationRouter Notifications => _notifications;
 
     public PocketPilotRuntime(
         AppConfig config,
@@ -72,6 +75,10 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
         _approvals = approvals;
         _workspaces = new WorkspaceService(config, store);
         _fileGit = new WorkspaceFileGitService(config);
+        _notifications = new NotificationRouter(
+            eventBus,
+            sessionId => _store.GetSession(sessionId)?.Label,
+            config.AwayModeDefault);
         _providers = providers.ToDictionary(p => p.Name, StringComparer.OrdinalIgnoreCase);
 
         (int interruptedTurns, int cancelledDecisions) = _store.RecoverInterruptedState();
@@ -107,9 +114,19 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
             activeCount,
             _approvals.ListPending().Count,
             _providers.Keys.OrderBy(k => k, StringComparer.OrdinalIgnoreCase).ToList(),
-            channels);
+            channels,
+            _notifications.GetState().Enabled);
         return Task.FromResult(status);
     }
+
+    public Task<AwayModeStateDto> GetAwayModeAsync(CancellationToken ct = default)
+        => Task.FromResult(_notifications.GetState());
+
+    public Task<AwayModeStateDto> SetAwayModeAsync(bool enabled, CancellationToken ct = default)
+        => Task.FromResult(_notifications.SetAwayMode(enabled));
+
+    public Task<AwaySummaryDto> GetAwaySummaryAsync(bool clear = false, CancellationToken ct = default)
+        => Task.FromResult(_notifications.GetAwaySummary(clear));
 
     public Task<IReadOnlyList<WorkspaceDto>> ListWorkspacesAsync(CancellationToken ct = default)
         => _workspaces.ListWorkspacesAsync(ct);

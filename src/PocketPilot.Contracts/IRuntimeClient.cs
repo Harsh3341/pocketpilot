@@ -28,5 +28,9 @@ public interface IRuntimeClient
     Task<DecisionResolutionResult> ResolveApprovalAsync(string decisionId, ApprovalDecision decision, string resolvedBy, CancellationToken ct = default);
     Task<DecisionResolutionResult> ResolveQuestionAsync(string decisionId, IReadOnlyList<QuestionAnswerDto>? answers, string resolvedBy, CancellationToken ct = default);
 
+    Task<AwayModeStateDto> GetAwayModeAsync(CancellationToken ct = default);
+    Task<AwayModeStateDto> SetAwayModeAsync(bool enabled, CancellationToken ct = default);
+    Task<AwaySummaryDto> GetAwaySummaryAsync(bool clear = false, CancellationToken ct = default);
+
     IAsyncEnumerable<RuntimeEvent> SubscribeEventsAsync(string? sessionId = null, CancellationToken ct = default);
 }

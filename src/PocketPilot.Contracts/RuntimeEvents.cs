@@ -17,6 +17,7 @@ namespace PocketPilot.Contracts;
 [JsonDerivedType(typeof(TurnCompletedEvent), "turn_completed")]
 [JsonDerivedType(typeof(TurnFailedEvent), "turn_failed")]
 [JsonDerivedType(typeof(SessionUpdatedEvent), "session_updated")]
+[JsonDerivedType(typeof(AwayModeChangedEvent), "away_mode_changed")]
 public abstract record RuntimeEvent(
     string? SessionId,
     string? TurnId,
@@ -133,3 +134,9 @@ public sealed record SessionUpdatedEvent(
     SessionDto Session,
     DateTimeOffset Timestamp)
     : RuntimeEvent(Session.Id, null, Timestamp);
+
+public sealed record AwayModeChangedEvent(
+    bool Enabled,
+    DateTimeOffset? EnabledAt,
+    DateTimeOffset Timestamp)
+    : RuntimeEvent(null, null, Timestamp);

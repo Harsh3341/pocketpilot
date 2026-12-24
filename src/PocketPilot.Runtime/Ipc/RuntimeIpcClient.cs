@@ -123,6 +123,15 @@ public sealed class RuntimeIpcClient(string endpoint) : IRuntimeClient, IAsyncDi
             new { decisionId, answers, resolvedBy },
             ct);
 
+    public Task<AwayModeStateDto> GetAwayModeAsync(CancellationToken ct = default)
+        => CallAsync<AwayModeStateDto>(IpcJson.AwayGet, null, ct);
+
+    public Task<AwayModeStateDto> SetAwayModeAsync(bool enabled, CancellationToken ct = default)
+        => CallAsync<AwayModeStateDto>(IpcJson.AwaySet, new { enabled }, ct);
+
+    public Task<AwaySummaryDto> GetAwaySummaryAsync(bool clear = false, CancellationToken ct = default)
+        => CallAsync<AwaySummaryDto>(IpcJson.AwaySummary, new { clear }, ct);
+
     public async IAsyncEnumerable<RuntimeEvent> SubscribeEventsAsync(
         string? sessionId = null,
         [EnumeratorCancellation] CancellationToken ct = default)

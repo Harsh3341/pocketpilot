@@ -140,7 +140,26 @@ public sealed record RuntimeStatusDto(
     int ActiveTurnCount,
     int PendingDecisionCount,
     IReadOnlyList<string> Providers,
-    IReadOnlyList<string> Channels);
+    IReadOnlyList<string> Channels,
+    bool AwayModeEnabled = false);
+
+public sealed record AwayModeStateDto(
+    bool Enabled,
+    DateTimeOffset? EnabledAt,
+    int QueuedSummaryCount);
+
+public sealed record AwaySummaryItemDto(
+    string Id,
+    string Kind,
+    string? SessionId,
+    string? SessionLabel,
+    string Summary,
+    DateTimeOffset Timestamp);
+
+public sealed record AwaySummaryDto(
+    bool AwayModeEnabled,
+    DateTimeOffset? Since,
+    IReadOnlyList<AwaySummaryItemDto> Items);
 
 public sealed record CreateSessionRequest(
     string Provider,

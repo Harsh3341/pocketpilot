@@ -323,6 +323,25 @@ public sealed class RuntimeIpcServer(PocketPilotRuntime runtime, string endpoint
                 return await runtime.ResolveQuestionAsync(decisionId, answers, resolvedBy, ct);
             }
 
+            case IpcJson.AwayGet:
+                return await runtime.GetAwayModeAsync(ct);
+
+            case IpcJson.AwaySet:
+            {
+                bool enabled = p.ValueKind == JsonValueKind.Object &&
+                               p.TryGetProperty("enabled", out JsonElement el) &&
+                               el.ValueKind == JsonValueKind.True;
+                return await runtime.SetAwayModeAsync(enabled, ct);
+            }
+
+            case IpcJson.AwaySummary:
+            {
+                bool clear = p.ValueKind == JsonValueKind.Object &&
+                             p.TryGetProperty("clear", out JsonElement el) &&
+                             el.ValueKind == JsonValueKind.True;
+                return await runtime.GetAwaySummaryAsync(clear, ct);
+            }
+
             default:
                 throw new InvalidOperationException($"Unknown IPC method '{method}'.");
         }

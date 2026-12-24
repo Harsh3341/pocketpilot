@@ -33,6 +33,9 @@ public static class IpcJson
     public const string DecisionsList = "decisions.list";
     public const string DecisionsResolveApproval = "decisions.resolveApproval";
     public const string DecisionsResolveQuestion = "decisions.resolveQuestion";
+    public const string AwayGet = "away.get";
+    public const string AwaySet = "away.set";
+    public const string AwaySummary = "away.summary";
     public const string EventsSubscribe = "events.subscribe";
     public const string EventNotification = "runtime.event";
 }

@@ -18,9 +18,14 @@ public sealed class RuntimeEventBus : ITurnEventSink
     private readonly object _lock = new();
     private readonly Dictionary<Guid, Subscription> _subscribers = new();
 
+    /// <summary>Synchronous observer hook fired whenever an event is published.</summary>
+    public event Action<RuntimeEvent>? Published;
+
     /// <summary>Publishes an event to all matching subscribers without blocking.</summary>
     public void Publish(RuntimeEvent runtimeEvent)
     {
+        Published?.Invoke(runtimeEvent);
+
         List<Subscription> targets;
         lock (_lock)
         {
