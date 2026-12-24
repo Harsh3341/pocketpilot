@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text;
+using System.Text.Json;
 using PocketPilot.Contracts;
 using PocketPilot.Core;
 
@@ -96,6 +97,7 @@ public sealed class WorkspaceFileGitService(AppConfig config)
             string line = rawLine.TrimEnd('\r');
             if (line.Length < 4) continue;
             string code = line[..2].Trim();
+            bool isStaged = line[0] != ' ' && line[0] != '?';
             string path = line[3..].Trim().Trim('"').Replace('\\', '/');
             if (path.Contains(" -> ", StringComparison.Ordinal))
                 path = path[(path.IndexOf(" -> ", StringComparison.Ordinal) + 4)..];
@@ -112,7 +114,7 @@ public sealed class WorkspaceFileGitService(AppConfig config)
             (int add, int del) = stats.TryGetValue(path, out (int Add, int Del) s) ? s : (0, 0);
             totalAdd += add;
             totalDel += del;
-            changes.Add(new GitFileChangeDto(path, status, add, del));
+            changes.Add(new GitFileChangeDto(path, status, add, del, isStaged));
         }
 
         return new GitStatusDto(true, branch, totalAdd, totalDel, changes);
@@ -207,6 +209,197 @@ public sealed class WorkspaceFileGitService(AppConfig config)
         }
 
         return new GitStatusDto(true, sha[..Math.Min(7, sha.Length)], totalAdd, totalDel, changes);
+    }
+
+    public async Task<GitStatusDto> StageFilesAsync(string cwd, IReadOnlyList<string>? paths = null, CancellationToken ct = default)
+    {
+        string root = config.ResolveProjectPath(cwd);
+        List<string> args = ["add"];
+        if (paths is null || paths.Count == 0)
+        {
+            args.Add("-A");
+        }
+        else
+        {
+            args.Add("--");
+            foreach (string p in paths)
+            {
+                string safe = ResolveSafePath(root, p);
+                args.Add(Path.GetRelativePath(root, safe).Replace('\\', '/'));
+            }
+        }
+
+        (int code, _, string stderr) = await RunGitWithErrorAsync(root, args.ToArray(), ct);
+        if (code != 0)
+            throw new InvalidOperationException($"git add failed: {stderr.Trim()}");
+
+        return await GetGitStatusAsync(root, ct);
+    }
+
+    public async Task<GitStatusDto> UnstageFilesAsync(string cwd, IReadOnlyList<string>? paths = null, CancellationToken ct = default)
+    {
+        string root = config.ResolveProjectPath(cwd);
+        List<string> args = ["reset", "HEAD"];
+        List<string> normalizedPaths = [];
+        if (paths is { Count: > 0 })
+        {
+            args.Add("--");
+            foreach (string p in paths)
+            {
+                string safe = ResolveSafePath(root, p);
+                string rel = Path.GetRelativePath(root, safe).Replace('\\', '/');
+                normalizedPaths.Add(rel);
+                args.Add(rel);
+            }
+        }
+
+        (int code, _, string stderr) = await RunGitWithErrorAsync(root, args.ToArray(), ct);
+        if (code != 0 && normalizedPaths.Count > 0)
+        {
+            // Fallback for repos with no initial commit (unborn HEAD)
+            List<string> rmArgs = ["rm", "--cached", "--"];
+            rmArgs.AddRange(normalizedPaths);
+            (int rmCode, _, string rmErr) = await RunGitWithErrorAsync(root, rmArgs.ToArray(), ct);
+            if (rmCode != 0)
+                throw new InvalidOperationException($"git unstage failed: {(string.IsNullOrWhiteSpace(rmErr) ? stderr : rmErr).Trim()}");
+        }
+        else if (code != 0)
+        {
+            throw new InvalidOperationException($"git reset failed: {stderr.Trim()}");
+        }
+
+        return await GetGitStatusAsync(root, ct);
+    }
+
+    public async Task<GitCommitResultDto> CommitAsync(
+        string cwd,
+        string message,
+        bool stageAll = false,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(message))
+            return new GitCommitResultDto(false, null, "Commit message is required.");
+
+        string root = config.ResolveProjectPath(cwd);
+        if (stageAll)
+        {
+            (int addCode, _, string addErr) = await RunGitWithErrorAsync(root, ["add", "-A"], ct);
+            if (addCode != 0)
+                return new GitCommitResultDto(false, null, $"git add failed: {addErr.Trim()}");
+        }
+
+        (int code, string stdout, string stderr) = await RunGitWithErrorAsync(root, ["commit", "-m", message.Trim()], ct);
+        if (code != 0)
+        {
+            string err = string.IsNullOrWhiteSpace(stderr) ? stdout : stderr;
+            return new GitCommitResultDto(false, null, err.Trim());
+        }
+
+        (_, string shaOut) = await RunGitAsync(root, ["rev-parse", "--short", "HEAD"], ct);
+        string sha = shaOut.Trim();
+        return new GitCommitResultDto(true, string.IsNullOrWhiteSpace(sha) ? null : sha, $"Committed {sha}".Trim());
+    }
+
+    public async Task<GitPushResultDto> PushAsync(string cwd, bool setUpstream = true, CancellationToken ct = default)
+    {
+        string root = config.ResolveProjectPath(cwd);
+        (int code, string stdout, string stderr) = await RunGitWithErrorAsync(root, ["push"], ct);
+        if (code != 0 && setUpstream && stderr.Contains("has no upstream branch", StringComparison.OrdinalIgnoreCase))
+        {
+            (code, stdout, stderr) = await RunGitWithErrorAsync(root, ["push", "-u", "origin", "HEAD"], ct);
+        }
+
+        if (code != 0)
+        {
+            string err = string.IsNullOrWhiteSpace(stderr) ? stdout : stderr;
+            return new GitPushResultDto(false, err.Trim());
+        }
+
+        string msg = string.IsNullOrWhiteSpace(stderr) ? stdout.Trim() : stderr.Trim();
+        return new GitPushResultDto(true, string.IsNullOrWhiteSpace(msg) ? "Pushed successfully." : msg);
+    }
+
+    public async Task<PullRequestInfoDto> GetPullRequestStatusAsync(string cwd, CancellationToken ct = default)
+    {
+        string root = config.ResolveProjectPath(cwd);
+        (int code, string stdout, string stderr) = await RunProcessWithErrorAsync(
+            "gh",
+            root,
+            ["pr", "view", "--json", "number,title,url,state,statusCheckRollup"],
+            ct);
+
+        if (code != 0)
+        {
+            string err = (string.IsNullOrWhiteSpace(stderr) ? stdout : stderr).Trim();
+            bool notFound = err.Contains("no pull requests found", StringComparison.OrdinalIgnoreCase);
+            return new PullRequestInfoDto(false, null, null, null, null, [], notFound ? null : err);
+        }
+
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(stdout);
+            JsonElement rootEl = doc.RootElement;
+            int? number = rootEl.TryGetProperty("number", out JsonElement n) && n.TryGetInt32(out int num) ? num : null;
+            string? title = rootEl.TryGetProperty("title", out JsonElement t) ? t.GetString() : null;
+            string? url = rootEl.TryGetProperty("url", out JsonElement u) ? u.GetString() : null;
+            string? state = rootEl.TryGetProperty("state", out JsonElement st) ? st.GetString() : null;
+
+            List<PullRequestCheckDto> checks = [];
+            if (rootEl.TryGetProperty("statusCheckRollup", out JsonElement rollup) && rollup.ValueKind == JsonValueKind.Array)
+            {
+                foreach (JsonElement item in rollup.EnumerateArray())
+                {
+                    string name = item.TryGetProperty("name", out JsonElement nm) ? nm.GetString() ?? "check"
+                        : item.TryGetProperty("context", out JsonElement cx) ? cx.GetString() ?? "check"
+                        : "check";
+                    string status = item.TryGetProperty("status", out JsonElement s) ? s.GetString() ?? ""
+                        : item.TryGetProperty("state", out JsonElement s2) ? s2.GetString() ?? ""
+                        : "";
+                    string? conclusion = item.TryGetProperty("conclusion", out JsonElement c) ? c.GetString() : null;
+                    string? detailsUrl = item.TryGetProperty("detailsUrl", out JsonElement d) ? d.GetString()
+                        : item.TryGetProperty("targetUrl", out JsonElement d2) ? d2.GetString()
+                        : null;
+                    checks.Add(new PullRequestCheckDto(name, status, conclusion, detailsUrl));
+                }
+            }
+
+            return new PullRequestInfoDto(true, number, title, url, state, checks);
+        }
+        catch (Exception ex)
+        {
+            return new PullRequestInfoDto(false, null, null, null, null, [], $"Failed to parse gh pr view output: {ex.Message}");
+        }
+    }
+
+    public async Task<PullRequestInfoDto> CreatePullRequestAsync(CreatePrRequest request, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(request.Title))
+            return new PullRequestInfoDto(false, null, null, null, null, [], "PR title is required.");
+
+        string root = config.ResolveProjectPath(request.Cwd);
+        List<string> args = ["pr", "create", "--title", request.Title.Trim(), "--body", (request.Body ?? "").Trim()];
+        if (!string.IsNullOrWhiteSpace(request.BaseBranch))
+        {
+            args.Add("--base");
+            args.Add(request.BaseBranch.Trim());
+        }
+        if (request.Draft)
+            args.Add("--draft");
+
+        (int code, string stdout, string stderr) = await RunProcessWithErrorAsync("gh", root, args.ToArray(), ct);
+        if (code != 0)
+        {
+            string err = (string.IsNullOrWhiteSpace(stderr) ? stdout : stderr).Trim();
+            return new PullRequestInfoDto(false, null, null, null, null, [], err);
+        }
+
+        PullRequestInfoDto info = await GetPullRequestStatusAsync(root, ct);
+        if (info.Exists) return info;
+
+        string? createdUrl = stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Select(l => l.Trim())
+            .LastOrDefault(l => l.StartsWith("http", StringComparison.OrdinalIgnoreCase));
+        return new PullRequestInfoDto(true, null, request.Title.Trim(), createdUrl, "OPEN", []);
     }
 
     public async Task<string> GetUnifiedDiffSummaryAsync(string cwd, int maxChars = 24000, CancellationToken ct = default)
@@ -359,13 +552,16 @@ public sealed class WorkspaceFileGitService(AppConfig config)
         return (code, stdout);
     }
 
-    private static async Task<(int ExitCode, string Stdout, string Stderr)> RunGitWithErrorAsync(string cwd, string[] args, CancellationToken ct)
+    private static Task<(int ExitCode, string Stdout, string Stderr)> RunGitWithErrorAsync(string cwd, string[] args, CancellationToken ct)
+        => RunProcessWithErrorAsync("git", cwd, args, ct);
+
+    private static async Task<(int ExitCode, string Stdout, string Stderr)> RunProcessWithErrorAsync(string fileName, string cwd, string[] args, CancellationToken ct)
     {
         try
         {
             ProcessStartInfo psi = new ProcessStartInfo
             {
-                FileName = "git",
+                FileName = fileName,
                 WorkingDirectory = cwd,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
@@ -377,7 +573,7 @@ public sealed class WorkspaceFileGitService(AppConfig config)
             foreach (string arg in args) psi.ArgumentList.Add(arg);
 
             using Process? p = Process.Start(psi);
-            if (p is null) return (-1, "", "Failed to start git.");
+            if (p is null) return (-1, "", $"Failed to start {fileName}.");
             Task<string> outTask = p.StandardOutput.ReadToEndAsync(ct);
             Task<string> errTask = p.StandardError.ReadToEndAsync(ct);
             await p.WaitForExitAsync(ct);

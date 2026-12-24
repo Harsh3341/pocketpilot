@@ -375,6 +375,40 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
     public Task<GitStatusDto> GetGitCommitChangesAsync(string cwd, string commitSha, CancellationToken ct = default)
         => _fileGit.GetGitCommitChangesAsync(cwd, commitSha, ct);
 
+    public async Task<GitStatusDto> StageGitFilesAsync(string cwd, IReadOnlyList<string>? paths = null, CancellationToken ct = default)
+    {
+        GitStatusDto status = await _fileGit.StageFilesAsync(cwd, paths, ct);
+        _eventBus.Publish(new GitStatusChangedEvent(_config.ResolveProjectPath(cwd), status, DateTimeOffset.UtcNow));
+        return status;
+    }
+
+    public async Task<GitStatusDto> UnstageGitFilesAsync(string cwd, IReadOnlyList<string>? paths = null, CancellationToken ct = default)
+    {
+        GitStatusDto status = await _fileGit.UnstageFilesAsync(cwd, paths, ct);
+        _eventBus.Publish(new GitStatusChangedEvent(_config.ResolveProjectPath(cwd), status, DateTimeOffset.UtcNow));
+        return status;
+    }
+
+    public async Task<GitCommitResultDto> CommitGitAsync(string cwd, string message, bool stageAll = false, CancellationToken ct = default)
+    {
+        GitCommitResultDto result = await _fileGit.CommitAsync(cwd, message, stageAll, ct);
+        if (result.Ok)
+        {
+            GitStatusDto status = await _fileGit.GetGitStatusAsync(cwd, ct);
+            _eventBus.Publish(new GitStatusChangedEvent(_config.ResolveProjectPath(cwd), status, DateTimeOffset.UtcNow));
+        }
+        return result;
+    }
+
+    public Task<GitPushResultDto> PushGitAsync(string cwd, bool setUpstream = true, CancellationToken ct = default)
+        => _fileGit.PushAsync(cwd, setUpstream, ct);
+
+    public Task<PullRequestInfoDto> CreatePullRequestAsync(CreatePrRequest request, CancellationToken ct = default)
+        => _fileGit.CreatePullRequestAsync(request, ct);
+
+    public Task<PullRequestInfoDto> GetPullRequestStatusAsync(string cwd, CancellationToken ct = default)
+        => _fileGit.GetPullRequestStatusAsync(cwd, ct);
+
     public Task<IReadOnlyList<GitWorktreeDto>> ListWorktreesAsync(string repoPath, CancellationToken ct = default)
         => _fileGit.ListWorktreesAsync(repoPath, ct);
 

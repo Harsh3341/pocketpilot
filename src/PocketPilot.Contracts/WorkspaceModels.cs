@@ -14,7 +14,39 @@ public sealed record GitFileChangeDto(
     string Path,
     string Status,
     int Additions,
-    int Deletions);
+    int Deletions,
+    bool IsStaged = false);
+
+public sealed record GitCommitResultDto(
+    bool Ok,
+    string? CommitSha,
+    string Message);
+
+public sealed record GitPushResultDto(
+    bool Ok,
+    string Message);
+
+public sealed record CreatePrRequest(
+    string Cwd,
+    string Title,
+    string? Body = null,
+    string? BaseBranch = null,
+    bool Draft = false);
+
+public sealed record PullRequestCheckDto(
+    string Name,
+    string Status,
+    string? Conclusion,
+    string? DetailsUrl);
+
+public sealed record PullRequestInfoDto(
+    bool Exists,
+    int? Number,
+    string? Title,
+    string? Url,
+    string? State,
+    IReadOnlyList<PullRequestCheckDto> Checks,
+    string? Error = null);
 
 public sealed record GitStatusDto(
     bool IsGitRepo,

@@ -142,6 +142,35 @@ export interface GitFileChangeDto {
   status: string;
   additions: number;
   deletions: number;
+  isStaged?: boolean;
+}
+
+export interface GitCommitResultDto {
+  ok: boolean;
+  commitSha?: string | null;
+  message: string;
+}
+
+export interface GitPushResultDto {
+  ok: boolean;
+  message: string;
+}
+
+export interface PullRequestCheckDto {
+  name: string;
+  status: string;
+  conclusion?: string | null;
+  detailsUrl?: string | null;
+}
+
+export interface PullRequestInfoDto {
+  exists: boolean;
+  number?: number | null;
+  title?: string | null;
+  url?: string | null;
+  state?: string | null;
+  checks: PullRequestCheckDto[];
+  error?: string | null;
 }
 
 export interface GitStatusDto {

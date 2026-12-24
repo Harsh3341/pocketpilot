@@ -348,6 +348,57 @@ public sealed class RuntimeIpcServer(PocketPilotRuntime runtime, string endpoint
             case IpcJson.GitCommitChanges:
                 return await runtime.GetGitCommitChangesAsync(RequireString(p, "cwd"), RequireString(p, "commitSha"), ct);
 
+            case IpcJson.GitStage:
+            {
+                string cwd = RequireString(p, "cwd");
+                List<string>? paths = p.ValueKind == JsonValueKind.Object &&
+                    p.TryGetProperty("paths", out JsonElement pe) &&
+                    pe.ValueKind == JsonValueKind.Array
+                    ? pe.Deserialize<List<string>>(IpcJson.Options)
+                    : null;
+                return await runtime.StageGitFilesAsync(cwd, paths, ct);
+            }
+
+            case IpcJson.GitUnstage:
+            {
+                string cwd = RequireString(p, "cwd");
+                List<string>? paths = p.ValueKind == JsonValueKind.Object &&
+                    p.TryGetProperty("paths", out JsonElement pe) &&
+                    pe.ValueKind == JsonValueKind.Array
+                    ? pe.Deserialize<List<string>>(IpcJson.Options)
+                    : null;
+                return await runtime.UnstageGitFilesAsync(cwd, paths, ct);
+            }
+
+            case IpcJson.GitCommit:
+            {
+                string cwd = RequireString(p, "cwd");
+                string message = RequireString(p, "message");
+                bool stageAll = p.ValueKind == JsonValueKind.Object &&
+                                p.TryGetProperty("stageAll", out JsonElement sa) &&
+                                sa.ValueKind == JsonValueKind.True;
+                return await runtime.CommitGitAsync(cwd, message, stageAll, ct);
+            }
+
+            case IpcJson.GitPush:
+            {
+                string cwd = RequireString(p, "cwd");
+                bool setUpstream = !(p.ValueKind == JsonValueKind.Object &&
+                                     p.TryGetProperty("setUpstream", out JsonElement su) &&
+                                     su.ValueKind == JsonValueKind.False);
+                return await runtime.PushGitAsync(cwd, setUpstream, ct);
+            }
+
+            case IpcJson.GitPrCreate:
+            {
+                CreatePrRequest req = p.Deserialize<CreatePrRequest>(IpcJson.Options)
+                    ?? throw new InvalidOperationException("Invalid create PR request.");
+                return await runtime.CreatePullRequestAsync(req, ct);
+            }
+
+            case IpcJson.GitPrStatus:
+                return await runtime.GetPullRequestStatusAsync(RequireString(p, "cwd"), ct);
+
             case IpcJson.WorktreesList:
                 return await runtime.ListWorktreesAsync(RequireString(p, "repoPath"), ct);
 

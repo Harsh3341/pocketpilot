@@ -132,6 +132,24 @@ public sealed class RuntimeIpcClient(string endpoint) : IRuntimeClient, IAsyncDi
     public Task<IReadOnlyList<GitCommitSummaryDto>> ListGitCommitsAsync(string cwd, int limit = 25, CancellationToken ct = default)
         => CallAsync<IReadOnlyList<GitCommitSummaryDto>>(IpcJson.GitCommits, new { cwd, limit }, ct);
 
+    public Task<GitStatusDto> StageGitFilesAsync(string cwd, IReadOnlyList<string>? paths = null, CancellationToken ct = default)
+        => CallAsync<GitStatusDto>(IpcJson.GitStage, new { cwd, paths }, ct);
+
+    public Task<GitStatusDto> UnstageGitFilesAsync(string cwd, IReadOnlyList<string>? paths = null, CancellationToken ct = default)
+        => CallAsync<GitStatusDto>(IpcJson.GitUnstage, new { cwd, paths }, ct);
+
+    public Task<GitCommitResultDto> CommitGitAsync(string cwd, string message, bool stageAll = false, CancellationToken ct = default)
+        => CallAsync<GitCommitResultDto>(IpcJson.GitCommit, new { cwd, message, stageAll }, ct);
+
+    public Task<GitPushResultDto> PushGitAsync(string cwd, bool setUpstream = true, CancellationToken ct = default)
+        => CallAsync<GitPushResultDto>(IpcJson.GitPush, new { cwd, setUpstream }, ct);
+
+    public Task<PullRequestInfoDto> CreatePullRequestAsync(CreatePrRequest request, CancellationToken ct = default)
+        => CallAsync<PullRequestInfoDto>(IpcJson.GitPrCreate, request, ct);
+
+    public Task<PullRequestInfoDto> GetPullRequestStatusAsync(string cwd, CancellationToken ct = default)
+        => CallAsync<PullRequestInfoDto>(IpcJson.GitPrStatus, new { cwd }, ct);
+
     public Task<IReadOnlyList<GitWorktreeDto>> ListWorktreesAsync(string repoPath, CancellationToken ct = default)
         => CallAsync<IReadOnlyList<GitWorktreeDto>>(IpcJson.WorktreesList, new { repoPath }, ct);
 
