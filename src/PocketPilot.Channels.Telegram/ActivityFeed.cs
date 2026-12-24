@@ -1,11 +1,9 @@
 using System.Text;
+using PocketPilot.Core;
 
-namespace PocketPilot.Telegram;
+namespace PocketPilot.Channels.Telegram;
 
-/// <summary>
-/// One rolling "terminal activity" message per turn. It is edited at a slow,
-/// fixed cadence and keeps only the tail so it never exceeds Telegram's limit.
-/// </summary>
+/// <summary>One rolling terminal activity message per turn.</summary>
 public sealed class ActivityFeed(TelegramClient telegram, string chatId)
 {
     private const int MaxLength = 3600;
@@ -19,7 +17,6 @@ public sealed class ActivityFeed(TelegramClient telegram, string chatId)
     private bool _finished;
     private Task? _pump;
 
-    /// <summary>Appends one activity line.</summary>
     public void Add(string line)
     {
         if (string.IsNullOrWhiteSpace(line)) return;
@@ -32,7 +29,6 @@ public sealed class ActivityFeed(TelegramClient telegram, string chatId)
         StartPump();
     }
 
-    /// <summary>Shows the tail of currently running command output.</summary>
     public void SetLiveOutput(string text)
     {
         lock (_lock)
@@ -45,7 +41,6 @@ public sealed class ActivityFeed(TelegramClient telegram, string chatId)
         StartPump();
     }
 
-    /// <summary>Removes live command output when the command ends.</summary>
     public void ClearLiveOutput()
     {
         lock (_lock)
@@ -56,7 +51,6 @@ public sealed class ActivityFeed(TelegramClient telegram, string chatId)
         }
     }
 
-    /// <summary>Flushes the final activity view.</summary>
     public async Task FinishAsync()
     {
         lock (_lock) _finished = true;
@@ -77,7 +71,6 @@ public sealed class ActivityFeed(TelegramClient telegram, string chatId)
         if (final is not null) await FlushAsync(final);
     }
 
-    /// <summary>Starts the background edit loop once.</summary>
     private void StartPump()
     {
         lock (_lock)
@@ -87,7 +80,6 @@ public sealed class ActivityFeed(TelegramClient telegram, string chatId)
         }
     }
 
-    /// <summary>Periodically edits the activity message.</summary>
     private async Task PumpAsync()
     {
         while (true)
@@ -109,7 +101,6 @@ public sealed class ActivityFeed(TelegramClient telegram, string chatId)
         }
     }
 
-    /// <summary>Builds the bounded activity text.</summary>
     private string Render()
     {
         string body = _log.ToString();
@@ -126,7 +117,6 @@ public sealed class ActivityFeed(TelegramClient telegram, string chatId)
         return "Activity\n" + body.TrimEnd();
     }
 
-    /// <summary>Sends or edits the activity message.</summary>
     private async Task FlushAsync(string text)
     {
         if (text.Length == 0) return;
@@ -148,7 +138,6 @@ public sealed class ActivityFeed(TelegramClient telegram, string chatId)
         }
     }
 
-    /// <summary>Returns the end of a string without splitting a surrogate pair.</summary>
     private static string Tail(string text, int max)
     {
         if (text.Length <= max) return text;

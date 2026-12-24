@@ -1,22 +1,15 @@
-namespace PocketPilot.Telegram;
+using PocketPilot.Contracts;
+using PocketPilot.Core;
+
+namespace PocketPilot.Channels.Telegram;
 
 /// <summary>An image waiting to be downloaded from Telegram.</summary>
 public sealed record ImageSource(string FileId, string FileName, string MediaType, long? DeclaredSize);
 
-/// <summary>A downloaded image stored on disk for one turn.</summary>
-public sealed record ImageAttachment(string Path, string MediaType, string FileName, long Size)
-{
-    /// <summary>Human-readable size like "1.2 MB".</summary>
-    public string SizeLabel => ImageInput.FormatSize(Size);
-}
-
 /// <summary>Resolves, downloads and cleans up image attachments from Telegram messages.</summary>
 public static class ImageInput
 {
-    /// <summary>Largest image accepted from Telegram.</summary>
     public const long MaxImageBytes = 10 * 1024 * 1024;
-
-    /// <summary>Prompt used when an image arrives without a caption.</summary>
     public const string DefaultPrompt = "Look at this image.";
 
     private static readonly Dictionary<string, string> SupportedMime =
@@ -29,10 +22,6 @@ public static class ImageInput
             ["image/webp"] = ".webp",
         };
 
-    /// <summary>
-    /// Finds an image in a message. Returns a source, an error to show the user,
-    /// or neither when the message has no image attachment.
-    /// </summary>
     public static (ImageSource? Source, string? Error) Describe(TelegramMessage message)
     {
         TelegramPhotoSize? photo = PickLargestPhoto(message.Photo);
@@ -59,8 +48,7 @@ public static class ImageInput
         return (new ImageSource(document.FileId, name, mime, document.FileSize), null);
     }
 
-    /// <summary>Downloads the image into the data directory and returns its local path.</summary>
-    public static async Task<ImageAttachment> DownloadAsync(
+    public static async Task<AttachmentDto> DownloadAsync(
         TelegramClient telegram, ImageSource source, string dataDir, CancellationToken ct = default)
     {
         string directory = Path.Combine(dataDir, "attachments");
@@ -80,7 +68,7 @@ public static class ImageInput
             }
             long size = new FileInfo(path).Length;
             if (size == 0) throw new TelegramException("The downloaded image was empty.");
-            return new ImageAttachment(path, source.MediaType, source.FileName, size);
+            return new AttachmentDto(path, source.MediaType, source.FileName, size);
         }
         catch
         {
@@ -89,21 +77,6 @@ public static class ImageInput
         }
     }
 
-    /// <summary>Deletes a downloaded image after its turn finishes.</summary>
-    public static void Cleanup(ImageAttachment? attachment)
-    {
-        if (attachment is not null) TryDelete(attachment.Path);
-    }
-
-    /// <summary>Formats a byte count for messages and activity lines.</summary>
-    public static string FormatSize(long bytes)
-    {
-        if (bytes < 1024) return $"{bytes} B";
-        if (bytes < 1024 * 1024) return $"{bytes / 1024.0:0.#} KB";
-        return $"{bytes / (1024.0 * 1024.0):0.#} MB";
-    }
-
-    /// <summary>Picks the highest-resolution photo size in a message.</summary>
     private static TelegramPhotoSize? PickLargestPhoto(IReadOnlyList<TelegramPhotoSize>? sizes)
     {
         if (sizes is null || sizes.Count == 0) return null;

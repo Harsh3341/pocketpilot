@@ -22,3 +22,6 @@ jobs:
 
       - name: Build
         run: dotnet build PocketPilot.sln -c Release
+
+      - name: Test
+        run: dotnet test PocketPilot.sln -c Release --no-build

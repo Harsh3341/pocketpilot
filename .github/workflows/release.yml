@@ -38,7 +38,7 @@ jobs:
 
       - name: Publish
         run: >-
-          dotnet publish PocketPilot.csproj
+          dotnet publish src/PocketPilot.Cli/PocketPilot.Cli.csproj
           -c Release
           -r ${{ matrix.rid }}
           --self-contained true

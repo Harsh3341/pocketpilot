@@ -1,19 +1,14 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using PocketPilot.Core;
+using PocketPilot.Runtime.Handoff;
 
-namespace PocketPilot.Handoff;
+namespace PocketPilot.Cli;
 
-/// <summary>Data sent by the PC shim when a PC session moves to Telegram.</summary>
-public sealed record HandoffRequest(string SessionId, string Cwd, int Pid, string? Engine = null);
-
-/// <summary>Outcome of a handoff request.</summary>
-public sealed record HandoffResult(bool Ok, string Message);
-
-/// <summary>CLI shim run from a PC session to hand it over to Telegram.</summary>
+/// <summary>CLI shim run from a PC session to hand it over to the PocketPilot runtime.</summary>
 public static class HandoffCommand
 {
-    /// <summary>Notifies the local bot and closes the PC agent process.</summary>
     public static async Task<int> RunAsync(string[] args)
     {
         int port = ParsePort(args);
@@ -37,7 +32,7 @@ public static class HandoffCommand
             return 1;
         }
 
-        JsonObject payload = new JsonObject
+        JsonObject payload = new()
         {
             ["sessionId"] = sessionId,
             ["cwd"] = cwd,
@@ -47,8 +42,8 @@ public static class HandoffCommand
 
         try
         {
-            using HttpClient http = new HttpClient { Timeout = TimeSpan.FromSeconds(60) };
-            using StringContent content = new StringContent(payload.ToJsonString(), Encoding.UTF8, "application/json");
+            using HttpClient http = new() { Timeout = TimeSpan.FromSeconds(60) };
+            using StringContent content = new(payload.ToJsonString(), Encoding.UTF8, "application/json");
             using HttpResponseMessage response = await http.PostAsync($"http://127.0.0.1:{port}/handoff", content);
             string raw = await response.Content.ReadAsStringAsync();
             string message = ParseMessage(raw);
@@ -59,9 +54,7 @@ public static class HandoffCommand
                 return 1;
             }
 
-            // Print first so the output is visible even if closing the agent breaks the pipe.
-            // The bot closes the PC agent process before replying, so nothing else is needed here.
-            try { Console.WriteLine(message.Length > 0 ? message : "Handed off to Telegram."); }
+            try { Console.WriteLine(message.Length > 0 ? message : "Handed off to PocketPilot."); }
             catch (Exception ex) { Log.Debug($"handoff print failed: {ex.Message}"); }
             return 0;
         }
@@ -72,7 +65,6 @@ public static class HandoffCommand
         }
     }
 
-    /// <summary>Checks for --engine codex or --codex.</summary>
     private static bool IsCodex(string[] args)
     {
         for (int i = 0; i < args.Length; i++)
@@ -85,7 +77,6 @@ public static class HandoffCommand
         return false;
     }
 
-    /// <summary>Reads --cwd, else the current directory.</summary>
     private static string ResolveCwd(string[] args)
     {
         for (int i = 0; i < args.Length - 1; i++)
@@ -96,7 +87,6 @@ public static class HandoffCommand
         return Environment.CurrentDirectory;
     }
 
-    /// <summary>Reads --session, or CODEX_THREAD_ID / CODEX_SESSION_ID for Codex.</summary>
     private static string ResolveCodexSessionId(string[] args, string cwd)
     {
         string? arg = ArgValue(args, "--session");
@@ -109,13 +99,11 @@ public static class HandoffCommand
         return ResolveNewestCodexSession(cwd);
     }
 
-    /// <summary>Finds the newest Codex rollout file for the project folder.</summary>
     private static string ResolveNewestCodexSession(string cwd)
     {
         try
         {
-            string root = CodexHome();
-            string sessions = Path.Combine(root, "sessions");
+            string sessions = Path.Combine(CodexSkill.CodexHome(), "sessions");
             if (!Directory.Exists(sessions)) return "";
 
             FileInfo? newest = Directory.EnumerateFiles(sessions, "rollout-*.jsonl", SearchOption.AllDirectories)
@@ -125,7 +113,6 @@ public static class HandoffCommand
                 .FirstOrDefault(f => RolloutMatchesCwd(f.FullName, cwd));
             if (newest is null) return "";
 
-            // rollout-2026-12-17T19-14-03-<uuid>.jsonl
             string name = Path.GetFileNameWithoutExtension(newest.Name);
             string[] parts = name.Split('-');
             if (parts.Length < 8) return "";
@@ -138,7 +125,6 @@ public static class HandoffCommand
         }
     }
 
-    /// <summary>Checks whether a rollout file belongs to the given project directory.</summary>
     private static bool RolloutMatchesCwd(string path, string cwd)
     {
         try
@@ -153,17 +139,14 @@ public static class HandoffCommand
                 ? c.GetString()
                 : null;
             if (string.IsNullOrWhiteSpace(fileCwd)) return false;
-            return string.Equals(Path.GetFullPath(fileCwd).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+            return string.Equals(
+                Path.GetFullPath(fileCwd).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
                 Path.GetFullPath(cwd).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
                 OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
         }
-        catch (Exception)
-        {
-            return false;
-        }
+        catch { return false; }
     }
 
-    /// <summary>Reads --pid, then the ancestor codex process, then the newest codex process.</summary>
     private static int ResolveCodexPid(string[] args)
     {
         if (int.TryParse(ArgValue(args, "--pid"), out int argPid) && argPid > 0) return argPid;
@@ -189,7 +172,6 @@ public static class HandoffCommand
         }
     }
 
-    /// <summary>Reads a named argument value.</summary>
     private static string? ArgValue(string[] args, string name)
     {
         for (int i = 0; i < args.Length - 1; i++)
@@ -199,10 +181,6 @@ public static class HandoffCommand
         return null;
     }
 
-    /// <summary>Returns the Codex home directory.</summary>
-    private static string CodexHome() => CodexSkill.CodexHome();
-
-    /// <summary>Reads --port or APPROVAL_PORT.</summary>
     private static int ParsePort(string[] args)
     {
         for (int i = 0; i < args.Length - 1; i++)
@@ -215,7 +193,6 @@ public static class HandoffCommand
             : 8787;
     }
 
-    /// <summary>Reads the session id from the Claude environment or the newest transcript.</summary>
     private static string ResolveSessionId()
     {
         string? env = Environment.GetEnvironmentVariable("CLAUDE_CODE_SESSION_ID");
@@ -239,7 +216,6 @@ public static class HandoffCommand
         }
     }
 
-    /// <summary>Reads CLAUDE_PID, the ancestor Claude process, or the most recently started Claude process.</summary>
     private static int ResolveClaudePid()
     {
         if (int.TryParse(Environment.GetEnvironmentVariable("CLAUDE_PID"), out int envPid) && envPid > 0)
@@ -253,7 +229,7 @@ public static class HandoffCommand
             int self = Environment.ProcessId;
             System.Diagnostics.Process? newest = System.Diagnostics.Process.GetProcessesByName("claude")
                 .Where(p => p.Id != self)
-                .OrderByDescending(p => SafeStartTime(p))
+                .OrderByDescending(SafeStartTime)
                 .FirstOrDefault();
             return newest?.Id ?? 0;
         }
@@ -264,14 +240,12 @@ public static class HandoffCommand
         }
     }
 
-    /// <summary>Returns a process start time or DateTime.MinValue.</summary>
     private static DateTime SafeStartTime(System.Diagnostics.Process process)
     {
         try { return process.StartTime; }
         catch { return DateTime.MinValue; }
     }
 
-    /// <summary>Extracts the message field from a response body.</summary>
     private static string ParseMessage(string raw)
     {
         try
@@ -280,11 +254,10 @@ public static class HandoffCommand
             if (doc.RootElement.TryGetProperty("message", out JsonElement m) && m.ValueKind == JsonValueKind.String)
                 return m.GetString() ?? "";
         }
-        catch (JsonException) { /* not json */ }
+        catch (JsonException) { }
         return raw.Trim();
     }
 
-    /// <summary>Returns the Claude projects directory.</summary>
     private static string ClaudeProjectsRoot()
     {
         string? configDir = Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR");
@@ -293,7 +266,6 @@ public static class HandoffCommand
         return Path.Combine(configDir, "projects");
     }
 
-    /// <summary>Encodes a working directory the way Claude Code names its project folders.</summary>
     private static string EncodeProjectPath(string cwd)
         => new string(cwd.Select(c => char.IsLetterOrDigit(c) ? c : '-').ToArray());
 }

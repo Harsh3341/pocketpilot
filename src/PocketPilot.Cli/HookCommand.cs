@@ -1,13 +1,13 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using PocketPilot.Core;
 
-namespace PocketPilot.Approvals;
+namespace PocketPilot.Cli;
 
-/// <summary>Hook shim that asks the local bridge for a decision.</summary>
+/// <summary>Hook shim that asks the local PocketPilot bridge for a permission decision.</summary>
 public static class HookCommand
 {
-    /// <summary>Reads hook input, waits for the phone, and prints the hook result.</summary>
     public static async Task<int> RunAsync()
     {
         try
@@ -31,7 +31,7 @@ public static class HookCommand
                 return await AnswerQuestionsAsync(cwd, questionSessionId, toolInput);
             }
 
-            JsonObject payload = new JsonObject
+            JsonObject payload = new()
             {
                 ["source"] = "claude",
                 ["cwd"] = cwd,
@@ -42,8 +42,8 @@ public static class HookCommand
 
             int port = int.TryParse(Environment.GetEnvironmentVariable("APPROVAL_PORT"), out int p) ? p : 8787;
             int timeoutSec = int.TryParse(Environment.GetEnvironmentVariable("APPROVAL_TIMEOUT_SEC"), out int ts) ? ts : 1800;
-            using HttpClient http = new HttpClient { Timeout = TimeSpan.FromSeconds(timeoutSec + 120) };
-            using StringContent content = new StringContent(payload.ToJsonString(), Encoding.UTF8, "application/json");
+            using HttpClient http = new() { Timeout = TimeSpan.FromSeconds(timeoutSec + 120) };
+            using StringContent content = new(payload.ToJsonString(), Encoding.UTF8, "application/json");
             using HttpResponseMessage response = await http.PostAsync($"http://127.0.0.1:{port}/approval", content);
             if (!response.IsSuccessStatusCode) return 0;
 
@@ -56,7 +56,7 @@ public static class HookCommand
             }
             else if (decision is "deny")
             {
-                Console.WriteLine("{\"hookSpecificOutput\":{\"hookEventName\":\"PermissionRequest\",\"decision\":{\"behavior\":\"deny\",\"message\":\"Denied from Telegram\"}}}");
+                Console.WriteLine("{\"hookSpecificOutput\":{\"hookEventName\":\"PermissionRequest\",\"decision\":{\"behavior\":\"deny\",\"message\":\"Denied in PocketPilot\"}}}");
             }
         }
         catch (Exception ex)
@@ -64,14 +64,12 @@ public static class HookCommand
             Log.Debug($"hook failed: {ex.Message}");
         }
 
-        // No output means the normal permission flow continues. In print mode that denies the call.
         return 0;
     }
 
-    /// <summary>Sends structured questions to the bridge and prints the selected answers.</summary>
     private static async Task<int> AnswerQuestionsAsync(string cwd, string? sessionId, JsonElement toolInput)
     {
-        JsonObject payload = new JsonObject
+        JsonObject payload = new()
         {
             ["source"] = "claude",
             ["cwd"] = cwd,
@@ -82,8 +80,8 @@ public static class HookCommand
 
         int port = int.TryParse(Environment.GetEnvironmentVariable("APPROVAL_PORT"), out int p) ? p : 8787;
         int timeoutSec = int.TryParse(Environment.GetEnvironmentVariable("APPROVAL_TIMEOUT_SEC"), out int ts) ? ts : 1800;
-        using HttpClient http = new HttpClient { Timeout = TimeSpan.FromSeconds(timeoutSec + 120) };
-        using StringContent content = new StringContent(payload.ToJsonString(), Encoding.UTF8, "application/json");
+        using HttpClient http = new() { Timeout = TimeSpan.FromSeconds(timeoutSec + 120) };
+        using StringContent content = new(payload.ToJsonString(), Encoding.UTF8, "application/json");
         using HttpResponseMessage response = await http.PostAsync($"http://127.0.0.1:{port}/approval", content);
         if (!response.IsSuccessStatusCode) return 0;
 
@@ -94,7 +92,7 @@ public static class HookCommand
         if (behavior == "answer" && root.TryGetProperty("answers", out JsonElement answers) &&
             answers.ValueKind == JsonValueKind.Array)
         {
-            JsonObject answerMap = new JsonObject();
+            JsonObject answerMap = new();
             foreach (JsonElement pair in answers.EnumerateArray())
             {
                 if (pair.ValueKind != JsonValueKind.Object) continue;
@@ -104,13 +102,13 @@ public static class HookCommand
                     answerMap[question] = answer;
             }
 
-            JsonObject updatedInput = new JsonObject
+            JsonObject updatedInput = new()
             {
                 ["questions"] = JsonNode.Parse(toolInput.GetRawText())?["questions"]?.DeepClone(),
                 ["answers"] = answerMap,
             };
 
-            JsonObject output = new JsonObject
+            JsonObject output = new()
             {
                 ["hookSpecificOutput"] = new JsonObject
                 {
@@ -127,9 +125,9 @@ public static class HookCommand
         }
 
         string message = behavior == "deny" && root.TryGetProperty("message", out JsonElement m)
-            ? m.GetString() ?? "Question was not answered in Telegram."
-            : "Question was not answered in Telegram. Ask in plain text or continue with your best judgment.";
-        JsonObject denied = new JsonObject
+            ? m.GetString() ?? "Question was not answered."
+            : "Question was not answered. Ask in plain text or continue with your best judgment.";
+        JsonObject denied = new()
         {
             ["hookSpecificOutput"] = new JsonObject
             {

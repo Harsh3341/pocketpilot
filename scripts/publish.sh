@@ -15,7 +15,7 @@ case "$(uname -m)" in
 esac
 
 rid="$os-$arch"
-dotnet publish PocketPilot.csproj \
+dotnet publish src/PocketPilot.Cli/PocketPilot.Cli.csproj \
   -c Release \
   -r "$rid" \
   --self-contained true \

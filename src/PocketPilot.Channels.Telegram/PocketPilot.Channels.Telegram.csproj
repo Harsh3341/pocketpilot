@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>PocketPilot.Channels.Telegram</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\PocketPilot.Runtime\PocketPilot.Runtime.csproj" />
+  </ItemGroup>
+</Project>

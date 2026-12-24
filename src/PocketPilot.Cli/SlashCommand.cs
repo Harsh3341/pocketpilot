@@ -1,6 +1,6 @@
-using PocketPilot.Claude;
+using PocketPilot.Core;
 
-namespace PocketPilot.Handoff;
+namespace PocketPilot.Cli;
 
 /// <summary>Installs the /to-telegram Claude Code slash command.</summary>
 public static class SlashCommand
@@ -8,7 +8,6 @@ public static class SlashCommand
     private const string Marker = "<!-- pocketpilot:handoff -->";
     private const string FileName = "to-telegram.md";
 
-    /// <summary>Returns the path of the installed slash command file.</summary>
     public static string PathFor()
     {
         string? configDir = Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR");
@@ -17,7 +16,6 @@ public static class SlashCommand
         return Path.Combine(configDir, "commands", FileName);
     }
 
-    /// <summary>Writes the slash command if missing or owned by PocketPilot. Returns the path when written.</summary>
     public static string? EnsureInstalled(AppConfig config)
     {
         string path = PathFor();
@@ -34,7 +32,7 @@ public static class SlashCommand
             }
 
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            string self = ClaudeSettings.BuildSelfCommand("handoff", "--port", config.ApprovalPort.ToString());
+            string self = SelfCommand.Build("handoff", "--port", config.ApprovalPort.ToString());
             string content =
                 "---\n" +
                 "description: Move this Claude session to Telegram and exit\n" +

@@ -2,8 +2,9 @@ using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using PocketPilot.Core;
 
-namespace PocketPilot.Telegram;
+namespace PocketPilot.Channels.Telegram;
 
 /// <summary>Error returned by the Telegram Bot API.</summary>
 public sealed class TelegramException(string message, int? code = null) : Exception(message)
@@ -11,18 +12,14 @@ public sealed class TelegramException(string message, int? code = null) : Except
     public int? Code { get; } = code;
 }
 
-/// <summary>Telegram user information.</summary>
 public sealed record TelegramUser(
     [property: JsonPropertyName("id")] long Id,
     [property: JsonPropertyName("username")] string? Username);
 
-/// <summary>Telegram chat information.</summary>
 public sealed record TelegramChat(
     [property: JsonPropertyName("id")] long Id,
     [property: JsonPropertyName("type")] string? Type);
 
-/// <summary>Telegram message information.</summary>
-/// <summary>One size of a Telegram photo or an attached document.</summary>
 public sealed record TelegramPhotoSize(
     [property: JsonPropertyName("file_id")] string FileId,
     [property: JsonPropertyName("file_size")] long? FileSize,
@@ -44,7 +41,6 @@ public sealed record TelegramMessage(
     [property: JsonPropertyName("photo")] IReadOnlyList<TelegramPhotoSize>? Photo = null,
     [property: JsonPropertyName("document")] TelegramDocument? Document = null);
 
-/// <summary>A downloaded Telegram file.</summary>
 public sealed record TelegramFile(string FilePath, long FileSize);
 
 public sealed class TelegramCallbackQuery
@@ -62,7 +58,6 @@ public sealed class TelegramUpdate
     [JsonPropertyName("callback_query")] public TelegramCallbackQuery? CallbackQuery { get; set; }
 }
 
-/// <summary>Result of sending a Telegram message.</summary>
 public sealed record TelegramSentMessage(
     [property: JsonPropertyName("message_id")] long MessageId);
 
@@ -88,7 +83,6 @@ public sealed class TelegramClient
         _http = http ?? new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
     }
 
-    /// <summary>Returns the bot account and retries transient failures.</summary>
     public async Task<TelegramUser> GetMeAsync(CancellationToken ct = default)
     {
         for (int attempt = 0; ; attempt++)
@@ -105,7 +99,6 @@ public sealed class TelegramClient
         }
     }
 
-    /// <summary>Removes any webhook so long polling can receive updates.</summary>
     public async Task DeleteWebhookAsync(CancellationToken ct = default)
     {
         for (int attempt = 0; ; attempt++)
@@ -123,7 +116,6 @@ public sealed class TelegramClient
         }
     }
 
-    /// <summary>Long-polls for new messages and callback queries.</summary>
     public async Task<IReadOnlyList<TelegramUpdate>> GetUpdatesAsync(
         long offset, int timeoutSec, CancellationToken ct = default)
     {
@@ -139,7 +131,6 @@ public sealed class TelegramClient
         return result.Deserialize<List<TelegramUpdate>>(JsonOpts) ?? [];
     }
 
-    /// <summary>Sends a text message to a chat.</summary>
     public async Task<TelegramSentMessage> SendMessageAsync(
         string chatId,
         string text,
@@ -148,7 +139,7 @@ public sealed class TelegramClient
         CancellationToken ct = default)
     {
         await ThrottleAsync(chatId, ct);
-        Dictionary<string, object?> payload = new Dictionary<string, object?>
+        Dictionary<string, object?> payload = new()
         {
             ["chat_id"] = chatId,
             ["text"] = text,
@@ -159,7 +150,6 @@ public sealed class TelegramClient
         return await CallAsync<TelegramSentMessage>("sendMessage", payload, ct, TimeSpan.FromSeconds(20));
     }
 
-    /// <summary>Edits an existing message text or keyboard.</summary>
     public async Task EditMessageTextAsync(
         string chatId,
         long messageId,
@@ -169,7 +159,7 @@ public sealed class TelegramClient
         CancellationToken ct = default)
     {
         await ThrottleAsync(chatId, ct);
-        Dictionary<string, object?> payload = new Dictionary<string, object?>
+        Dictionary<string, object?> payload = new()
         {
             ["chat_id"] = chatId,
             ["message_id"] = messageId,
@@ -184,11 +174,9 @@ public sealed class TelegramClient
         }
         catch (TelegramException ex) when (ex.Message.Contains("message is not modified", StringComparison.OrdinalIgnoreCase))
         {
-            // Repeated flush with identical text: nothing to do.
         }
     }
 
-    /// <summary>Acknowledges a button press.</summary>
     public async Task AnswerCallbackQueryAsync(
         string callbackQueryId, string? text = null, CancellationToken ct = default)
     {
@@ -200,13 +188,9 @@ public sealed class TelegramClient
                 ct,
                 TimeSpan.FromSeconds(10));
         }
-        catch (TelegramException)
-        {
-            // The callback may be too old to answer; the decision itself was already applied.
-        }
+        catch (TelegramException) { }
     }
 
-    /// <summary>Resolves the server-side path and size of a file by id.</summary>
     public async Task<TelegramFile> GetFileAsync(string fileId, CancellationToken ct = default)
     {
         JsonElement result = await CallAsync<JsonElement>("getFile", new { file_id = fileId }, ct, TimeSpan.FromSeconds(20));
@@ -217,7 +201,6 @@ public sealed class TelegramClient
         return new TelegramFile(path, size);
     }
 
-    /// <summary>Downloads a Telegram file to a stream, failing if it exceeds the size limit.</summary>
     public async Task DownloadFileAsync(string filePath, Stream destination, long maxBytes, CancellationToken ct = default)
     {
         using CancellationTokenSource timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -245,7 +228,6 @@ public sealed class TelegramClient
         }
     }
 
-    /// <summary>Spaces message sends and edits for one chat.</summary>
     private async Task ThrottleAsync(string chatId, CancellationToken ct)
     {
         RateGate gate = _gates.GetOrAdd(chatId, _ => new RateGate());

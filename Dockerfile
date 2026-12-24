@@ -1,9 +1,9 @@
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
-COPY PocketPilot.csproj ./
-RUN dotnet restore PocketPilot.csproj
-COPY . .
-RUN dotnet publish PocketPilot.csproj -c Release -o /app/publish /p:UseAppHost=false
+COPY Directory.Build.props PocketPilot.sln ./
+COPY src/ ./src/
+RUN dotnet restore src/PocketPilot.Cli/PocketPilot.Cli.csproj
+RUN dotnet publish src/PocketPilot.Cli/PocketPilot.Cli.csproj -c Release -o /app/publish /p:UseAppHost=false
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0
 RUN apt-get update \
