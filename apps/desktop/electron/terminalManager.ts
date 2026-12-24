@@ -25,21 +25,64 @@ interface TerminalSession {
 
 const MAX_SCROLLBACK = 64 * 1024;
 
-function findExecutable(candidates: string[]): string | null {
+function findExecutable(candidates: string[], excludePattern?: RegExp): string | null {
   const pathEnv = process.env.PATH || '';
   const dirs = pathEnv.split(path.delimiter).filter(Boolean);
 
   for (const candidate of candidates) {
+    if (!candidate) continue;
     if (path.isAbsolute(candidate)) {
+      if (excludePattern?.test(candidate)) continue;
       if (fs.existsSync(candidate)) return candidate;
       continue;
     }
     for (const dir of dirs) {
       const full = path.join(dir, candidate);
+      if (excludePattern?.test(full)) continue;
       if (fs.existsSync(full)) return full;
     }
   }
   return null;
+}
+
+function findGitBashWindows(): string | null {
+  const candidates: string[] = [
+    'C:\\Program Files\\Git\\bin\\bash.exe',
+    'C:\\Program Files\\Git\\usr\\bin\\bash.exe',
+    'C:\\Program Files (x86)\\Git\\bin\\bash.exe',
+    'C:\\Program Files (x86)\\Git\\usr\\bin\\bash.exe',
+  ];
+
+  const localAppData = process.env.LOCALAPPDATA;
+  if (localAppData) {
+    candidates.push(
+      path.join(localAppData, 'Programs', 'Git', 'bin', 'bash.exe'),
+      path.join(localAppData, 'Programs', 'Git', 'usr', 'bin', 'bash.exe'),
+    );
+  }
+
+  const userProfile = process.env.USERPROFILE;
+  if (userProfile) {
+    candidates.push(
+      path.join(userProfile, 'scoop', 'apps', 'git', 'current', 'bin', 'bash.exe'),
+      path.join(userProfile, 'scoop', 'apps', 'git', 'current', 'usr', 'bin', 'bash.exe'),
+    );
+  }
+
+  // Derive Git Bash relative to git.exe on PATH (handles custom install drives/folders)
+  const gitExe = findExecutable(['git.exe']);
+  if (gitExe) {
+    const gitRoot = path.resolve(path.dirname(gitExe), '..');
+    candidates.push(
+      path.join(gitRoot, 'bin', 'bash.exe'),
+      path.join(gitRoot, 'usr', 'bin', 'bash.exe'),
+    );
+  }
+
+  // Fallback to bash.exe on PATH, excluding System32\bash.exe (which is WSL, not Git Bash)
+  candidates.push('bash.exe');
+
+  return findExecutable(candidates, /[\\/]Windows[\\/]System32[\\/]bash\.exe$/i);
 }
 
 /**
@@ -85,18 +128,13 @@ export class TerminalManager extends EventEmitter {
         kind: 'cmd',
       });
 
-      const gitBash = findExecutable([
-        'C:\\Program Files\\Git\\bin\\bash.exe',
-        'C:\\Program Files\\Git\\usr\\bin\\bash.exe',
-        'C:\\Program Files (x86)\\Git\\bin\\bash.exe',
-        'bash.exe',
-      ]);
+      const gitBash = findGitBashWindows();
       if (gitBash) {
         profiles.push({
           id: 'git-bash',
           label: 'Git Bash',
           shell: gitBash,
-          args: ['--login', '-i'],
+          args: ['--login'],
           kind: 'posix',
         });
       }
@@ -170,7 +208,11 @@ export class TerminalManager extends EventEmitter {
     const resolvedCwd = cwd || process.cwd();
     const proc = spawn(profile.shell, profile.args, {
       cwd: resolvedCwd,
-      env: { ...process.env, TERM: 'xterm-256color' },
+      env: {
+        ...process.env,
+        TERM: 'xterm-256color',
+        ...(profile.id === 'git-bash' ? { CHERE_INVOKING: '1' } : {}),
+      },
       windowsHide: true,
     });
 
@@ -200,14 +242,17 @@ export class TerminalManager extends EventEmitter {
     proc.stderr.on('data', (raw: string) => {
       emitOutput(`\x1b[31m${raw}\x1b[0m`);
     });
+    proc.on('error', (err) => {
+      emitOutput(`\x1b[31mFailed to start ${profile.label} (${profile.shell}): ${err.message}\x1b[0m\r\n`);
+      this.sessions.delete(id);
+      this.emit('exit', { id, code: -1 });
+    });
     proc.on('exit', (code) => {
       this.sessions.delete(id);
       this.emit('exit', { id, code });
     });
 
-    if (profile.kind === 'powershell' || profile.kind === 'cmd') {
-      this.emitPrompt(session);
-    }
+    this.emitPrompt(session);
 
     return {
       id,
@@ -341,11 +386,7 @@ export class TerminalManager extends EventEmitter {
         }
 
         if (trimmed.length === 0) {
-          if (session.profile.kind === 'powershell' || session.profile.kind === 'cmd') {
-            this.emitPrompt(session);
-          } else {
-            session.proc.stdin.write('\n');
-          }
+          this.emitPrompt(session);
           continue;
         }
 
@@ -356,7 +397,7 @@ export class TerminalManager extends EventEmitter {
         } else if (session.profile.kind === 'cmd') {
           session.proc.stdin.write(`${command}\r\necho %CD%^>\r\n`);
         } else {
-          session.proc.stdin.write(`${command}\n`);
+          session.proc.stdin.write(`${command}\nprintf '%s $ ' "$(pwd)"\n`);
         }
         continue;
       }
@@ -430,7 +471,7 @@ export class TerminalManager extends EventEmitter {
     } else if (session.profile.kind === 'cmd') {
       this.emitRaw(session, `${session.cwd}> `);
     } else {
-      this.emitRaw(session, `$ `);
+      this.emitRaw(session, `${session.cwd} $ `);
     }
   }
 

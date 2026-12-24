@@ -27,6 +27,24 @@ interface TerminalTab {
   profileId?: string;
 }
 
+const DEFAULT_SHELL_STORAGE_KEY = 'pocketpilot.terminal.defaultProfile';
+
+function loadSavedDefaultProfile(): string | undefined {
+  try {
+    return window.localStorage.getItem(DEFAULT_SHELL_STORAGE_KEY) || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function saveDefaultProfile(profileId: string): void {
+  try {
+    window.localStorage.setItem(DEFAULT_SHELL_STORAGE_KEY, profileId);
+  } catch {
+    // Ignore storage quota or sandbox errors
+  }
+}
+
 export function TerminalPanel() {
   const { sessions, activeSessionId, workspaces, activities } = useRuntimeStore();
   const activeSession = sessions.find((s) => s.id === activeSessionId);
@@ -36,40 +54,62 @@ export function TerminalPanel() {
   const [panelHeight, setPanelHeight] = useState(210);
   const [activeBottomTab, setActiveBottomTab] = useState<'terminal' | 'activity'>('terminal');
   const [profiles, setProfiles] = useState<ShellProfile[]>([]);
-  const [defaultProfileId, setDefaultProfileId] = useState<string | undefined>(undefined);
+  const [defaultProfileId, setDefaultProfileId] = useState<string | undefined>(() =>
+    loadSavedDefaultProfile(),
+  );
   const [showProfileMenu, setShowProfileMenu] = useState(false);
-  const [tabs, setTabs] = useState<TerminalTab[]>([
-    { id: 'terminal-1', label: 'PowerShell', cwd: '' },
-  ]);
+  const [tabs, setTabs] = useState<TerminalTab[]>(() => {
+    const saved = loadSavedDefaultProfile();
+    return [{ id: 'terminal-1', label: 'Terminal', cwd: '', profileId: saved }];
+  });
   const [activeTerminalId, setActiveTerminalId] = useState('terminal-1');
   const [restartCounter, setRestartCounter] = useState(0);
 
   const nextNumRef = useRef(2);
   const containerRef = useRef<HTMLDivElement>(null);
+  const profileMenuRef = useRef<HTMLDivElement>(null);
   const xtermRef = useRef<XTerm | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
 
   const activeTabObj = tabs.find((t) => t.id === activeTerminalId) ?? tabs[0];
 
   useEffect(() => {
-    const api = window.pocketpilot?.terminal as
-      | (typeof window.pocketpilot extends { terminal: infer T } ? T : never)
-      | undefined;
-    if (!api || typeof (api as { listProfiles?: () => Promise<ShellProfile[]> }).listProfiles !== 'function') return;
-    void (api as { listProfiles: () => Promise<ShellProfile[]> }).listProfiles().then((list) => {
+    const api = window.pocketpilot?.terminal;
+    if (!api || typeof api.listProfiles !== 'function') return;
+    void api.listProfiles().then((list) => {
       if (list.length > 0) {
         setProfiles(list);
-        setDefaultProfileId((prev) => prev ?? list[0].id);
+        const saved = loadSavedDefaultProfile();
+        const resolved = (saved ? list.find((p) => p.id === saved) : undefined) ?? list[0];
+        setDefaultProfileId(resolved.id);
         setTabs((prev) =>
           prev.map((t, idx) =>
-            idx === 0 && !t.profileId
-              ? { ...t, profileId: list[0].id, label: list[0].label }
+            idx === 0 && (!t.profileId || t.profileId === resolved.id || t.label === 'Terminal')
+              ? { ...t, profileId: resolved.id, label: resolved.label }
               : t,
           ),
         );
       }
     });
   }, []);
+
+  useEffect(() => {
+    if (!showProfileMenu) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (profileMenuRef.current && !profileMenuRef.current.contains(e.target as Node)) {
+        setShowProfileMenu(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowProfileMenu(false);
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [showProfileMenu]);
 
   useEffect(() => {
     if (collapsed || activeBottomTab !== 'terminal' || !containerRef.current || !activeTabObj) return;
@@ -97,13 +137,17 @@ export function TerminalPanel() {
     const api = window.pocketpilot?.terminal;
     if (api) {
       const targetCwd = activeTabObj.cwd || defaultCwd;
-      const createFn = api.create as (
-        id: string,
-        cwd: string,
-        profileId?: string,
-      ) => Promise<{ id: string; cwd: string; profileLabel?: string; scrollback?: string }>;
 
-      void createFn(activeTabObj.id, targetCwd, activeTabObj.profileId ?? defaultProfileId).then((res) => {
+      void api.create(activeTabObj.id, targetCwd, activeTabObj.profileId ?? defaultProfileId).then((res) => {
+        if (res?.profileLabel) {
+          setTabs((prev) =>
+            prev.map((t) =>
+              t.id === activeTabObj.id
+                ? { ...t, profileId: res.profileId, label: res.profileLabel }
+                : t,
+            ),
+          );
+        }
         if (res?.scrollback && res.scrollback.length > 0) {
           term.write(res.scrollback);
         }
@@ -190,6 +234,12 @@ export function TerminalPanel() {
   const handleClear = () => {
     if (!activeTabObj) return;
     void window.pocketpilot?.terminal.write(activeTabObj.id, '\x0c');
+  };
+
+  const handleSetDefaultProfile = (profile: ShellProfile) => {
+    setDefaultProfileId(profile.id);
+    saveDefaultProfile(profile.id);
+    setShowProfileMenu(false);
   };
 
   const handleRestart = async () => {
@@ -334,7 +384,10 @@ export function TerminalPanel() {
       </div>
 
       {showProfileMenu && (
-        <div className="absolute left-3 bottom-full mb-1 z-40 w-56 rounded-lg border border-zinc-700 bg-zinc-950 p-1 shadow-2xl">
+        <div
+          ref={profileMenuRef}
+          className="absolute left-3 bottom-full mb-1 z-40 w-60 rounded-lg border border-zinc-700 bg-zinc-950 p-1 shadow-2xl"
+        >
           <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
             Select Shell Profile
           </div>
@@ -354,10 +407,7 @@ export function TerminalPanel() {
                   <span>{p.label}</span>
                 </button>
                 <button
-                  onClick={() => {
-                    setDefaultProfileId(p.id);
-                    setShowProfileMenu(false);
-                  }}
+                  onClick={() => handleSetDefaultProfile(p)}
                   title="Set as default shell"
                   className={`mr-1 rounded px-1.5 py-0.5 text-[10px] ${
                     defaultProfileId === p.id
