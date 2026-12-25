@@ -8,16 +8,17 @@ Parity means supporting the useful workflows that both providers expose where th
 
 ## Implementation handoff
 
-Current branch: `F-agent-workbench`.
+Current branch: `F-worktree-cleanup`.
 
 Completed feature commits:
 
 - `34cae7f` — persistent provider-aware Plan/Build mode, editable per-session checklist, and Review workspace.
 - `306003c` — import GitHub PR review summaries and inline comments, select feedback, and send it to the active agent.
+- `0e0c448` — confirm worktree removal, use Git's non-forced removal, and explain dirty-worktree refusal in the Agents pane.
 
-Release .NET build, desktop typecheck, and desktop production build passed after both features. Tests have not been run. Feature changes are committed; this handoff note is the only current working-tree change.
+Release .NET build completed with 0 warnings and 0 errors; all 63 runtime tests passed; desktop typecheck and production build passed.
 
-Next work starts with **Phase 3: recovery and parallel work**. Inspect the existing Agents pane and worktree APIs. The UI currently removes worktrees with `force: true`; change that to a confirmed, non-forced removal and surface dirty-state errors. Then add durable checkpoints with selected-file restore, followed by configurable agent roles and a visible run-progress/integration board. Keep each feature in its own compiling commit.
+Next work starts with **Phase 3: recovery and parallel work**. Add durable checkpoints with selected-file restore, using the existing workspace/session persistence and file APIs. Follow with configurable agent roles and a visible run-progress/integration board. Keep each feature in its own compiling commit.
 
 Project constraint: do not include the two reviewed repository names in code, documentation, branch names, or commit messages.
 
