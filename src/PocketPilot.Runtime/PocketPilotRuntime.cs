@@ -824,26 +824,12 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
         {
             finalStatus = TurnStatus.Interrupted;
             failureReason = "Stopped by user.";
-            _eventBus.Publish(new TurnFailedEvent(
-                liveTurn.Session.Id,
-                liveTurn.TurnId,
-                failureReason,
-                Interrupted: true,
-                DateTimeOffset.UtcNow,
-                Usage: liveTurn.Usage));
         }
         catch (Exception ex)
         {
             finalStatus = TurnStatus.Failed;
             failureReason = ex.Message;
             Log.Error($"Turn {liveTurn.TurnId} failed: {ex.Message}");
-            _eventBus.Publish(new TurnFailedEvent(
-                liveTurn.Session.Id,
-                liveTurn.TurnId,
-                ex.Message,
-                Interrupted: false,
-                DateTimeOffset.UtcNow,
-                Usage: liveTurn.Usage));
         }
         finally
         {
@@ -861,8 +847,9 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
 
             if (finalStatus == TurnStatus.Completed)
                 _eventBus.Publish(new TurnCompletedEvent(liveTurn.Session.Id, liveTurn.TurnId, assistantText, DateTimeOffset.UtcNow, liveTurn.Usage));
-            else if (finalStatus == TurnStatus.Interrupted)
-                _eventBus.Publish(new TurnFailedEvent(liveTurn.Session.Id, liveTurn.TurnId, failureReason ?? "Stopped.", Interrupted: true, DateTimeOffset.UtcNow, Usage: liveTurn.Usage));
+            else
+                _eventBus.Publish(new TurnFailedEvent(liveTurn.Session.Id, liveTurn.TurnId, failureReason!,
+                    Interrupted: finalStatus == TurnStatus.Interrupted, DateTimeOffset.UtcNow, Usage: liveTurn.Usage));
 
             CleanupAttachment(request.Attachment);
             liveTurn.Cts.Dispose();

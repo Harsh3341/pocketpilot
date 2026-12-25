@@ -465,7 +465,7 @@ export function ChatPane() {
         )}
       </div>
 
-      <UsageStrip sessionUsage={sessionUsage} liveUsage={liveUsage} />
+      <UsageStrip sessionUsage={sessionUsage?.sessionId === session.id ? sessionUsage : null} liveUsage={liveUsage} />
 
       <form
         onSubmit={(e) => void handleSubmit(e, 'Queue')}

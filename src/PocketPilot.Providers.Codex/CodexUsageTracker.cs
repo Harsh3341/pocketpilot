@@ -11,6 +11,7 @@ public sealed class CodexUsageTracker
     private long _turnOutput;
     private long _turnReasoning;
     private bool _hasTotal;
+    private readonly bool _resumedThread;
     private long _prevInput;
     private long _prevCached;
     private long _prevOutput;
@@ -20,6 +21,8 @@ public sealed class CodexUsageTracker
     private string? _model;
 
     public TurnUsageDto? Latest { get; private set; }
+
+    public CodexUsageTracker(bool resumedThread = false) => _resumedThread = resumedThread;
 
     public TurnUsageDto? Observe(JsonElement notificationParams, string? model)
     {
@@ -39,6 +42,7 @@ public sealed class CodexUsageTracker
 
         bool any = false;
         bool hadTotalNumeric = false;
+        bool needsLast = !_hasTotal && _resumedThread;
         JsonElement total = default;
         bool hasTotalObj =
             (usageObj.TryGetProperty("total", out total) || usageObj.TryGetProperty("total_token_usage", out total)) &&
@@ -57,14 +61,14 @@ public sealed class CodexUsageTracker
                     _turnOutput += Math.Max(0, outputTok - _prevOutput);
                     _turnReasoning += Math.Max(0, reasoningTok - _prevReasoning);
                 }
-                else
+                else if (!needsLast)
                 {
                     _turnInput += inputTok;
                     _turnCached += cachedTok;
                     _turnOutput += outputTok;
                     _turnReasoning += reasoningTok;
-                    _hasTotal = true;
                 }
+                _hasTotal = true;
                 _prevInput = inputTok;
                 _prevCached = cachedTok;
                 _prevOutput = outputTok;
@@ -82,7 +86,7 @@ public sealed class CodexUsageTracker
             if (hasNumeric)
             {
                 any = true;
-                if (!hadTotalNumeric)
+                if (!hadTotalNumeric || needsLast)
                 {
                     _turnInput += inputTok;
                     _turnCached += cachedTok;

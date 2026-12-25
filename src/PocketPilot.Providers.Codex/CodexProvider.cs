@@ -15,7 +15,8 @@ public sealed class CodexProvider(AppConfig config, IApprovalService approvals) 
         public required ProviderTurnContext Context { get; init; }
         public required ITurnEventSink Sink { get; init; }
         public required TaskCompletionSource Completion { get; init; }
-        public CodexUsageTracker UsageTracker { get; } = new();
+        public required CodexUsageTracker UsageTracker { get; init; }
+        public string? ProviderTurnId { get; set; }
     }
 
     private readonly SemaphoreSlim _rpcLock = new(1, 1);
@@ -30,6 +31,7 @@ public sealed class CodexProvider(AppConfig config, IApprovalService approvals) 
     public async Task RunTurnAsync(ProviderTurnContext context, ITurnEventSink sink, CancellationToken ct)
     {
         CodexRpcClient rpc = await EnsureRpcAsync(ct);
+        bool resumedThread = !string.IsNullOrWhiteSpace(context.Session.EngineSessionId);
         string threadId = await EnsureThreadAsync(context, rpc, ct);
 
         ActiveTurn active = new ActiveTurn
@@ -37,6 +39,7 @@ public sealed class CodexProvider(AppConfig config, IApprovalService approvals) 
             Context = context,
             Sink = sink,
             Completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously),
+            UsageTracker = new CodexUsageTracker(resumedThread),
         };
         _active[threadId] = active;
 
@@ -254,11 +257,14 @@ public sealed class CodexProvider(AppConfig config, IApprovalService approvals) 
         {
             _active.TryGetValue(threadId, out active);
         }
-        else if (_active.Count == 1)
+        else
         {
-            active = _active.Values.First();
+            var activeTurns = _active.Values;
+            if (activeTurns.Count == 1) active = activeTurns.First();
         }
         if (active is null) return;
+        if (Str(p, "turnId") is { } turnId && active.ProviderTurnId is { } currentTurnId && turnId != currentTurnId)
+            return;
 
         if (active.UsageTracker.Observe(p, config.CodexModel) is { } usage)
         {
@@ -275,6 +281,7 @@ public sealed class CodexProvider(AppConfig config, IApprovalService approvals) 
         string? threadId = Str(p, "threadId");
         if (threadId is null || !_active.TryGetValue(threadId, out ActiveTurn? active)) return;
         string? turnId = p.TryGetProperty("turn", out JsonElement turn) ? Str(turn, "id") : null;
+        active.ProviderTurnId = turnId;
         active.Context.OnProviderTurnId(turnId);
     }
 

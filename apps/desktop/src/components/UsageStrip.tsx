@@ -7,7 +7,7 @@ interface UsageStripProps {
 }
 
 export function UsageStrip({ sessionUsage, liveUsage }: UsageStripProps) {
-  if (!sessionUsage && !liveUsage) return null;
+  if (!sessionUsage?.totals.turnCount && !liveUsage) return null;
 
   const inputTokens = (sessionUsage?.totals.inputTokens ?? 0) + (liveUsage?.inputTokens ?? 0);
   const outputTokens = (sessionUsage?.totals.outputTokens ?? 0) + (liveUsage?.outputTokens ?? 0);
@@ -20,8 +20,9 @@ export function UsageStrip({ sessionUsage, liveUsage }: UsageStripProps) {
   const costUsd = costValues.length > 0 ? costValues.reduce((sum, value) => sum + value, 0) : null;
   const costText = formatCost(costUsd);
 
-  const contextUsed = liveUsage?.contextUsedTokens ?? sessionUsage?.contextUsedTokens ?? null;
-  const contextWindow = liveUsage?.contextWindowTokens ?? sessionUsage?.contextWindowTokens ?? null;
+  const currentUsage = liveUsage ?? sessionUsage;
+  const contextUsed = currentUsage?.contextUsedTokens ?? null;
+  const contextWindow = currentUsage?.contextWindowTokens ?? null;
   const hasContext = contextUsed !== null && contextWindow !== null && contextWindow > 0;
   const pct = hasContext ? contextPercent(contextUsed, contextWindow) : 0;
 

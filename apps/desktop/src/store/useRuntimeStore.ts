@@ -103,6 +103,9 @@ function bridge() {
   return window.pocketpilot;
 }
 
+let sessionUsageRequest = 0;
+let workspaceUsageRequest = 0;
+
 export const useRuntimeStore = create<RuntimeState>((set, get) => ({
   connected: false,
   ipcEndpoint: '',
@@ -528,9 +531,11 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => ({
   dismissAwaySummary: () => set({ awaySummary: null }),
 
   loadSessionUsage: async (sessionId) => {
+    if (get().activeSessionId !== sessionId) return;
+    const request = ++sessionUsageRequest;
     try {
       const usage = await bridge().call<SessionUsageDto | null>('usage.session', { sessionId });
-      if (get().activeSessionId === sessionId) {
+      if (request === sessionUsageRequest && get().activeSessionId === sessionId) {
         set({ sessionUsage: usage });
       }
     } catch {
@@ -539,17 +544,17 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => ({
   },
 
   loadWorkspaceUsage: async (workspaceId, days = 14) => {
+    const request = ++workspaceUsageRequest;
     set({ usageLoading: true, usageError: null });
     try {
       const usage = await bridge().call<WorkspaceUsageDto | null>('usage.workspace', { workspaceId, days });
-      const current = get().usageWorkspaceId;
-      if (current === null || current === workspaceId) {
+      if (request === workspaceUsageRequest) {
         set({ workspaceUsage: usage, usageLoading: false, usageError: null });
-      } else {
-        set({ usageLoading: false });
       }
     } catch (err) {
-      set({ usageLoading: false, usageError: err instanceof Error ? err.message : String(err) });
+      if (request === workspaceUsageRequest) {
+        set({ usageLoading: false, usageError: err instanceof Error ? err.message : String(err) });
+      }
     }
   },
 
@@ -803,13 +808,19 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => ({
         });
 
         void get().loadSessionUsage(sessionId);
-        const usageWorkspaceId = get().usageWorkspaceId;
-        if (usageWorkspaceId) {
-          void get().loadWorkspaceUsage(usageWorkspaceId);
+        const { activeSessionId, activeTab, sessions, usageWorkspaceId, workspaces } = get();
+        const finishedSession = sessions.find((s) => s.id === sessionId);
+        if (activeTab === 'usage' && finishedSession) {
+          const viewedWorkspaceId =
+            workspaces.find((w) => w.id === usageWorkspaceId)?.id ??
+            sessions.find((s) => s.id === activeSessionId)?.workspaceId ??
+            workspaces[0]?.id;
+          if (viewedWorkspaceId === finishedSession.workspaceId) {
+            void get().loadWorkspaceUsage(viewedWorkspaceId);
+          }
         }
-        const activeSession = get().sessions.find((s) => s.id === sessionId);
-        if (activeSession) {
-          void get().refreshGitStatus(activeSession.cwd);
+        if (finishedSession) {
+          void get().refreshGitStatus(finishedSession.cwd);
         }
         break;
       }

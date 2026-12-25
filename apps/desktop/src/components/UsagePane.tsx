@@ -17,14 +17,12 @@ export function UsagePane() {
   } = useRuntimeStore();
 
   const activeSession = sessions.find((s) => s.id === activeSessionId);
-  const derivedWorkspaceId = usageWorkspaceId ?? activeSession?.workspaceId ?? workspaces[0]?.id ?? null;
+  const derivedWorkspaceId =
+    workspaces.find((w) => w.id === usageWorkspaceId)?.id ??
+    activeSession?.workspaceId ??
+    workspaces[0]?.id ??
+    null;
   const selectedWorkspace = workspaces.find((w) => w.id === derivedWorkspaceId) ?? null;
-
-  useEffect(() => {
-    if (derivedWorkspaceId && usageWorkspaceId === null) {
-      setUsageWorkspaceId(derivedWorkspaceId);
-    }
-  }, [derivedWorkspaceId, usageWorkspaceId, setUsageWorkspaceId]);
 
   useEffect(() => {
     if (derivedWorkspaceId) {
@@ -56,7 +54,7 @@ export function UsagePane() {
             Usage — {selectedWorkspace?.name ?? 'Workspace'}
           </h1>
           <p className="mt-0.5 text-[11px] text-zinc-500">
-            All-time totals; daily strip shows the last 14 days (UTC)
+            All-time totals. Daily activity covers the last 14 days (UTC).
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -92,7 +90,7 @@ export function UsagePane() {
         </div>
       )}
 
-      {!usage && usageLoading && (
+      {!usage && !usageError && (
         <div className="rounded-lg border border-zinc-800 bg-zinc-900/40 p-4 text-xs text-zinc-400">
           Loading usage...
         </div>
@@ -100,7 +98,7 @@ export function UsagePane() {
 
       {usage && usage.totals.turnCount === 0 && (
         <div className="rounded-lg border border-zinc-800 bg-zinc-900/40 p-4 text-xs text-zinc-400">
-          No usage recorded yet. Token usage is recorded for turns completed after token tracking was enabled.
+          No token usage has been reported for this workspace yet.
         </div>
       )}
 

@@ -41,6 +41,29 @@ public sealed class CodexUsageTests
     }
 
     [Fact]
+    public void Observe_ResumedThreadSeedsFromLastAndOnlyAddsNewDeltas()
+    {
+        CodexUsageTracker tracker = new(resumedThread: true);
+        TurnUsageDto? first = tracker.Observe(Json("""
+        {"tokenUsage":{"total":{"inputTokens":1500,"cachedInputTokens":600,"outputTokens":250},
+                       "last":{"inputTokens":500,"cachedInputTokens":200,"outputTokens":150}}}
+        """), null);
+        Assert.NotNull(first);
+        Assert.Equal(300, first.InputTokens);
+        Assert.Equal(200, first.CacheReadTokens);
+        Assert.Equal(150, first.OutputTokens);
+
+        TurnUsageDto? second = tracker.Observe(Json("""
+        {"tokenUsage":{"total":{"inputTokens":1800,"cachedInputTokens":700,"outputTokens":270},
+                       "last":{"inputTokens":300,"cachedInputTokens":100,"outputTokens":20}}}
+        """), null);
+        Assert.NotNull(second);
+        Assert.Equal(500, second.InputTokens);
+        Assert.Equal(300, second.CacheReadTokens);
+        Assert.Equal(170, second.OutputTokens);
+    }
+
+    [Fact]
     public void Observe_SupportsLegacyTokenCountShape()
     {
         CodexUsageTracker tracker = new();
