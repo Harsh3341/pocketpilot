@@ -6,6 +6,21 @@ Make PocketPilot the local-first desktop home for Claude Code and Codex workflow
 
 Parity means supporting the useful workflows that both providers expose where their local interfaces allow it. It does not mean pretending provider-specific capabilities are identical or reproducing hosted cloud products inside a local runtime.
 
+## Implementation handoff
+
+Current branch: `F-agent-workbench`.
+
+Completed feature commits:
+
+- `34cae7f` — persistent provider-aware Plan/Build mode, editable per-session checklist, and Review workspace.
+- `306003c` — import GitHub PR review summaries and inline comments, select feedback, and send it to the active agent.
+
+Release .NET build, desktop typecheck, and desktop production build passed after both features. Tests have not been run. Feature changes are committed; this handoff note is the only current working-tree change.
+
+Next work starts with **Phase 3: recovery and parallel work**. Inspect the existing Agents pane and worktree APIs. The UI currently removes worktrees with `force: true`; change that to a confirmed, non-forced removal and surface dirty-state errors. Then add durable checkpoints with selected-file restore, followed by configurable agent roles and a visible run-progress/integration board. Keep each feature in its own compiling commit.
+
+Project constraint: do not include the two reviewed repository names in code, documentation, branch names, or commit messages.
+
 ## Consolidated product direction
 
 Combine a unified control plane for existing local agents with a flexible agent development environment that supports split panes, focused diff feedback, task integrations, and multi-agent workspaces. PocketPilot should build on its existing local runtime, cross-surface approvals, SQLite persistence, worktrees, skills, and optional messaging control.
