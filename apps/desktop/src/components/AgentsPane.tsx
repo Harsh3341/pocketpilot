@@ -130,17 +130,26 @@ export function AgentsPane() {
 
   const handleRemoveWorktree = async (wtPath: string) => {
     if (!activeWorkspacePath || !window.pocketpilot) return;
+    const confirmed = window.confirm(
+      `Remove this Git worktree?\n\n${wtPath}\n\nGit will block removal while tracked or untracked changes remain.`
+    );
+    if (!confirmed) return;
+
     setWtBusy(true);
     setNotice(null);
     try {
       await window.pocketpilot.call('worktrees.remove', {
         repoPath: activeWorkspacePath,
         worktreePath: wtPath,
-        force: true,
+        force: false,
       });
       await loadWorktrees();
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : String(err));
+      const message = err instanceof Error ? err.message : String(err);
+      const isDirty = /modified|untracked|contains changes|is dirty|use --force/i.test(message);
+      setNotice(isDirty
+        ? `Git refused to remove this worktree because it contains uncommitted changes. Commit or move the changes, then try again. (${message})`
+        : message);
     } finally {
       setWtBusy(false);
     }
