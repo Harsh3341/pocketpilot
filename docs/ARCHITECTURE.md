@@ -54,6 +54,7 @@ PocketPilot 2.0 is designed as a **local runtime first, Desktop IDE second, and 
 - Session controls: `sessions.setPermissionMode`, `sessions.setTaskMode` (persisted Build/Plan mode; Plan uses provider read-only behavior where supported)
 - Task plans: `plans.get`, `plans.save` (durable per-session checklist and step status)
   - Files & Git: `files.tree`, `files.read`, `files.write`, `git.status`, `git.diff`, `worktrees.list`, `worktrees.create`, `worktrees.remove`
+- Pull requests: `git.pr.status`, `git.pr.feedback`, `git.pr.create` (local GitHub CLI integration; selected review feedback can return to the session)
   - Decisions: `decisions.list`, `decisions.resolveApproval`, `decisions.resolveQuestion`
   - Away Mode & Notifications: `away.get`, `away.set`, `away.summary`
   - Multi-Agent Orchestration: `orchestration.review`, `orchestration.team`

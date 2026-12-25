@@ -201,6 +201,7 @@ public static class IpcJson
     /// Callers use this member to access the containing type state.
     /// </summary>
     public const string GitPrStatus = "git.pr.status";
+    public const string GitPrFeedback = "git.pr.feedback";
     /// <summary>
     /// Gets, sets, or exposes the WorktreesList member value.
     /// Callers use this member to access the containing type state.

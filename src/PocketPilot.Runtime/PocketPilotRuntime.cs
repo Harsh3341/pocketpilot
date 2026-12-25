@@ -931,6 +931,11 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
     public Task<PullRequestInfoDto> GetPullRequestStatusAsync(string cwd, CancellationToken ct = default)
         => _fileGit.GetPullRequestStatusAsync(cwd, ct);
     /// <summary>
+    /// Reads review feedback for the pull request associated with a workspace.
+    /// </summary>
+    public Task<PullRequestFeedbackDto> GetPullRequestFeedbackAsync(string cwd, CancellationToken ct = default)
+        => _fileGit.GetPullRequestFeedbackAsync(cwd, ct);
+    /// <summary>
     /// Gets, sets, or exposes the ct member value.
     /// Callers use this member to access the containing type state.
     /// </summary>

@@ -409,6 +409,124 @@ public sealed class WorkspaceFileGitService(AppConfig config)
         }
     }
     /// <summary>
+    /// Reads submitted reviews and inline review comments for the current pull request.
+    /// </summary>
+    public async Task<PullRequestFeedbackDto> GetPullRequestFeedbackAsync(string cwd, CancellationToken ct = default)
+    {
+        string root = config.ResolveProjectPath(cwd);
+        PullRequestInfoDto pullRequest = await GetPullRequestStatusAsync(root, ct);
+        if (!pullRequest.Exists)
+            return new PullRequestFeedbackDto(false, null, null, [], pullRequest.Error);
+        if (pullRequest.Number is not int number)
+            return new PullRequestFeedbackDto(true, null, pullRequest.Url, [], "The pull request number is unavailable.");
+
+        (int repoCode, string repoOutput, string repoError) = await RunProcessWithErrorAsync(
+            "gh", root, ["repo", "view", "--json", "nameWithOwner"], ct);
+        if (repoCode != 0)
+            return new PullRequestFeedbackDto(true, number, pullRequest.Url, [], NormalizeProcessError(repoOutput, repoError));
+
+        string? repository;
+        try
+        {
+            using JsonDocument repoDoc = JsonDocument.Parse(repoOutput);
+            repository = repoDoc.RootElement.TryGetProperty("nameWithOwner", out JsonElement name) ? name.GetString() : null;
+        }
+        catch (JsonException ex)
+        {
+            return new PullRequestFeedbackDto(true, number, pullRequest.Url, [], $"Failed to parse repository details: {ex.Message}");
+        }
+        if (string.IsNullOrWhiteSpace(repository) || repository.Contains(' '))
+            return new PullRequestFeedbackDto(true, number, pullRequest.Url, [], "GitHub CLI did not return a valid repository name.");
+
+        List<PullRequestFeedbackItemDto> feedback = [];
+        (int reviewCode, string reviewOutput, string reviewError) = await RunProcessWithErrorAsync(
+            "gh", root, ["pr", "view", number.ToString(System.Globalization.CultureInfo.InvariantCulture), "--json", "reviews"], ct);
+        if (reviewCode == 0)
+        {
+            try
+            {
+                using JsonDocument reviewsDoc = JsonDocument.Parse(reviewOutput);
+                if (reviewsDoc.RootElement.TryGetProperty("reviews", out JsonElement reviews) && reviews.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (JsonElement review in reviews.EnumerateArray())
+                    {
+                        string body = JsonString(review, "body").Trim();
+                        if (body.Length == 0) continue;
+                        string state = JsonString(review, "state");
+                        string author = review.TryGetProperty("author", out JsonElement authorElement)
+                            ? JsonString(authorElement, "login")
+                            : "reviewer";
+                        string id = JsonString(review, "id");
+                        feedback.Add(new PullRequestFeedbackItemDto(
+                            string.IsNullOrWhiteSpace(id) ? Guid.NewGuid().ToString("N") : id,
+                            string.IsNullOrWhiteSpace(state) ? "PR review" : $"PR review · {state}",
+                            string.IsNullOrWhiteSpace(author) ? "reviewer" : author,
+                            body));
+                    }
+                }
+            }
+            catch (JsonException ex)
+            {
+                Log.Debug($"Could not parse pull request review summaries: {ex.Message}");
+            }
+        }
+        else
+        {
+            Log.Debug($"Could not read pull request review summaries: {NormalizeProcessError(reviewOutput, reviewError)}");
+        }
+
+        string route = $"repos/{repository}/pulls/{number.ToString(System.Globalization.CultureInfo.InvariantCulture)}/comments?per_page=100";
+        (int commentsCode, string commentsOutput, string commentsError) = await RunProcessWithErrorAsync(
+            "gh", root, ["api", route], ct);
+        if (commentsCode != 0)
+            return new PullRequestFeedbackDto(true, number, pullRequest.Url, feedback,
+                NormalizeProcessError(commentsOutput, commentsError));
+
+        try
+        {
+            using JsonDocument commentsDoc = JsonDocument.Parse(commentsOutput);
+            if (commentsDoc.RootElement.ValueKind == JsonValueKind.Array)
+            {
+                foreach (JsonElement comment in commentsDoc.RootElement.EnumerateArray())
+                {
+                    string body = JsonString(comment, "body").Trim();
+                    if (body.Length == 0) continue;
+                    string author = comment.TryGetProperty("user", out JsonElement user)
+                        ? JsonString(user, "login")
+                        : "reviewer";
+                    string? path = JsonString(comment, "path");
+                    int? line = comment.TryGetProperty("line", out JsonElement lineEl) && lineEl.TryGetInt32(out int currentLine)
+                        ? currentLine
+                        : comment.TryGetProperty("original_line", out JsonElement originalLineEl) && originalLineEl.TryGetInt32(out int oldLine)
+                            ? oldLine
+                            : null;
+                    string id = comment.TryGetProperty("id", out JsonElement idElement) ? idElement.ToString() : Guid.NewGuid().ToString("N");
+                    feedback.Add(new PullRequestFeedbackItemDto(
+                        id,
+                        "Inline review",
+                        string.IsNullOrWhiteSpace(author) ? "reviewer" : author,
+                        body,
+                        string.IsNullOrWhiteSpace(path) ? null : path,
+                        line,
+                        JsonString(comment, "html_url")));
+                }
+            }
+            return new PullRequestFeedbackDto(true, number, pullRequest.Url, feedback);
+        }
+        catch (JsonException ex)
+        {
+            return new PullRequestFeedbackDto(true, number, pullRequest.Url, feedback, $"Failed to parse pull request comments: {ex.Message}");
+        }
+    }
+
+    private static string JsonString(JsonElement value, string property)
+        => value.ValueKind == JsonValueKind.Object && value.TryGetProperty(property, out JsonElement child) && child.ValueKind == JsonValueKind.String
+            ? child.GetString() ?? ""
+            : "";
+
+    private static string NormalizeProcessError(string stdout, string stderr)
+        => (string.IsNullOrWhiteSpace(stderr) ? stdout : stderr).Trim();
+    /// <summary>
     /// Performs the CreatePullRequestAsync operation.
     /// It exposes this behavior to callers of the containing type.
     /// </summary>

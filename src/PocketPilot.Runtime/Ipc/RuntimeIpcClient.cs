@@ -285,6 +285,11 @@ public sealed class RuntimeIpcClient(string endpoint) : IRuntimeClient, IAsyncDi
     public Task<PullRequestInfoDto> GetPullRequestStatusAsync(string cwd, CancellationToken ct = default)
         => CallAsync<PullRequestInfoDto>(IpcJson.GitPrStatus, new { cwd }, ct);
     /// <summary>
+    /// Reads PR reviews and inline comments from the configured GitHub repository.
+    /// </summary>
+    public Task<PullRequestFeedbackDto> GetPullRequestFeedbackAsync(string cwd, CancellationToken ct = default)
+        => CallAsync<PullRequestFeedbackDto>(IpcJson.GitPrFeedback, new { cwd }, ct);
+    /// <summary>
     /// Gets, sets, or exposes the ct member value.
     /// Callers use this member to access the containing type state.
     /// </summary>

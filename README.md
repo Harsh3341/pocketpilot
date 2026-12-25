@@ -22,6 +22,7 @@ No PocketPilot cloud account, no hosted relay server, no VPN, and no inbound por
   - Streaming agent chat, live tool activity timeline, and inline Approve/Deny & Question cards
   - **Provider-enforced Plan mode** for Claude Code and Codex, with a persistent Plan/Build switch and editable per-session checklist
   - **Review workspace** with changed-file summary, Monaco diffs, line comments, and direct feedback handoff to the agent
+  - **Pull request feedback loop** that imports GitHub review summaries and inline comments, then sends selected items to the active agent
   - **Monaco Editor** (syntax highlighting, `Ctrl+S` save) and side-by-side **Monaco Diff Viewer**
   - Integrated **xterm.js** terminal and `Ctrl+K` command palette
   - **System-tray persistence** — closing the IDE window never stops running agents or remote channels

@@ -297,6 +297,24 @@ export interface PullRequestInfoDto {
   error?: string | null;
 }
 
+export interface PullRequestFeedbackItemDto {
+  id: string;
+  kind: string;
+  author: string;
+  body: string;
+  path?: string | null;
+  line?: number | null;
+  url?: string | null;
+}
+
+export interface PullRequestFeedbackDto {
+  exists: boolean;
+  number?: number | null;
+  url?: string | null;
+  items: PullRequestFeedbackItemDto[];
+  error?: string | null;
+}
+
 export interface VillageDistrictDto {
   id: string;
   slug: string;

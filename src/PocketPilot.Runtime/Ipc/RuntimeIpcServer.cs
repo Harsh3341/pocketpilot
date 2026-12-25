@@ -449,6 +449,9 @@ public sealed class RuntimeIpcServer(PocketPilotRuntime runtime, string endpoint
             case IpcJson.GitPrStatus:
                 return await runtime.GetPullRequestStatusAsync(RequireString(p, "cwd"), ct);
 
+            case IpcJson.GitPrFeedback:
+                return await runtime.GetPullRequestFeedbackAsync(RequireString(p, "cwd"), ct);
+
 
             case IpcJson.WorktreesList:
                 return await runtime.ListWorktreesAsync(RequireString(p, "repoPath"), ct);
