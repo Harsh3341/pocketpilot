@@ -22,11 +22,30 @@ public sealed class WorkspaceWatcher(
 
     private sealed class WatchedRoot : IDisposable
     {
+        /// <summary>
+        /// Gets, sets, or exposes the init member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public required string Cwd { get; init; }
+        /// <summary>
+        /// Gets, sets, or exposes the init member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public required FileSystemWatcher Watcher { get; init; }
+        /// <summary>
+        /// Gets, sets, or exposes the TimerLock member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public readonly object TimerLock = new();
+        /// <summary>
+        /// Gets, sets, or exposes the PendingDebounce member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public CancellationTokenSource? PendingDebounce;
-
+        /// <summary>
+        /// Performs the Dispose operation.
+        /// It exposes this behavior to callers of the containing type.
+        /// </summary>
         public void Dispose()
         {
             try { Watcher.EnableRaisingEvents = false; } catch { }
@@ -43,7 +62,10 @@ public sealed class WorkspaceWatcher(
     private readonly ConcurrentDictionary<string, WatchedRoot> _watchers = new(
         OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
     private volatile bool _disposed;
-
+    /// <summary>
+    /// Performs the Watch operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public void Watch(string cwd)
     {
         if (_disposed || string.IsNullOrWhiteSpace(cwd)) return;
@@ -143,7 +165,10 @@ public sealed class WorkspaceWatcher(
         }
         return false;
     }
-
+    /// <summary>
+    /// Performs the Dispose operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public void Dispose()
     {
         if (_disposed) return;

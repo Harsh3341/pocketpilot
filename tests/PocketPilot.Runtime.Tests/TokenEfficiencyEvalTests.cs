@@ -13,7 +13,10 @@ namespace PocketPilot.Runtime.Tests;
 public sealed class TokenEfficiencyEvalTests
 {
     private static JsonElement Json(string value) => JsonDocument.Parse(value).RootElement.Clone();
-
+    /// <summary>
+    /// Performs the ClaudeUsage_MatchesTokenEfficiencyScorecard operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     [Theory]
     [InlineData("claude-cached-turn", 1200, 300, 4000, 50, 5250, 76.190476)]
     [InlineData("claude-uncached-turn", 5200, 700, 0, 0, 5200, 0)]
@@ -41,7 +44,10 @@ public sealed class TokenEfficiencyEvalTests
         Assert.Equal(expectedCacheReadPercent, CacheReadPercent(usage)!.Value, precision: 4);
         Assert.Equal(promptTokens + output, TotalProcessedTokens(usage));
     }
-
+    /// <summary>
+    /// Performs the CodexCumulativeNotifications_AreScoredAsOneTurnNotRepeatedTotals operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     [Fact]
     public void CodexCumulativeNotifications_AreScoredAsOneTurnNotRepeatedTotals()
     {
@@ -62,7 +68,10 @@ public sealed class TokenEfficiencyEvalTests
         Assert.Equal(40, CacheReadPercent(usage)!.Value, precision: 4);
         Assert.Equal(1750, TotalProcessedTokens(usage));
     }
-
+    /// <summary>
+    /// Performs the ZeroPromptTokens_HasUndefinedCacheAndContextPercentages operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     [Fact]
     public void ZeroPromptTokens_HasUndefinedCacheAndContextPercentages()
     {
@@ -72,7 +81,10 @@ public sealed class TokenEfficiencyEvalTests
         Assert.Null(CacheReadPercent(usage));
         Assert.Null(ReportedCost(usage));
     }
-
+    /// <summary>
+    /// Performs the ContextUtilization_UsesContextTokensAndWindowSeparatelyFromBillablePrompt operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     [Fact]
     public void ContextUtilization_UsesContextTokensAndWindowSeparatelyFromBillablePrompt()
     {

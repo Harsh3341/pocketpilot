@@ -5,9 +5,15 @@ using PocketPilot.Core;
 
 namespace PocketPilot.Providers.Claude;
 
-/// <summary>Finds and reads saved Claude transcripts.</summary>
+/// <summary>
+/// Finds and reads saved Claude transcripts.
+/// </summary>
 public static class ClaudeHistory
 {
+    /// <summary>
+    /// Performs the List operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public static IReadOnlyList<SavedSessionInfoDto> List(AppConfig config, int limit = 10)
     {
         string root = ProjectsRoot();
@@ -38,7 +44,10 @@ public static class ClaudeHistory
         }
         return result;
     }
-
+    /// <summary>
+    /// Provides the documented public member of this PocketPilot type.
+    /// Callers use it as part of the application API.
+    /// </summary>
     public static SavedSessionInfoDto? Find(string id, AppConfig config)
     {
         if (!IsValidId(id)) return null;
@@ -60,7 +69,10 @@ public static class ClaudeHistory
         }
         return null;
     }
-
+    /// <summary>
+    /// Performs the IsValidId operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public static bool IsValidId(string id)
         => id.Length is >= 8 and <= 80 &&
            id.All(c => char.IsLetterOrDigit(c) || c == '-' || c == '_');

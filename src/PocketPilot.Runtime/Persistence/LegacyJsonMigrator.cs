@@ -5,7 +5,9 @@ using PocketPilot.Core;
 
 namespace PocketPilot.Runtime.Persistence;
 
-/// <summary>Idempotently migrates legacy .data/state.json records into SQLite with backup.</summary>
+/// <summary>
+/// Idempotently migrates legacy .data/state.json records into SQLite with backup.
+/// </summary>
 public static class LegacyJsonMigrator
 {
     private const string MigrationKey = "legacy_state_json_v1";
@@ -30,10 +32,15 @@ public static class LegacyJsonMigrator
     {
         [JsonPropertyName("chats")] public Dictionary<string, LegacyChatState> Chats { get; set; } = new();
     }
-
+    /// <summary>
+    /// Carries MigrationResult data between PocketPilot components.
+    /// Its members form a serialized or in-process contract for callers.
+    /// </summary>
     public sealed record MigrationResult(bool Migrated, int ImportedSessions, string? BackupPath);
 
-    /// <summary>Migrates state.json into SQLite once, creating a backup before importing.</summary>
+    /// <summary>
+    /// Migrates state.json into SQLite once, creating a backup before importing.
+    /// </summary>
     public static MigrationResult MigrateIfNeeded(string dataDir, SqliteSessionStore store)
     {
         if (store.GetMetadata(MigrationKey) is not null)

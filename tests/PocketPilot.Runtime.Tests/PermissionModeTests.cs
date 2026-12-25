@@ -7,7 +7,10 @@ using PocketPilot.Runtime.Persistence;
 using Xunit;
 
 namespace PocketPilot.Runtime.Tests;
-
+/// <summary>
+/// Represents the PermissionModeTests type in PocketPilot.
+/// It groups related behavior and data used by the application.
+/// </summary>
 public sealed class PermissionModeTests : IDisposable
 {
     private readonly string _tempDir;
@@ -15,7 +18,10 @@ public sealed class PermissionModeTests : IDisposable
     private readonly RuntimeEventBus _bus;
     private readonly ApprovalManager _approvals;
     private readonly WorkspaceDto _workspace;
-
+    /// <summary>
+    /// Provides the documented public member of this PocketPilot type.
+    /// Callers use it as part of the application API.
+    /// </summary>
     public PermissionModeTests()
     {
         _tempDir = Path.Combine(Path.GetTempPath(), $"pp-perm-test-{Guid.NewGuid():N}");
@@ -25,13 +31,19 @@ public sealed class PermissionModeTests : IDisposable
         _approvals = new ApprovalManager(_store, _bus, timeoutSec: 30);
         _workspace = _store.EnsureWorkspace(_tempDir);
     }
-
+    /// <summary>
+    /// Performs the Dispose operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public void Dispose()
     {
         _store.Dispose();
         try { Directory.Delete(_tempDir, recursive: true); } catch { }
     }
-
+    /// <summary>
+    /// Performs the FullAccess_AutoApprovesToolRequests operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     [Fact]
     public async Task FullAccess_AutoApprovesToolRequests()
     {
@@ -44,7 +56,10 @@ public sealed class PermissionModeTests : IDisposable
         Assert.Equal(ApprovalDecision.Allow, decision);
         Assert.Empty(_approvals.ListPending());
     }
-
+    /// <summary>
+    /// Performs the AutoAcceptEdits_AllowsEdits_PromptsForShell operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     [Fact]
     public async Task AutoAcceptEdits_AllowsEdits_PromptsForShell()
     {
@@ -64,7 +79,10 @@ public sealed class PermissionModeTests : IDisposable
         Assert.Equal(DecisionResolutionStatus.Resolved, res.Status);
         Assert.Equal(ApprovalDecision.Deny, await bashTask);
     }
-
+    /// <summary>
+    /// Performs the AlwaysAllowInProject_PersistsRule_AndAutoApprovesFutureCallsUntilRevoked operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     [Fact]
     public async Task AlwaysAllowInProject_PersistsRule_AndAutoApprovesFutureCallsUntilRevoked()
     {
@@ -95,7 +113,10 @@ public sealed class PermissionModeTests : IDisposable
         _approvals.ResolveApproval(_approvals.ListPending()[0].Id, ApprovalDecision.Deny, "test");
         Assert.Equal(ApprovalDecision.Deny, await third);
     }
-
+    /// <summary>
+    /// Performs the FullAccess_NeverBypassesUserQuestions operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     [Fact]
     public async Task FullAccess_NeverBypassesUserQuestions()
     {

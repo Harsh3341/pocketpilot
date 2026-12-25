@@ -12,7 +12,10 @@ internal static class EvalCommand
     {
         WriteIndented = false,
     };
-
+    /// <summary>
+    /// Performs the RunAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public static async Task<int> RunAsync(string[] args)
     {
         if (args.Length > 1 && args[1].Equals("compare", StringComparison.OrdinalIgnoreCase))

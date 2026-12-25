@@ -3,9 +3,15 @@ using PocketPilot.Core;
 
 namespace PocketPilot.Providers.Claude;
 
-/// <summary>Writes the temporary Claude settings with the permission hook.</summary>
+/// <summary>
+/// Writes the temporary Claude settings with the permission hook.
+/// </summary>
 public static class ClaudeSettings
 {
+    /// <summary>
+    /// Performs the Write operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public static string Write(AppConfig config, string dataDir)
     {
         dataDir = Path.GetFullPath(dataDir);

@@ -8,7 +8,9 @@ using PocketPilot.Core;
 
 namespace PocketPilot.Runtime;
 
-/// <summary>Installs non-executable agent extension bundles and manages durable workflow definitions.</summary>
+/// <summary>
+/// Installs non-executable agent extension bundles and manages durable workflow definitions.
+/// </summary>
 public sealed class ExtensionManagementService
 {
     private readonly AppConfig config;
@@ -19,7 +21,10 @@ public sealed class ExtensionManagementService
     private const string PluginIndexKey = "agent_plugins_v1";
     private const string WorkflowIndexKey = "workflows_v1";
     private const string WorkflowRunsKey = "workflow_runs_v1";
-
+    /// <summary>
+    /// Gets, sets, or exposes the userSkillsRoot member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public ExtensionManagementService(AppConfig config, Persistence.SqliteSessionStore store, string? userSkillsRoot = null)
     {
         this.config = config;
@@ -27,10 +32,16 @@ public sealed class ExtensionManagementService
         _pluginRoot = Path.Combine(config.DataDir, "plugins");
         _userSkillsRoot = userSkillsRoot ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
     }
-
+    /// <summary>
+    /// Performs the ListPlugins operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public IReadOnlyList<AgentPluginManifestDto> ListPlugins()
         => ReadList<AgentPluginManifestDto>(PluginIndexKey).OrderBy(plugin => plugin.Name, StringComparer.OrdinalIgnoreCase).ToList();
-
+    /// <summary>
+    /// Gets, sets, or exposes the ct member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public async Task<IReadOnlyList<AgentPluginCatalogEntryDto>> GetPluginCatalogAsync(string catalogUrl, CancellationToken ct = default)
     {
         if (!Uri.TryCreate(catalogUrl, UriKind.Absolute, out Uri? uri) || uri.Scheme != Uri.UriSchemeHttps)
@@ -68,7 +79,10 @@ public sealed class ExtensionManagementService
         }
         return result;
     }
-
+    /// <summary>
+    /// Performs the InstallPluginAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public async Task<AgentPluginManifestDto> InstallPluginAsync(InstallAgentPluginRequest request, CancellationToken ct = default)
     {
         string source = request.Source.Trim();
@@ -144,7 +158,10 @@ public sealed class ExtensionManagementService
         }
         finally { if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true); }
     }
-
+    /// <summary>
+    /// Provides the documented public member of this PocketPilot type.
+    /// Callers use it as part of the application API.
+    /// </summary>
     public AgentPluginManifestDto SetPluginEnabled(string id, bool enabled)
     {
         List<AgentPluginManifestDto> plugins = ListPlugins().ToList();
@@ -156,7 +173,10 @@ public sealed class ExtensionManagementService
         WriteList(PluginIndexKey, plugins);
         return plugins[index];
     }
-
+    /// <summary>
+    /// Performs the UninstallPlugin operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public bool UninstallPlugin(string id)
     {
         List<AgentPluginManifestDto> plugins = ListPlugins().ToList();
@@ -170,7 +190,10 @@ public sealed class ExtensionManagementService
         WriteList(PluginIndexKey, plugins.Where(item => item.Id != plugin.Id).ToList());
         return true;
     }
-
+    /// <summary>
+    /// Performs the ListSkills operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public IReadOnlyList<AgentSkillDto> ListSkills(string? workspacePath = null)
     {
         List<AgentSkillDto> result = [];
@@ -191,7 +214,10 @@ public sealed class ExtensionManagementService
         }
         return result.GroupBy(item => item.Path, StringComparer.OrdinalIgnoreCase).Select(group => group.First()).OrderBy(item => item.Name, StringComparer.OrdinalIgnoreCase).ToList();
     }
-
+    /// <summary>
+    /// Performs the SaveSkill operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public IReadOnlyList<AgentSkillDto> SaveSkill(SaveAgentSkillRequest request)
     {
         string slug = Regex.Replace(request.Name.Trim().ToLowerInvariant(), "[^a-z0-9-]+", "-").Trim('-');
@@ -227,12 +253,18 @@ public sealed class ExtensionManagementService
         }
         return saved;
     }
-
+    /// <summary>
+    /// Performs the ListWorkflows operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public IReadOnlyList<WorkflowDefinitionDto> ListWorkflows(string? workspacePath = null)
         => ReadList<WorkflowDefinitionDto>(WorkflowIndexKey)
             .Where(workflow => string.IsNullOrWhiteSpace(workspacePath) || string.IsNullOrWhiteSpace(workflow.WorkspacePath) || PathEquals(workflow.WorkspacePath, workspacePath))
             .OrderBy(workflow => workflow.Name, StringComparer.OrdinalIgnoreCase).ToList();
-
+    /// <summary>
+    /// Provides the documented public member of this PocketPilot type.
+    /// Callers use it as part of the application API.
+    /// </summary>
     public WorkflowDefinitionDto SaveWorkflow(SaveWorkflowRequest request)
     {
         string name = request.Name.Trim();
@@ -252,7 +284,10 @@ public sealed class ExtensionManagementService
         all.RemoveAll(item => item.Id == workflow.Id); all.Add(workflow); WriteList(WorkflowIndexKey, all);
         return workflow;
     }
-
+    /// <summary>
+    /// Performs the DeleteWorkflow operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public bool DeleteWorkflow(string id)
     {
         List<WorkflowDefinitionDto> all = ReadList<WorkflowDefinitionDto>(WorkflowIndexKey);
@@ -260,10 +295,16 @@ public sealed class ExtensionManagementService
         if (removed > 0) WriteList(WorkflowIndexKey, all);
         return removed > 0;
     }
-
+    /// <summary>
+    /// Performs the ListWorkflowRuns operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public IReadOnlyList<WorkflowRunDto> ListWorkflowRuns(string? workflowId = null)
         => ReadList<WorkflowRunDto>(WorkflowRunsKey).Where(run => string.IsNullOrWhiteSpace(workflowId) || run.WorkflowId == workflowId).OrderByDescending(run => run.StartedAt).ToList();
-
+    /// <summary>
+    /// Performs the SaveWorkflowRun operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public void SaveWorkflowRun(WorkflowRunDto run)
     {
         List<WorkflowRunDto> all = ReadList<WorkflowRunDto>(WorkflowRunsKey);

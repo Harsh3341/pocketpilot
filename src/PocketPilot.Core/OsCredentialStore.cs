@@ -14,6 +14,10 @@ namespace PocketPilot.Core;
 /// </summary>
 public sealed class OsCredentialStore
 {
+    /// <summary>
+    /// Gets, sets, or exposes the KnownKeys member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public static readonly IReadOnlyList<string> KnownKeys =
     [
         "TELEGRAM_BOT_TOKEN",
@@ -31,18 +35,27 @@ public sealed class OsCredentialStore
     private const string MacServiceName = "PocketPilot";
     private readonly string _filePath;
     private readonly object _lock = new();
-
+    /// <summary>
+    /// Gets, sets, or exposes the BackendName member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public string BackendName => OperatingSystem.IsWindows()
         ? "Windows DPAPI (CurrentUser)"
         : OperatingSystem.IsMacOS()
             ? "macOS Keychain"
             : "Linux Private Store (0600)";
-
+    /// <summary>
+    /// Gets, sets, or exposes the customFilePath member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public OsCredentialStore(string? customFilePath = null)
     {
         _filePath = customFilePath ?? DefaultStorePath();
     }
-
+    /// <summary>
+    /// Performs the DefaultStorePath operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public static string DefaultStorePath()
     {
         if (OperatingSystem.IsWindows())
@@ -54,7 +67,10 @@ public sealed class OsCredentialStore
         string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         return Path.Combine(home, ".config", "pocketpilot", "credentials.json");
     }
-
+    /// <summary>
+    /// Provides the documented public member of this PocketPilot type.
+    /// Callers use it as part of the application API.
+    /// </summary>
     public string? Get(string key)
     {
         string normalized = NormalizeKey(key);
@@ -72,7 +88,10 @@ public sealed class OsCredentialStore
                 : null;
         }
     }
-
+    /// <summary>
+    /// Performs the Set operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public void Set(string key, string value)
     {
         string normalized = NormalizeKey(key);
@@ -92,7 +111,10 @@ public sealed class OsCredentialStore
             SaveAllUnlocked(map);
         }
     }
-
+    /// <summary>
+    /// Performs the Delete operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public bool Delete(string key)
     {
         string normalized = NormalizeKey(key);
@@ -110,7 +132,10 @@ public sealed class OsCredentialStore
             return removed;
         }
     }
-
+    /// <summary>
+    /// Performs the ListKeys operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public IReadOnlyList<string> ListKeys()
     {
         lock (_lock)
@@ -227,7 +252,15 @@ public sealed class OsCredentialStore
         [StructLayout(LayoutKind.Sequential)]
         private struct DataBlob
         {
+            /// <summary>
+            /// Gets, sets, or exposes the cbData member value.
+            /// Callers use this member to access the containing type state.
+            /// </summary>
             public int cbData;
+            /// <summary>
+            /// Gets, sets, or exposes the pbData member value.
+            /// Callers use this member to access the containing type state.
+            /// </summary>
             public nint pbData;
         }
 
@@ -253,7 +286,10 @@ public sealed class OsCredentialStore
 
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern nint LocalFree(nint hMem);
-
+        /// <summary>
+        /// Provides the documented public member of this PocketPilot type.
+        /// Callers use it as part of the application API.
+        /// </summary>
         public static byte[] Protect(byte[] plain)
         {
             DataBlob input = AllocBlob(plain);
@@ -269,7 +305,10 @@ public sealed class OsCredentialStore
                 if (input.pbData != nint.Zero) Marshal.FreeHGlobal(input.pbData);
             }
         }
-
+        /// <summary>
+        /// Provides the documented public member of this PocketPilot type.
+        /// Callers use it as part of the application API.
+        /// </summary>
         public static byte[] Unprotect(byte[] cipher)
         {
             DataBlob input = AllocBlob(cipher);

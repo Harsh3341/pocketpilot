@@ -17,7 +17,10 @@ public sealed class NotificationRouter
     private readonly List<AwaySummaryItemDto> _awayItems = new();
     private bool _awayEnabled;
     private DateTimeOffset? _awayEnabledAt;
-
+    /// <summary>
+    /// Provides the documented public member of this PocketPilot type.
+    /// Callers use it as part of the application API.
+    /// </summary>
     public NotificationRouter(
         RuntimeEventBus eventBus,
         Func<string, string?> sessionLabelResolver,
@@ -29,7 +32,10 @@ public sealed class NotificationRouter
         _awayEnabledAt = initialAwayMode ? DateTimeOffset.UtcNow : null;
         _eventBus.Published += ObserveEvent;
     }
-
+    /// <summary>
+    /// Provides the documented public member of this PocketPilot type.
+    /// Callers use it as part of the application API.
+    /// </summary>
     public AwayModeStateDto GetState()
     {
         lock (_lock)
@@ -37,7 +43,10 @@ public sealed class NotificationRouter
             return new AwayModeStateDto(_awayEnabled, _awayEnabledAt, _awayItems.Count);
         }
     }
-
+    /// <summary>
+    /// Provides the documented public member of this PocketPilot type.
+    /// Callers use it as part of the application API.
+    /// </summary>
     public AwayModeStateDto SetAwayMode(bool enabled)
     {
         DateTimeOffset now = DateTimeOffset.UtcNow;
@@ -68,7 +77,10 @@ public sealed class NotificationRouter
 
         return state;
     }
-
+    /// <summary>
+    /// Gets, sets, or exposes the clear member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public AwaySummaryDto GetAwaySummary(bool clear = false)
     {
         lock (_lock)

@@ -5,13 +5,18 @@ using PocketPilot.Core;
 
 namespace PocketPilot.Channels.Discord;
 
-/// <summary>Minimal Discord REST API v10 client for sending/editing messages and responding to interactions.</summary>
+/// <summary>
+/// Minimal Discord REST API v10 client for sending/editing messages and responding to interactions.
+/// </summary>
 public sealed class DiscordRestClient : IDisposable
 {
     private const int MaxMessageLength = 1950;
     private readonly HttpClient _http;
     private readonly string _apiBase;
-
+    /// <summary>
+    /// Gets, sets, or exposes the apiBase member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public DiscordRestClient(string botToken, string apiBase = "https://discord.com/api/v10")
     {
         _apiBase = apiBase.TrimEnd('/');
@@ -19,7 +24,10 @@ public sealed class DiscordRestClient : IDisposable
         _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bot", botToken);
         _http.DefaultRequestHeaders.UserAgent.ParseAdd("PocketPilot/0.3 (+https://github.com/pocketpilot)");
     }
-
+    /// <summary>
+    /// Performs the SendMessageAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public async Task<string?> SendMessageAsync(
         string channelId,
         string content,
@@ -56,7 +64,10 @@ public sealed class DiscordRestClient : IDisposable
 
         return lastMessageId;
     }
-
+    /// <summary>
+    /// Performs the EditMessageAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public async Task EditMessageAsync(
         string channelId,
         string messageId,
@@ -85,7 +96,10 @@ public sealed class DiscordRestClient : IDisposable
             Log.Debug($"Discord EditMessage failed ({(int)resp.StatusCode}): {err}");
         }
     }
-
+    /// <summary>
+    /// Performs the RespondInteractionUpdateAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public async Task RespondInteractionUpdateAsync(
         string interactionId,
         string interactionToken,
@@ -113,7 +127,10 @@ public sealed class DiscordRestClient : IDisposable
             Log.Debug($"Discord interaction callback failed ({(int)resp.StatusCode}): {err}");
         }
     }
-
+    /// <summary>
+    /// Provides the documented public member of this PocketPilot type.
+    /// Callers use it as part of the application API.
+    /// </summary>
     public static object[] BuildApprovalButtons(string decisionId) =>
     [
         new
@@ -173,6 +190,9 @@ public sealed class DiscordRestClient : IDisposable
         }
         return result;
     }
-
+    /// <summary>
+    /// Performs the Dispose operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public void Dispose() => _http.Dispose();
 }

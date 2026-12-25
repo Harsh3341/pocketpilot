@@ -16,9 +16,15 @@ public sealed class RuntimeIpcServer(PocketPilotRuntime runtime, string endpoint
     private readonly CancellationTokenSource _cts = new();
     private Socket? _unixListener;
     private Task? _acceptLoop;
-
+    /// <summary>
+    /// Gets, sets, or exposes the endpoint member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public string Endpoint { get; } = endpoint;
-
+    /// <summary>
+    /// Performs the StartAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public Task StartAsync(CancellationToken ct = default)
     {
         if (OperatingSystem.IsWindows())
@@ -620,7 +626,10 @@ public sealed class RuntimeIpcServer(PocketPilotRuntime runtime, string endpoint
 
     private static object ErrorResponse(JsonElement id, int code, string message)
         => new { jsonrpc = "2.0", id, error = new { code, message } };
-
+    /// <summary>
+    /// Performs the DisposeAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public async ValueTask DisposeAsync()
     {
         _cts.Cancel();

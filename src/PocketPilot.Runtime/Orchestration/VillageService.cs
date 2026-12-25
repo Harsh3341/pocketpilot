@@ -11,6 +11,10 @@ namespace PocketPilot.Runtime.Orchestration;
 /// </summary>
 public sealed class VillageService(PocketPilotRuntime runtime, SqliteSessionStore store)
 {
+    /// <summary>
+    /// Provides the documented public member of this PocketPilot type.
+    /// Callers use it as part of the application API.
+    /// </summary>
     public VillageStateDto GetVillage(string workspacePath)
     {
         EnsureDefaultDistricts();
@@ -24,20 +28,29 @@ public sealed class VillageService(PocketPilotRuntime runtime, SqliteSessionStor
 
         return new VillageStateDto(workspacePath, townHallLevel, totalMissions, enriched);
     }
-
+    /// <summary>
+    /// Provides the documented public member of this PocketPilot type.
+    /// Callers use it as part of the application API.
+    /// </summary>
     public VillageDistrictDto UpsertDistrict(UpsertVillageDistrictRequest request)
     {
         EnsureDefaultDistricts();
         VillageDistrictDto saved = store.UpsertVillageDistrict(request);
         return EnrichDistrictStatuses([saved])[0];
     }
-
+    /// <summary>
+    /// Performs the DeleteDistrict operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public bool DeleteDistrict(string districtId)
     {
         EnsureDefaultDistricts();
         return store.DeleteVillageDistrict(districtId);
     }
-
+    /// <summary>
+    /// Provides the documented public member of this PocketPilot type.
+    /// Callers use it as part of the application API.
+    /// </summary>
     public VillageRouteResultDto RouteTask(string workspacePath, string prompt)
     {
         VillageStateDto village = GetVillage(workspacePath);
@@ -95,7 +108,10 @@ public sealed class VillageService(PocketPilotRuntime runtime, SqliteSessionStor
             [townHall],
             "No specialized district keywords matched; handled by Town Hall (Architect & Coordinator).");
     }
-
+    /// <summary>
+    /// Performs the DispatchAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public async Task<VillageDispatchResultDto> DispatchAsync(
         VillageDispatchRequest request,
         CancellationToken ct = default)

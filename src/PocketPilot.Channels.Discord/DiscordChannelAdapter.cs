@@ -20,7 +20,15 @@ public sealed class DiscordChannelAdapter : IChannelAdapter
 
     private sealed class ApprovalMessageRecord
     {
+        /// <summary>
+        /// Gets, sets, or exposes the init member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public required string BaseText { get; init; }
+        /// <summary>
+        /// Gets, sets, or exposes the set member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public string? MessageId { get; set; }
     }
 
@@ -33,16 +41,25 @@ public sealed class DiscordChannelAdapter : IChannelAdapter
     private Task? _gatewayTask;
     private Task? _eventTask;
     private long? _lastSequence;
-
+    /// <summary>
+    /// Gets, sets, or exposes the ChannelType member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public string Name => ChannelType;
-
+    /// <summary>
+    /// Provides the documented public member of this PocketPilot type.
+    /// Callers use it as part of the application API.
+    /// </summary>
     public DiscordChannelAdapter(PocketPilotRuntime runtime, DiscordConfig config)
     {
         _runtime = runtime;
         _config = config;
         _rest = new DiscordRestClient(config.BotToken, config.ApiBase);
     }
-
+    /// <summary>
+    /// Performs the StartAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public Task StartAsync(CancellationToken ct)
     {
         _cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -52,7 +69,10 @@ public sealed class DiscordChannelAdapter : IChannelAdapter
         Log.Info($"Discord channel adapter started (channel {_config.AllowedChannelId}).");
         return Task.CompletedTask;
     }
-
+    /// <summary>
+    /// Performs the StopAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public async Task StopAsync(CancellationToken ct)
     {
         if (_cts is null) return;
@@ -68,7 +88,10 @@ public sealed class DiscordChannelAdapter : IChannelAdapter
         _cts.Dispose();
         _cts = null;
     }
-
+    /// <summary>
+    /// Performs the DisposeAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public async ValueTask DisposeAsync()
     {
         await StopAsync(CancellationToken.None);

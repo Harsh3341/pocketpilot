@@ -6,7 +6,9 @@ using PocketPilot.Core;
 
 namespace PocketPilot.Providers.Codex;
 
-/// <summary>JSON-RPC client for a child codex app-server process.</summary>
+/// <summary>
+/// JSON-RPC client for a child codex app-server process.
+/// </summary>
 public sealed class CodexRpcClient(AppConfig config) : IAsyncDisposable
 {
     private Process? _process;
@@ -15,11 +17,25 @@ public sealed class CodexRpcClient(AppConfig config) : IAsyncDisposable
     private readonly ConcurrentDictionary<string, TaskCompletionSource<JsonElement>> _pending = new();
     private int _nextId;
     private Task? _readLoop;
-
+    /// <summary>
+    /// Gets, sets, or exposes the set member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public Func<string, JsonElement, Task<JsonElement?>>? ServerRequestHandler { get; set; }
+    /// <summary>
+    /// Gets, sets, or exposes the set member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public Action<string, JsonElement>? NotificationHandler { get; set; }
+    /// <summary>
+    /// Gets, sets, or exposes the Exited member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public event Action? Exited;
-
+    /// <summary>
+    /// Performs the StartAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public async Task StartAsync(CancellationToken ct)
     {
         ProcessStartInfo psi = new ProcessStartInfo
@@ -86,7 +102,10 @@ public sealed class CodexRpcClient(AppConfig config) : IAsyncDisposable
         SendNotification("initialized", new { });
         Log.Debug($"codex initialized: {init}");
     }
-
+    /// <summary>
+    /// Performs the RequestAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public async Task<JsonElement> RequestAsync(
         string method, object? @params, TimeSpan timeout, CancellationToken ct = default)
     {
@@ -112,7 +131,10 @@ public sealed class CodexRpcClient(AppConfig config) : IAsyncDisposable
 
         return await tcs.Task;
     }
-
+    /// <summary>
+    /// Performs the SendNotification operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public void SendNotification(string method, object? @params)
         => SendRaw(new Dictionary<string, object?> { ["method"] = method, ["params"] = @params });
 
@@ -235,7 +257,10 @@ public sealed class CodexRpcClient(AppConfig config) : IAsyncDisposable
                 tcs.TrySetException(error);
         }
     }
-
+    /// <summary>
+    /// Performs the DisposeAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public async ValueTask DisposeAsync()
     {
         Process? process = _process;

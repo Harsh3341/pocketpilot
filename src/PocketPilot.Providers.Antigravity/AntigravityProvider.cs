@@ -16,11 +16,20 @@ public sealed class AntigravityProvider : IAgentProvider, IAgentUsageLimits
     private readonly SemaphoreSlim _usageLock = new(1, 1);
     private ProviderLimitsDto? _cachedLimits;
     private DateTimeOffset _cachedAt;
-
+    /// <summary>
+    /// Gets, sets, or exposes the Name member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public string Name => "antigravity";
-
+    /// <summary>
+    /// Gets, sets, or exposes the get member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public string ResolvedCommand { get; }
-
+    /// <summary>
+    /// Provides the documented public member of this PocketPilot type.
+    /// Callers use it as part of the application API.
+    /// </summary>
     public AntigravityProvider(AppConfig config, IApprovalService approvals)
     {
         ResolvedCommand = ResolveCliPath(config.AntigravityBin);
@@ -28,19 +37,34 @@ public sealed class AntigravityProvider : IAgentProvider, IAgentUsageLimits
             new AcpProviderConfig(Name, ResolvedCommand, ["acp"]),
             approvals);
     }
-
+    /// <summary>
+    /// Performs the RunTurnAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public Task RunTurnAsync(ProviderTurnContext context, ITurnEventSink sink, CancellationToken ct)
         => _acp.RunTurnAsync(context, sink, ct);
-
+    /// <summary>
+    /// Performs the InterruptAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public Task InterruptAsync(SessionDto session, string? providerTurnId, CancellationToken ct = default)
         => _acp.InterruptAsync(session, providerTurnId, ct);
-
+    /// <summary>
+    /// Gets, sets, or exposes the ct member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public Task<IReadOnlyList<SavedSessionInfoDto>> ListSavedSessionsAsync(int limit = 10, CancellationToken ct = default)
         => _acp.ListSavedSessionsAsync(limit, ct);
-
+    /// <summary>
+    /// Performs the FindSavedSessionAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public Task<SavedSessionInfoDto?> FindSavedSessionAsync(string engineSessionId, CancellationToken ct = default)
         => _acp.FindSavedSessionAsync(engineSessionId, ct);
-
+    /// <summary>
+    /// Performs the GetUsageLimitsAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public async Task<ProviderLimitsDto?> GetUsageLimitsAsync(CancellationToken ct = default)
     {
         if (_cachedLimits is not null && DateTimeOffset.UtcNow - _cachedAt < TimeSpan.FromMinutes(1))
@@ -168,7 +192,10 @@ public sealed class AntigravityProvider : IAgentProvider, IAgentUsageLimits
 
     private static string? ReadString(JsonElement element, string name)
         => element.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
-
+    /// <summary>
+    /// Performs the DisposeAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public async ValueTask DisposeAsync()
     {
         await _acp.DisposeAsync();

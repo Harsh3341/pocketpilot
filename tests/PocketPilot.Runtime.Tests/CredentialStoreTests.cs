@@ -8,9 +8,16 @@ using PocketPilot.Runtime.Persistence;
 using Xunit;
 
 namespace PocketPilot.Runtime.Tests;
-
+/// <summary>
+/// Represents the CredentialStoreTests type in PocketPilot.
+/// It groups related behavior and data used by the application.
+/// </summary>
 public sealed class CredentialStoreTests
 {
+    /// <summary>
+    /// Performs the OsCredentialStore_EncryptsRoundTrip_AndConfigFallsBackToStore operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     [Fact]
     public void OsCredentialStore_EncryptsRoundTrip_AndConfigFallsBackToStore()
     {
@@ -68,7 +75,10 @@ public sealed class CredentialStoreTests
             try { Directory.Delete(tempDir, recursive: true); } catch { }
         }
     }
-
+    /// <summary>
+    /// Performs the CredentialsIpc_SetsListsAndDeletes_WithoutLeakingValues operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     [Fact]
     public async Task CredentialsIpc_SetsListsAndDeletes_WithoutLeakingValues()
     {

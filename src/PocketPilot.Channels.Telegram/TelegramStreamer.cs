@@ -2,7 +2,9 @@ using PocketPilot.Core;
 
 namespace PocketPilot.Channels.Telegram;
 
-/// <summary>Streams assistant text into Telegram messages.</summary>
+/// <summary>
+/// Streams assistant text into Telegram messages.
+/// </summary>
 public sealed class TelegramStreamer(TelegramClient telegram, string chatId)
 {
     private const int MaxMessage = 3800;
@@ -12,7 +14,10 @@ public sealed class TelegramStreamer(TelegramClient telegram, string chatId)
     private long? _messageId;
     private bool _finished;
     private Task? _pump;
-
+    /// <summary>
+    /// Performs the Append operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public void Append(string? text)
     {
         if (string.IsNullOrEmpty(text)) return;
@@ -23,7 +28,10 @@ public sealed class TelegramStreamer(TelegramClient telegram, string chatId)
         }
         StartPump();
     }
-
+    /// <summary>
+    /// Performs the FinishAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public async Task FinishAsync()
     {
         lock (_lock) _finished = true;

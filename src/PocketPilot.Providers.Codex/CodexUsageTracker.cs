@@ -3,7 +3,9 @@ using PocketPilot.Contracts;
 
 namespace PocketPilot.Providers.Codex;
 
-/// <summary>Tracks normalized per-turn token usage from Codex token-usage notifications.</summary>
+/// <summary>
+/// Tracks normalized per-turn token usage from Codex token-usage notifications.
+/// </summary>
 public sealed class CodexUsageTracker
 {
     private long _turnInput;
@@ -19,11 +21,20 @@ public sealed class CodexUsageTracker
     private long? _contextUsed;
     private long? _contextWindow;
     private string? _model;
-
+    /// <summary>
+    /// Gets, sets, or exposes the set member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public TurnUsageDto? Latest { get; private set; }
-
+    /// <summary>
+    /// Gets, sets, or exposes the resumedThread member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public CodexUsageTracker(bool resumedThread = false) => _resumedThread = resumedThread;
-
+    /// <summary>
+    /// Provides the documented public member of this PocketPilot type.
+    /// Callers use it as part of the application API.
+    /// </summary>
     public TurnUsageDto? Observe(JsonElement notificationParams, string? model)
     {
         if (notificationParams.ValueKind != JsonValueKind.Object) return null;

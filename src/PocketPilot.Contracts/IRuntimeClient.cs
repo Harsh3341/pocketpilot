@@ -1,6 +1,8 @@
 namespace PocketPilot.Contracts;
 
-/// <summary>Client contract for driving the local PocketPilot runtime over IPC or in-process.</summary>
+/// <summary>
+/// Client contract for driving the local PocketPilot runtime over IPC or in-process.
+/// </summary>
 public interface IRuntimeClient
 {
     Task<RuntimeStatusDto> GetStatusAsync(CancellationToken ct = default);

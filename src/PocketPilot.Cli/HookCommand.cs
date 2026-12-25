@@ -5,9 +5,15 @@ using PocketPilot.Core;
 
 namespace PocketPilot.Cli;
 
-/// <summary>Hook shim that asks the local PocketPilot bridge for a permission decision.</summary>
+/// <summary>
+/// Hook shim that asks the local PocketPilot bridge for a permission decision.
+/// </summary>
 public static class HookCommand
 {
+    /// <summary>
+    /// Performs the RunAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public static async Task<int> RunAsync()
     {
         try

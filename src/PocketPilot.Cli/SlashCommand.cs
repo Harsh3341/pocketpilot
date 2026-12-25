@@ -2,12 +2,17 @@ using PocketPilot.Core;
 
 namespace PocketPilot.Cli;
 
-/// <summary>Installs the /to-telegram Claude Code slash command.</summary>
+/// <summary>
+/// Installs the /to-telegram Claude Code slash command.
+/// </summary>
 public static class SlashCommand
 {
     private const string Marker = "<!-- pocketpilot:handoff -->";
     private const string FileName = "to-telegram.md";
-
+    /// <summary>
+    /// Performs the PathFor operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public static string PathFor()
     {
         string? configDir = Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR");
@@ -15,7 +20,10 @@ public static class SlashCommand
             configDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude");
         return Path.Combine(configDir, "commands", FileName);
     }
-
+    /// <summary>
+    /// Provides the documented public member of this PocketPilot type.
+    /// Callers use it as part of the application API.
+    /// </summary>
     public static string? EnsureInstalled(AppConfig config)
     {
         string path = PathFor();

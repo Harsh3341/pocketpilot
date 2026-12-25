@@ -7,7 +7,9 @@ using PocketPilot.Core;
 
 namespace PocketPilot.Providers.Claude;
 
-/// <summary>Channel-independent Claude Code agent provider.</summary>
+/// <summary>
+/// Channel-independent Claude Code agent provider.
+/// </summary>
 public sealed class ClaudeProvider(AppConfig config, string settingsPath) : IAgentProvider, IAgentModelCatalog, IAgentUsageLimits
 {
     private readonly ConcurrentDictionary<string, Process> _processes = new();
@@ -21,19 +23,31 @@ public sealed class ClaudeProvider(AppConfig config, string settingsPath) : IAge
         new("sonnet", "Sonnet", Efforts),
         new("haiku", "Haiku", Efforts),
     ];
-
+    /// <summary>
+    /// Gets, sets, or exposes the Name member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public string Name => "claude";
-
+    /// <summary>
+    /// Gets, sets, or exposes the ct member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public Task<IReadOnlyList<ProviderModelDto>> ListModelsAsync(CancellationToken ct = default)
         => Task.FromResult(Models);
-
+    /// <summary>
+    /// Performs the GetUsageLimitsAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public Task<ProviderLimitsDto?> GetUsageLimitsAsync(CancellationToken ct = default)
     {
         lock (_limitsLock) return Task.FromResult<ProviderLimitsDto?>(_latestLimits ??
             new ProviderLimitsDto(Name, [], DateTimeOffset.UtcNow,
                 "Claude quota data appears after Claude Code reports a rate-limit event during a turn."));
     }
-
+    /// <summary>
+    /// Performs the RunTurnAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public async Task RunTurnAsync(ProviderTurnContext context, ITurnEventSink sink, CancellationToken ct)
     {
         ProcessStartInfo psi = new ProcessStartInfo
@@ -287,20 +301,32 @@ public sealed class ClaudeProvider(AppConfig config, string settingsPath) : IAge
 
     private static string? StringValue(JsonElement obj, string property)
         => obj.TryGetProperty(property, out JsonElement value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
-
+    /// <summary>
+    /// Performs the InterruptAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public Task InterruptAsync(SessionDto session, string? providerTurnId, CancellationToken ct = default)
     {
         if (_processes.TryGetValue(session.Id, out Process? process))
             KillProcess(process);
         return Task.CompletedTask;
     }
-
+    /// <summary>
+    /// Gets, sets, or exposes the ct member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public Task<IReadOnlyList<SavedSessionInfoDto>> ListSavedSessionsAsync(int limit = 10, CancellationToken ct = default)
         => Task.FromResult(ClaudeHistory.List(config, limit));
-
+    /// <summary>
+    /// Performs the FindSavedSessionAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public Task<SavedSessionInfoDto?> FindSavedSessionAsync(string engineSessionId, CancellationToken ct = default)
         => Task.FromResult(ClaudeHistory.Find(engineSessionId, config));
-
+    /// <summary>
+    /// Performs the DisposeAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public ValueTask DisposeAsync()
     {
         foreach (Process p in _processes.Values)

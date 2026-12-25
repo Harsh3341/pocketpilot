@@ -4,11 +4,16 @@ using PocketPilot.Core;
 
 namespace PocketPilot.Runtime.Handoff;
 
-/// <summary>Walks parent processes to find the agent that started a command.</summary>
+/// <summary>
+/// Walks parent processes to find the agent that started a command.
+/// </summary>
 public static class ProcessTree
 {
     private static readonly string[] AgentNames = { "claude", "codex" };
-
+    /// <summary>
+    /// Performs the FindAgentAncestor operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public static int FindAgentAncestor(int startPid, string? requiredName = null)
     {
         try
@@ -54,8 +59,20 @@ public static class ProcessTree
 
     private sealed class ProcessEntry
     {
+        /// <summary>
+        /// Gets, sets, or exposes the Pid member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public int Pid;
+        /// <summary>
+        /// Gets, sets, or exposes the ParentPid member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public int ParentPid;
+        /// <summary>
+        /// Gets, sets, or exposes the Name member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public string Name = "";
     }
 
@@ -141,15 +158,55 @@ public static class ProcessTree
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct PROCESSENTRY32W
     {
+        /// <summary>
+        /// Gets, sets, or exposes the dwSize member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public uint dwSize;
+        /// <summary>
+        /// Gets, sets, or exposes the cntUsage member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public uint cntUsage;
+        /// <summary>
+        /// Gets, sets, or exposes the th32ProcessID member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public uint th32ProcessID;
+        /// <summary>
+        /// Gets, sets, or exposes the th32DefaultHeapID member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public IntPtr th32DefaultHeapID;
+        /// <summary>
+        /// Gets, sets, or exposes the th32ModuleID member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public uint th32ModuleID;
+        /// <summary>
+        /// Gets, sets, or exposes the cntThreads member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public uint cntThreads;
+        /// <summary>
+        /// Gets, sets, or exposes the th32ParentProcessID member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public uint th32ParentProcessID;
+        /// <summary>
+        /// Gets, sets, or exposes the pcPriClassBase member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public int pcPriClassBase;
+        /// <summary>
+        /// Gets, sets, or exposes the dwFlags member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public uint dwFlags;
+        /// <summary>
+        /// Gets, sets, or exposes the szExeFile member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
         public string szExeFile;
     }

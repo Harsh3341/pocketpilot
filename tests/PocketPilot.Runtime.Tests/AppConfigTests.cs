@@ -4,9 +4,16 @@ using PocketPilot.Runtime.Persistence;
 using Xunit;
 
 namespace PocketPilot.Runtime.Tests;
-
+/// <summary>
+/// Represents the AppConfigTests type in PocketPilot.
+/// It groups related behavior and data used by the application.
+/// </summary>
 public sealed class AppConfigTests
 {
+    /// <summary>
+    /// Performs the Load_Succeeds_WithoutTelegramCredentials operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     [Fact]
     public void Load_Succeeds_WithoutTelegramCredentials()
     {
@@ -32,7 +39,10 @@ public sealed class AppConfigTests
             RestoreEnv(prev);
         }
     }
-
+    /// <summary>
+    /// Performs the EnsureWorkspace_AutoTrustsDirectory_WhenAllowedRootsNotExplicit operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     [Fact]
     public async Task EnsureWorkspace_AutoTrustsDirectory_WhenAllowedRootsNotExplicit()
     {
@@ -68,7 +78,10 @@ public sealed class AppConfigTests
             try { Directory.Delete(tempBase, recursive: true); } catch { }
         }
     }
-
+    /// <summary>
+    /// Performs the EnsureWorkspace_RejectsOutsidePath_WhenAllowedRootsExplicit operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     [Fact]
     public async Task EnsureWorkspace_RejectsOutsidePath_WhenAllowedRootsExplicit()
     {
@@ -100,7 +113,10 @@ public sealed class AppConfigTests
             try { Directory.Delete(tempBase, recursive: true); } catch { }
         }
     }
-
+    /// <summary>
+    /// Performs the Load_Throws_OnPartialTelegramConfiguration operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     [Fact]
     public void Load_Throws_OnPartialTelegramConfiguration()
     {

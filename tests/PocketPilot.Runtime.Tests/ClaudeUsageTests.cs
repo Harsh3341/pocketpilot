@@ -4,11 +4,17 @@ using PocketPilot.Providers.Claude;
 using Xunit;
 
 namespace PocketPilot.Runtime.Tests;
-
+/// <summary>
+/// Represents the ClaudeUsageTests type in PocketPilot.
+/// It groups related behavior and data used by the application.
+/// </summary>
 public sealed class ClaudeUsageTests
 {
     private static JsonElement Json(string s) => JsonDocument.Parse(s).RootElement.Clone();
-
+    /// <summary>
+    /// Performs the ObserveResult_ParsesFlatUsageAndCost operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     [Fact]
     public void ObserveResult_ParsesFlatUsageAndCost()
     {
@@ -27,7 +33,10 @@ public sealed class ClaudeUsageTests
         Assert.Equal(5250, usage.ContextUsedTokens);
         Assert.Null(usage.ContextWindowTokens);
     }
-
+    /// <summary>
+    /// Performs the ObserveResult_SumsModelUsageAndPicksLargestInputModelForContext operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     [Fact]
     public void ObserveResult_SumsModelUsageAndPicksLargestInputModelForContext()
     {
@@ -48,7 +57,10 @@ public sealed class ClaudeUsageTests
         Assert.Equal(200000, usage.ContextWindowTokens);
         Assert.Equal(2, usage.Models!.Count);
     }
-
+    /// <summary>
+    /// Performs the ObserveAssistant_ProvidesLiveContextUsedAndResultPrefersIt operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     [Fact]
     public void ObserveAssistant_ProvidesLiveContextUsedAndResultPrefersIt()
     {
@@ -68,7 +80,10 @@ public sealed class ClaudeUsageTests
         Assert.Equal("claude-opus-5-5", final.Model);
         Assert.Equal(200000, final.ContextWindowTokens);
     }
-
+    /// <summary>
+    /// Performs the MalformedOrMissingUsage_ReturnsNullWithoutThrowing operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     [Fact]
     public void MalformedOrMissingUsage_ReturnsNullWithoutThrowing()
     {
