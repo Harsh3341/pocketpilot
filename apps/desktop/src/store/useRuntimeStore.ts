@@ -55,12 +55,14 @@ interface RuntimeState {
   openDiff: GitFileDiffDto | null;
   reviewComments: ReviewCommentChip[];
   showNewTaskModal: boolean;
+  newTaskWorkspacePath: string | null;
   showSearchModal: boolean;
   errorBanner: string | null;
 
   setConnection: (connected: boolean, endpoint: string) => void;
   setActiveTab: (tab: CenterTab) => void;
   setShowNewTaskModal: (open: boolean) => void;
+  openNewTaskModal: (workspacePath?: string) => void;
   setShowSearchModal: (open: boolean) => void;
   clearError: () => void;
 
@@ -69,6 +71,7 @@ interface RuntimeState {
   ensureWorkspace: (folderPath: string) => Promise<WorkspaceDto | null>;
   createSession: (provider: string, cwd: string, title?: string) => Promise<SessionDto | null>;
   deleteSession: (sessionId: string) => Promise<boolean>;
+  updateSession: (sessionId: string, changes: { title?: string; provider?: string }) => Promise<void>;
   startTurn: (sessionId: string, prompt: string) => Promise<void>;
   enqueueTurn: (sessionId: string, prompt: string, mode?: FollowUpMode) => Promise<void>;
   setModelOptions: (sessionId: string, options: TurnModelOptionsDto) => void;
@@ -137,6 +140,7 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => ({
   openDiff: null,
   reviewComments: [],
   showNewTaskModal: false,
+  newTaskWorkspacePath: null,
   showSearchModal: false,
   errorBanner: null,
 
@@ -149,6 +153,7 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => ({
 
   setActiveTab: (tab) => set({ activeTab: tab }),
   setShowNewTaskModal: (open) => set({ showNewTaskModal: open }),
+  openNewTaskModal: (workspacePath) => set({ showNewTaskModal: true, newTaskWorkspacePath: workspacePath ?? null }),
   setShowSearchModal: (open) => set({ showSearchModal: open }),
   clearError: () => set({ errorBanner: null }),
 
@@ -280,6 +285,15 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => ({
     } catch (err) {
       set({ errorBanner: err instanceof Error ? err.message : String(err) });
       return false;
+    }
+  },
+
+  updateSession: async (sessionId, changes) => {
+    try {
+      const session = await bridge().call<SessionDto>('sessions.update', { sessionId, ...changes });
+      set((state) => ({ sessions: state.sessions.map((item) => item.id === sessionId ? session : item) }));
+    } catch (err) {
+      set({ errorBanner: err instanceof Error ? err.message : String(err) });
     }
   },
 

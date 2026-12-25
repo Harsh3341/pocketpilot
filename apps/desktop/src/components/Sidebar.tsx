@@ -5,13 +5,13 @@ import {
   Inbox,
   Landmark,
   Link2,
-  Loader2,
   Plus,
   ChevronDown,
   Bot,
   Circle,
   Trash2,
   Check,
+  Pencil,
   X,
 } from 'lucide-react';
 import { useRuntimeStore } from '../store/useRuntimeStore';
@@ -54,20 +54,24 @@ export function Sidebar() {
   const {
     workspaces,
     sessions,
-    status,
     activeSessionId,
     activeTab,
     pendingDecisions,
     selectSession,
     deleteSession,
-    createSession,
+    updateSession,
+    turnsBySession,
+    streamingTextByTurn,
+    activities,
     setActiveTab,
     setShowNewTaskModal,
+    openNewTaskModal,
     ensureWorkspace,
   } = useRuntimeStore();
 
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  const [creatingInWorkspace, setCreatingInWorkspace] = useState<string | null>(null);
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
   const [width, setWidth] = useState<number>(() => loadSavedSidebarWidth());
   const [isResizing, setIsResizing] = useState(false);
   const widthRef = useRef(width);
@@ -162,15 +166,8 @@ export function Sidebar() {
     if (ws) setShowNewTaskModal(true);
   };
 
-  const handleNewChatInWorkspace = async (ws: WorkspaceDto) => {
-    if (creatingInWorkspace) return;
-    setCreatingInWorkspace(ws.id);
-    const provider = status?.providers?.[0] ?? 'claude';
-    try {
-      await createSession(provider, ws.rootPath);
-    } finally {
-      setCreatingInWorkspace(null);
-    }
+  const handleNewChatInWorkspace = (ws: WorkspaceDto) => {
+    openNewTaskModal(ws.rootPath);
   };
 
   return (
@@ -191,7 +188,7 @@ export function Sidebar() {
             <FolderOpen className="h-3.5 w-3.5" />
           </button>
           <button
-            onClick={() => setShowNewTaskModal(true)}
+            onClick={() => openNewTaskModal()}
             title="New Task"
             className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
           >
@@ -224,16 +221,11 @@ export function Sidebar() {
                   </span>
                   <button
                     onClick={() => void handleNewChatInWorkspace(ws)}
-                    disabled={creatingInWorkspace !== null}
                     title={`New chat in ${ws.name}`}
                     aria-label={`New chat in ${ws.name}`}
                     className="shrink-0 rounded p-0.5 text-zinc-500 transition hover:bg-zinc-800 hover:text-zinc-100 disabled:opacity-50"
                   >
-                    {creatingInWorkspace === ws.id ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Plus className="h-3.5 w-3.5" />
-                    )}
+                    <Plus className="h-3.5 w-3.5" />
                   </button>
                 </div>
                 <div className="mt-0.5 space-y-0.5 pl-2">
@@ -257,26 +249,54 @@ export function Sidebar() {
                           : 'fill-zinc-600 text-zinc-600';
 
                       const isConfirmingDelete = confirmDeleteId === session.id;
+                      const runningTurn = (turnsBySession[session.id] ?? []).find((turn) => turn.status === 'Running');
+                      const stream = runningTurn ? streamingTextByTurn[runningTurn.id] : '';
+                      const latestActivity = [...activities].reverse().find((activity) => activity.sessionId === session.id);
+                      const preview = stream?.trim() || latestActivity?.text || (runningTurn ? runningTurn.prompt : '');
 
                       return (
                         <div
                           key={session.id}
+                        >
+                        <div
                           className={`group flex w-full items-center gap-1 rounded-md px-2 py-1.5 text-xs transition ${
                             isActive
                               ? 'bg-zinc-800/90 text-zinc-100'
                               : 'text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200'
                           }`}
                         >
-                          <button
-                            onClick={() => {
-                              setConfirmDeleteId(null);
-                              void selectSession(session.id);
-                            }}
-                            className="flex min-w-0 flex-1 items-center gap-2 text-left"
-                          >
-                            <Circle className={`h-2 w-2 shrink-0 ${dotClass}`} />
-                            <span className="flex-1 truncate">{session.title}</span>
-                          </button>
+                          {renamingId === session.id ? (
+                            <input
+                              autoFocus
+                              value={renameDraft}
+                              onChange={(e) => setRenameDraft(e.target.value)}
+                              onClick={(e) => e.stopPropagation()}
+                              onKeyDown={(e) => {
+                                e.stopPropagation();
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  void updateSession(session.id, { title: renameDraft }).then(() => setRenamingId(null));
+                                }
+                                if (e.key === 'Escape') setRenamingId(null);
+                              }}
+                              onBlur={() => {
+                                if (renameDraft.trim()) void updateSession(session.id, { title: renameDraft }).then(() => setRenamingId(null));
+                                else setRenamingId(null);
+                              }}
+                              className="min-w-0 flex-1 rounded border border-indigo-500/50 bg-zinc-950 px-1 py-0.5 text-xs text-zinc-100 outline-none"
+                            />
+                          ) : (
+                            <button
+                              onClick={() => {
+                                setConfirmDeleteId(null);
+                                void selectSession(session.id);
+                              }}
+                              className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                            >
+                              <Circle className={`h-2 w-2 shrink-0 ${dotClass}`} />
+                              <span className="flex-1 truncate">{session.title}</span>
+                            </button>
+                          )}
 
                           {isConfirmingDelete ? (
                             <div className="flex shrink-0 items-center gap-0.5">
@@ -308,6 +328,12 @@ export function Sidebar() {
                                 {formatProviderBadge(session.provider)}
                               </span>
                               <button
+                                onClick={(e) => { e.stopPropagation(); setRenameDraft(session.title); setRenamingId(session.id); }}
+                                title="Rename chat"
+                                aria-label={`Rename ${session.title}`}
+                                className="shrink-0 rounded p-0.5 text-zinc-500 opacity-0 transition hover:bg-zinc-800 hover:text-zinc-100 group-hover:opacity-100 focus:opacity-100"
+                              ><Pencil className="h-3 w-3" /></button>
+                              <button
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   setConfirmDeleteId(session.id);
@@ -319,6 +345,11 @@ export function Sidebar() {
                               </button>
                             </>
                           )}
+                          {preview && !isConfirmingDelete && (
+                            <span className="sr-only">Latest activity: {preview}</span>
+                          )}
+                        </div>
+                        {preview && <div className="truncate pl-5 pr-1 pb-1 text-[10px] text-zinc-500" title={preview}>{preview}</div>}
                         </div>
                       );
                     })

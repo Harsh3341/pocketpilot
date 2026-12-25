@@ -147,6 +147,7 @@ public sealed class SqliteSessionStore : IDisposable
             cmd.ExecuteNonQuery();
 
             EnsureColumnExists(conn, "sessions", "permission_mode", "TEXT NOT NULL DEFAULT 'Supervised'");
+            EnsureColumnExists(conn, "sessions", "context_handoff", "TEXT");
             EnsureColumnExists(conn, "turns", "input_tokens", "INTEGER");
             EnsureColumnExists(conn, "turns", "output_tokens", "INTEGER");
             EnsureColumnExists(conn, "turns", "cache_read_tokens", "INTEGER");
@@ -372,6 +373,72 @@ public sealed class SqliteSessionStore : IDisposable
                 """;
             cmd.Parameters.AddWithValue("$mode", mode.ToString());
             cmd.Parameters.AddWithValue("$now", now);
+            cmd.Parameters.AddWithValue("$id", sessionId);
+            cmd.ExecuteNonQuery();
+        }
+        return GetSession(sessionId);
+    }
+
+    public SessionDto? UpdateSessionDetails(string sessionId, string? title, string? provider, string? contextHandoff = null)
+    {
+        SessionDto? existing = GetSession(sessionId);
+        if (existing is null) return null;
+        string nextTitle = string.IsNullOrWhiteSpace(title) ? existing.Title : title.Trim();
+        string nextProvider = string.IsNullOrWhiteSpace(provider) ? existing.Provider : provider.Trim().ToLowerInvariant();
+        string now = DateTimeOffset.UtcNow.ToString("O");
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            using SqliteCommand cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                UPDATE sessions
+                SET title = $title, provider = $provider,
+                    engine_session_id = CASE WHEN provider <> $provider THEN NULL ELSE engine_session_id END,
+                    context_handoff = CASE WHEN provider <> $provider THEN $contextHandoff ELSE context_handoff END,
+                    updated_at = $now
+                WHERE id = $id;
+                """;
+            cmd.Parameters.AddWithValue("$title", nextTitle);
+            cmd.Parameters.AddWithValue("$provider", nextProvider);
+            cmd.Parameters.AddWithValue("$contextHandoff", (object?)contextHandoff ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$now", now);
+            cmd.Parameters.AddWithValue("$id", sessionId);
+            cmd.ExecuteNonQuery();
+        }
+        return GetSession(sessionId);
+    }
+
+    public string? ConsumeSessionContextHandoff(string sessionId)
+    {
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            using SqliteTransaction tx = conn.BeginTransaction();
+            using SqliteCommand read = conn.CreateCommand();
+            read.Transaction = tx;
+            read.CommandText = "SELECT context_handoff FROM sessions WHERE id = $id;";
+            read.Parameters.AddWithValue("$id", sessionId);
+            string? context = read.ExecuteScalar() as string;
+            if (context is not null)
+            {
+                using SqliteCommand clear = conn.CreateCommand();
+                clear.Transaction = tx;
+                clear.CommandText = "UPDATE sessions SET context_handoff = NULL WHERE id = $id;";
+                clear.Parameters.AddWithValue("$id", sessionId);
+                clear.ExecuteNonQuery();
+            }
+            tx.Commit();
+            return context;
+        }
+    }
+
+    public SessionDto? ClearSessionContextHandoff(string sessionId)
+    {
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            using SqliteCommand cmd = conn.CreateCommand();
+            cmd.CommandText = "UPDATE sessions SET context_handoff = NULL WHERE id = $id;";
             cmd.Parameters.AddWithValue("$id", sessionId);
             cmd.ExecuteNonQuery();
         }
