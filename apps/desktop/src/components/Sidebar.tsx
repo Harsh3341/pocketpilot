@@ -13,6 +13,7 @@ import {
   Check,
   Pencil,
   X,
+  Workflow,
 } from 'lucide-react';
 import { useRuntimeStore } from '../store/useRuntimeStore';
 import type { SessionDto, WorkspaceDto } from '../types';
@@ -240,7 +241,8 @@ export function Sidebar() {
                         activeTab !== 'inbox' &&
                         activeTab !== 'agents' &&
                         activeTab !== 'village' &&
-                        activeTab !== 'connections';
+                        activeTab !== 'connections' &&
+                        activeTab !== 'extensions';
                       const hasPending = pendingBySession.has(session.id);
                       const dotClass = hasPending
                         ? 'fill-amber-400 text-amber-400'
@@ -427,6 +429,18 @@ export function Sidebar() {
         >
           <Link2 className="h-3.5 w-3.5" />
           Connections
+        </button>
+
+        <button
+          onClick={() => setActiveTab('extensions')}
+          className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium transition ${
+            activeTab === 'extensions'
+              ? 'bg-zinc-800 text-zinc-100'
+              : 'text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200'
+          }`}
+        >
+          <Workflow className="h-3.5 w-3.5" />
+          Plugins & Workflows
         </button>
       </div>
 

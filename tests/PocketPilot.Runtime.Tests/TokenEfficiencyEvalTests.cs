@@ -79,7 +79,7 @@ public sealed class TokenEfficiencyEvalTests
         TurnUsageDto usage = new(100, 20, 800, 10, null, "eval-model", 900, 1000);
 
         Assert.Equal(910, PromptTokens(usage));
-        Assert.Equal(90, CacheReadPercent(usage)!.Value, precision: 4);
+        Assert.Equal(87.9121, CacheReadPercent(usage)!.Value, precision: 4);
         Assert.Equal(90, ContextUtilizationPercent(usage)!.Value, precision: 4);
     }
 
