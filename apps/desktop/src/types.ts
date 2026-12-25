@@ -228,6 +228,24 @@ export interface FileContentDto {
   content: string;
 }
 
+export interface AgentPluginManifestDto {
+  manifestVersion: number; id: string; name: string; version: string; description: string;
+  source: string; providers: string[]; skills: string[]; capabilities: string[];
+  enabled: boolean; installedAt: string;
+}
+export interface AgentPluginCatalogEntryDto { id: string; name: string; version: string; description: string; source: string; providers: string[] }
+export interface AgentSkillDto { name: string; description: string; content: string; path: string; scope: string; providers: string[]; pluginId?: string | null }
+export interface WorkflowStepDto { id: string; kind: string; name: string; prompt?: string | null; provider?: string | null; requiresApproval: boolean }
+export interface WorkflowDefinitionDto {
+  id: string; name: string; description: string; version: number; workspacePath?: string | null;
+  steps: WorkflowStepDto[]; enabled: boolean; updatedAt: string;
+}
+export interface WorkflowRunDto {
+  id: string; workflowId: string; workflowName: string; status: string; currentStep: number;
+  stepStatuses: string[]; error?: string | null; startedAt: string; completedAt?: string | null;
+  stepResults?: string[] | null;
+}
+
 export interface GitFileChangeDto {
   path: string;
   status: string;

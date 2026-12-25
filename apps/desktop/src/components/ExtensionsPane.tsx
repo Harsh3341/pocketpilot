@@ -1,171 +1,172 @@
-import { useEffect, useMemo, useState } from 'react';
-import { BookOpen, Boxes, CirclePlay, Plus, RefreshCw, Save, Workflow, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Activity, ArrowDown, ArrowUp, BookOpen, Boxes, Check, CirclePlay, Clock3, Download, Plus, RefreshCw, Save, Trash2, Workflow, X } from 'lucide-react';
 import { useRuntimeStore } from '../store/useRuntimeStore';
-import type { FileEntryDto, WorkspaceDto } from '../types';
+import type { AgentPluginCatalogEntryDto, AgentPluginManifestDto, AgentSkillDto, WorkflowDefinitionDto, WorkflowRunDto, WorkflowStepDto } from '../types';
 
-type Kind = 'skill' | 'plugin' | 'workflow';
-type Item = { kind: Kind; name: string; path: string; description: string };
-
-const roots = [
-  '.agents/skills', '.claude/skills', '.claude/plugins', '.pocketpilot/workflows',
-];
-const slugify = (value: string) => value.trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-|-$/g, '');
+type View = 'plugins' | 'skills' | 'workflows';
+const uid = () => crypto.randomUUID().replaceAll('-', '');
+const newStep = (kind: 'agent' | 'approval'): WorkflowStepDto => ({ id: uid(), kind, name: kind === 'agent' ? 'Agent task' : 'Approval gate', prompt: kind === 'agent' ? '' : null, requiresApproval: false });
 
 export function ExtensionsPane() {
-  const { workspaces, sessions, activeSessionId, createSession, startTurn } = useRuntimeStore();
+  const { workspaces, sessions, activeSessionId, status } = useRuntimeStore();
   const activeSession = sessions.find((session) => session.id === activeSessionId);
+  const [view, setView] = useState<View>('plugins');
   const [workspacePath, setWorkspacePath] = useState(activeSession?.cwd ?? workspaces[0]?.rootPath ?? '');
-  const [items, setItems] = useState<Item[]>([]);
-  const [selected, setSelected] = useState<Item | null>(null);
-  const [content, setContent] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState('');
-  const [dialog, setDialog] = useState<Kind | null>(null);
+  const [plugins, setPlugins] = useState<AgentPluginManifestDto[]>([]);
+  const [skills, setSkills] = useState<AgentSkillDto[]>([]);
+  const [workflows, setWorkflows] = useState<WorkflowDefinitionDto[]>([]);
+  const [runs, setRuns] = useState<WorkflowRunDto[]>([]);
+  const [selectedSkill, setSelectedSkill] = useState<AgentSkillDto | null>(null);
+  const [skillEditor, setSkillEditor] = useState<{ name: string; description: string; content: string; scope: string; provider: string; overwrite: boolean } | null>(null);
+  const [editing, setEditing] = useState<WorkflowDefinitionDto | null>(null);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
-  const [draft, setDraft] = useState('');
-  const [target, setTarget] = useState<'both' | 'claude' | 'codex'>('both');
+  const [steps, setSteps] = useState<WorkflowStepDto[]>([]);
+  const [source, setSource] = useState('');
+  const [catalogUrl, setCatalogUrl] = useState('');
+  const [catalog, setCatalog] = useState<AgentPluginCatalogEntryDto[]>([]);
+  const [installMode, setInstallMode] = useState<'source' | 'catalog'>('source');
+  const [installOpen, setInstallOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState('');
 
+  useEffect(() => { if (activeSession?.cwd) setWorkspacePath(activeSession.cwd); }, [activeSession?.cwd]);
   useEffect(() => {
-    if (activeSession?.cwd) setWorkspacePath(activeSession.cwd);
-  }, [activeSession?.cwd]);
-
+    if (view !== 'workflows' || !window.pocketpilot) return;
+    const timer = window.setInterval(() => {
+      void window.pocketpilot?.call<WorkflowRunDto[]>('workflows.runs.list').then(setRuns).catch(() => {});
+    }, 1500);
+    return () => window.clearInterval(timer);
+  }, [view]);
   const refresh = async () => {
-    if (!workspacePath || !window.pocketpilot) return;
-    setLoading(true);
+    if (!window.pocketpilot) return;
     try {
-      const found: Item[] = [];
-      for (const root of roots) {
-        let entries: FileEntryDto[];
-        try { entries = await window.pocketpilot.call<FileEntryDto[]>('files.tree', { cwd: workspacePath, relativePath: root }); }
-        catch { continue; }
-        for (const entry of entries) {
-          if (entry.isDirectory && root.endsWith('/skills')) {
-            const path = `${root}/${entry.name}/SKILL.md`;
-            try {
-              const file = await window.pocketpilot.call<{content:string}>('files.read', { cwd: workspacePath, relativePath: path });
-              found.push({ kind: 'skill', name: entry.name, path, description: file.content.split('\n').find((line) => line.trim() && !line.startsWith('#'))?.trim() ?? 'Skill instructions' });
-            } catch { /* incomplete skill directory */ }
-          } else if (entry.isDirectory && root === '.claude/plugins') {
-            const path = `${root}/${entry.name}/.claude-plugin/plugin.json`;
-            try {
-              const file = await window.pocketpilot.call<{content:string}>('files.read', { cwd: workspacePath, relativePath: path });
-              const manifest = JSON.parse(file.content) as {name?:string; description?:string};
-              found.push({ kind: 'plugin', name: manifest.name ?? entry.name, path: `${root}/${entry.name}/skills/${entry.name}/SKILL.md`, description: manifest.description ?? 'Claude Code plugin' });
-            } catch { /* only show complete Claude plugins */ }
-          } else if (!entry.isDirectory && root === '.pocketpilot/workflows' && entry.name.toLowerCase().endsWith('.md')) {
-            const path = `${root}/${entry.name}`;
-            const file = await window.pocketpilot.call<{content:string}>('files.read', { cwd: workspacePath, relativePath: path });
-            found.push({ kind: 'workflow', name: entry.name.replace(/\.md$/i, ''), path, description: file.content.split('\n').find((line) => line.trim() && !line.startsWith('#'))?.trim() ?? 'Workflow prompt' });
-          }
-        }
-      }
-      setItems(found.sort((a, b) => a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name)));
-      if (selected) {
-        const updated = found.find((item) => item.path === selected.path);
-        if (updated) {
-          const file = await window.pocketpilot.call<{content:string}>('files.read', { cwd: workspacePath, relativePath: updated.path });
-          setSelected(updated); setContent(file.content);
-        } else { setSelected(null); setContent(''); }
-      }
-      setNotice('');
+      const [p, s, w, r] = await Promise.all([
+        window.pocketpilot.call<AgentPluginManifestDto[]>('plugins.list'),
+        window.pocketpilot.call<AgentSkillDto[]>('skills.list', { workspacePath: workspacePath || undefined }),
+        window.pocketpilot.call<WorkflowDefinitionDto[]>('workflows.list', { workspacePath: workspacePath || undefined }),
+        window.pocketpilot.call<WorkflowRunDto[]>('workflows.runs.list'),
+      ]);
+      setPlugins(p); setSkills(s); setWorkflows(w); setRuns(r);
     } catch (error) { setNotice(error instanceof Error ? error.message : String(error)); }
-    finally { setLoading(false); }
   };
-
   useEffect(() => { void refresh(); }, [workspacePath]);
-
-  const grouped = useMemo(() => ({
-    plugin: items.filter((item) => item.kind === 'plugin'),
-    skill: items.filter((item) => item.kind === 'skill'),
-    workflow: items.filter((item) => item.kind === 'workflow'),
-  }), [items]);
-
-  const openItem = async (item: Item) => {
-    if (!window.pocketpilot) return;
-    try {
-      const file = await window.pocketpilot.call<{content:string}>('files.read', { cwd: workspacePath, relativePath: item.path });
-      setSelected(item); setContent(file.content); setNotice('');
-    } catch (error) { setNotice(error instanceof Error ? error.message : String(error)); }
+  const providers = status?.providers ?? ['claude', 'codex'];
+  const startEdit = (workflow?: WorkflowDefinitionDto) => {
+    setEditing(workflow ?? null); setName(workflow?.name ?? ''); setDescription(workflow?.description ?? '');
+    setSteps(workflow?.steps.map((step) => ({ ...step })) ?? [newStep('agent')]);
   };
-
-  const save = async () => {
-    if (!selected || !window.pocketpilot) return;
-    setBusy(true);
+  const saveWorkflow = async () => {
+    if (!window.pocketpilot || !name.trim()) return;
+    setBusy(true); setNotice('');
     try {
-      await window.pocketpilot.call('files.write', { cwd: workspacePath, relativePath: selected.path, content });
-      setNotice('Saved'); await refresh();
+      await window.pocketpilot.call('workflows.save', { id: editing?.id, name: name.trim(), description: description.trim(), workspacePath: workspacePath || null, steps, enabled: true });
+      setEditing(null); setName(''); setDescription(''); setSteps([]); await refresh(); setNotice('Workflow saved');
     } catch (error) { setNotice(error instanceof Error ? error.message : String(error)); }
     finally { setBusy(false); }
   };
-
-  const create = async () => {
-    if (!window.pocketpilot || !workspacePath || !slugify(name)) return;
-    const slug = slugify(name);
-    const body = dialog === 'skill' || dialog === 'plugin'
-      ? `---\nname: ${slug}\ndescription: ${description.trim() || name.trim()}\n---\n\n# ${name.trim()}\n\n${draft.trim() || 'Describe the steps and expected result.'}\n`
-      : `# ${name.trim()}\n\n${description.trim()}\n\n${draft.trim() || 'Describe the steps and expected result.'}\n`;
-    setBusy(true);
+  const install = async () => {
+    if (!window.pocketpilot || !source.trim()) return;
+    setBusy(true); setNotice('Installing and validating package…');
     try {
-      if (dialog === 'workflow') {
-        const path = `.pocketpilot/workflows/${slug}.md`;
-        await window.pocketpilot.call('files.write', { cwd: workspacePath, relativePath: path, content: body });
-      } else if (dialog === 'skill') {
-        const destinations = target === 'both' ? ['.agents/skills', '.claude/skills'] : [target === 'codex' ? '.agents/skills' : '.claude/skills'];
-        for (const root of destinations) await window.pocketpilot.call('files.write', { cwd: workspacePath, relativePath: `${root}/${slug}/SKILL.md`, content: body });
-      } else {
-        const root = `.claude/plugins/${slug}`;
-        await window.pocketpilot.call('files.write', { cwd: workspacePath, relativePath: `${root}/.claude-plugin/plugin.json`, content: JSON.stringify({ name: slug, description: description.trim() || name.trim(), version: '1.0.0' }, null, 2) });
-        await window.pocketpilot.call('files.write', { cwd: workspacePath, relativePath: `${root}/skills/${slug}/SKILL.md`, content: body });
-      }
-      setDialog(null); setName(''); setDescription(''); setDraft('');
-      await refresh(); setNotice(`${dialog === 'workflow' ? 'Workflow' : dialog === 'plugin' ? 'Plugin' : 'Skill'} created`);
+      const plugin = await window.pocketpilot.call<AgentPluginManifestDto>('plugins.install', { source: source.trim() });
+      setInstallOpen(false); setSource(''); await refresh(); setNotice(`${plugin.name} installed`);
     } catch (error) { setNotice(error instanceof Error ? error.message : String(error)); }
     finally { setBusy(false); }
   };
-
-  const runWorkflow = async (item: Item) => {
-    if (!window.pocketpilot) return;
-    const file = await window.pocketpilot.call<{content:string}>('files.read', { cwd: workspacePath, relativePath: item.path });
-    const provider = activeSession?.provider ?? useRuntimeStore.getState().status?.providers[0] ?? 'claude';
-    const session = activeSession?.cwd === workspacePath ? activeSession : await createSession(provider, workspacePath, item.name);
-    if (!session) return;
-    await startTurn(session.id, `Run the following saved workflow in order. Follow its steps and report progress as you work.\n\n${file.content}`);
+  const loadCatalog = async () => {
+    if (!window.pocketpilot || !catalogUrl.trim()) return;
+    setBusy(true); setNotice('');
+    try { setCatalog(await window.pocketpilot.call<AgentPluginCatalogEntryDto[]>('plugins.catalog', { url: catalogUrl.trim() })); }
+    catch (error) { setNotice(error instanceof Error ? error.message : String(error)); }
+    finally { setBusy(false); }
   };
-
-  const currentWorkspace = workspaces.find((workspace) => workspace.rootPath === workspacePath);
+  const saveSkill = async () => {
+    if (!window.pocketpilot || !skillEditor) return;
+    setBusy(true);
+    try {
+      await window.pocketpilot.call('skills.save', { ...skillEditor, workspacePath: workspacePath || undefined });
+      setSkillEditor(null); await refresh(); setNotice('Skill saved');
+    } catch (error) { setNotice(error instanceof Error ? error.message : String(error)); }
+    finally { setBusy(false); }
+  };
+  const runWorkflow = async (workflow: WorkflowDefinitionDto) => {
+    if (!window.pocketpilot) return;
+    setBusy(true);
+    try { await window.pocketpilot.call('workflows.run', { workflowId: workflow.id }); await refresh(); setNotice(`Started ${workflow.name}`); }
+    catch (error) { setNotice(error instanceof Error ? error.message : String(error)); }
+    finally { setBusy(false); }
+  };
+  const updateStep = (index: number, change: Partial<WorkflowStepDto>) => setSteps((old) => old.map((step, i) => i === index ? { ...step, ...change } : step));
 
   return <div className="flex h-full min-h-0 flex-col bg-zinc-950 text-zinc-100">
     <header className="flex items-center justify-between border-b border-zinc-800 px-5 py-3">
-      <div><h1 className="text-sm font-semibold">Plugins, skills & workflows</h1><p className="mt-0.5 text-xs text-zinc-500">Workspace assets compatible with Claude Code and Codex</p></div>
+      <div><h1 className="text-sm font-semibold">Agent extensions</h1><p className="mt-0.5 text-xs text-zinc-500">Manage installed packages, skills, and multi step workflows</p></div>
       <div className="flex items-center gap-2">
-        <select aria-label="Workspace" value={workspacePath} onChange={(event) => { setWorkspacePath(event.target.value); setSelected(null); }} className="max-w-56 rounded border border-zinc-700 bg-zinc-900 px-2 py-1.5 text-xs">
-          {workspaces.map((workspace: WorkspaceDto) => <option key={workspace.id} value={workspace.rootPath}>{workspace.name}</option>)}
-          {!workspaces.length && <option value="">Open a workspace first</option>}
+        <select aria-label="Workspace" value={workspacePath} onChange={(event) => setWorkspacePath(event.target.value)} className="max-w-56 rounded border border-zinc-700 bg-zinc-900 px-2 py-1.5 text-xs">
+          {workspaces.map((ws) => <option key={ws.id} value={ws.rootPath}>{ws.name}</option>)}{!workspaces.length && <option value="">No workspace selected</option>}
         </select>
-        <button onClick={() => void refresh()} disabled={loading || !workspacePath} title="Refresh" className="rounded border border-zinc-700 p-1.5 text-zinc-400 hover:text-white disabled:opacity-40"><RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} /></button>
-        <button onClick={() => { setDialog('plugin'); setName(''); setDescription(''); setDraft(''); }} disabled={!workspacePath} className="inline-flex items-center gap-1 rounded bg-indigo-600 px-2.5 py-1.5 text-xs font-medium hover:bg-indigo-500 disabled:opacity-40"><Plus className="h-3.5 w-3.5" /> Add</button>
+        <button onClick={() => void refresh()} title="Refresh" className="rounded border border-zinc-700 p-1.5 text-zinc-400 hover:text-white"><RefreshCw className="h-3.5 w-3.5" /></button>
+        {view === 'plugins' && <button onClick={() => setInstallOpen(true)} className="inline-flex items-center gap-1 rounded bg-indigo-600 px-2.5 py-1.5 text-xs hover:bg-indigo-500"><Download className="h-3.5 w-3.5" /> Install plugin</button>}
+        {view === 'workflows' && !editing && <button onClick={() => startEdit()} className="inline-flex items-center gap-1 rounded bg-indigo-600 px-2.5 py-1.5 text-xs hover:bg-indigo-500"><Plus className="h-3.5 w-3.5" /> New workflow</button>}
       </div>
     </header>
-    <div className="flex min-h-0 flex-1">
-      <aside className="w-72 shrink-0 overflow-y-auto border-r border-zinc-800 p-3">
-        {(['plugin', 'skill', 'workflow'] as Kind[]).map((kind) => <section key={kind} className="mb-5">
-          <div className="mb-1 flex items-center justify-between px-1 text-[11px] font-semibold uppercase tracking-wide text-zinc-500"><span>{kind}s</span><button onClick={() => { setDialog(kind); setName(''); setDescription(''); setDraft(''); }} title={`Create ${kind}`} className="rounded p-1 hover:bg-zinc-800 hover:text-white"><Plus className="h-3 w-3" /></button></div>
-          {grouped[kind].length ? grouped[kind].map((item) => <button key={item.path} onClick={() => void openItem(item)} className={`mb-0.5 flex w-full items-start gap-2 rounded px-2 py-2 text-left ${selected?.path === item.path ? 'bg-zinc-800 text-white' : 'text-zinc-300 hover:bg-zinc-900'}`}>
-            {kind === 'plugin' ? <Boxes className="mt-0.5 h-3.5 w-3.5 shrink-0 text-indigo-300" /> : kind === 'skill' ? <BookOpen className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-300" /> : <Workflow className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-300" />}
-            <span className="min-w-0"><span className="block truncate text-xs font-medium">{item.name}</span><span className="mt-0.5 block truncate text-[10px] text-zinc-500">{item.description}</span></span>
-          </button>) : <p className="px-2 py-1 text-[11px] text-zinc-600">Nothing here yet</p>}
-        </section>)}
-      </aside>
-      <section className="flex min-w-0 flex-1 flex-col">
-        {selected ? <>
-          <div className="flex items-center justify-between border-b border-zinc-800 px-4 py-2"><div className="min-w-0"><div className="truncate text-xs font-medium">{selected.name}</div><div className="truncate text-[10px] text-zinc-500">{selected.path}</div></div><div className="flex gap-2">{selected.kind === 'workflow' && <button onClick={() => void runWorkflow(selected)} className="inline-flex items-center gap-1 rounded bg-emerald-700 px-2.5 py-1 text-xs hover:bg-emerald-600"><CirclePlay className="h-3.5 w-3.5" /> Run</button>}<button onClick={() => void save()} disabled={busy} className="inline-flex items-center gap-1 rounded bg-zinc-800 px-2.5 py-1 text-xs hover:bg-zinc-700"><Save className="h-3.5 w-3.5" /> Save</button></div></div>
-          <textarea value={content} onChange={(event) => setContent(event.target.value)} spellCheck={false} aria-label={`Edit ${selected.name}`} className="min-h-0 flex-1 resize-none bg-zinc-950 p-4 font-mono text-xs leading-5 text-zinc-200 outline-none" />
-        </> : <div className="m-auto max-w-md px-6 text-center"><Workflow className="mx-auto h-8 w-8 text-zinc-700" /><h2 className="mt-3 text-sm font-medium">Manage agent extensions</h2><p className="mt-1 text-xs leading-5 text-zinc-500">Create reusable skills for Claude Code and Codex, package a Claude Code plugin, or save and run workspace workflows.</p>{currentWorkspace && <p className="mt-3 truncate text-[10px] text-zinc-600">{currentWorkspace.rootPath}</p>}</div>}
-        {notice && <div className="border-t border-zinc-800 px-4 py-2 text-xs text-zinc-400">{notice}</div>}
-      </section>
-    </div>
-    {dialog && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"><div className="w-full max-w-xl rounded-lg border border-zinc-700 bg-zinc-900 shadow-xl"><div className="flex items-center justify-between border-b border-zinc-800 px-4 py-3"><h2 className="text-sm font-semibold">Create {dialog}</h2><button onClick={() => setDialog(null)} className="text-zinc-400 hover:text-white"><X className="h-4 w-4" /></button></div><div className="space-y-3 p-4"><label className="block text-xs text-zinc-400">Name<input autoFocus value={name} onChange={(event) => setName(event.target.value)} placeholder={dialog === 'workflow' ? 'Release checklist' : 'Review changes'} className="mt-1 w-full rounded border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 outline-none focus:border-indigo-500" /></label><label className="block text-xs text-zinc-400">Description<input value={description} onChange={(event) => setDescription(event.target.value)} placeholder="What should this do?" className="mt-1 w-full rounded border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-zinc-100 outline-none focus:border-indigo-500" /></label>{dialog === 'skill' && <label className="block text-xs text-zinc-400">Install for<select value={target} onChange={(event) => setTarget(event.target.value as typeof target)} className="mt-1 block rounded border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-xs"><option value="both">Claude Code and Codex</option><option value="claude">Claude Code</option><option value="codex">Codex</option></select></label>}<label className="block text-xs text-zinc-400">{dialog === 'workflow' ? 'Workflow steps' : 'Instructions'}<textarea value={draft} onChange={(event) => setDraft(event.target.value)} rows={8} placeholder={'1. Inspect the current workspace\n2. Make the requested changes\n3. Summarize the result'} className="mt-1 w-full resize-y rounded border border-zinc-700 bg-zinc-950 p-3 font-mono text-xs leading-5 text-zinc-200 outline-none focus:border-indigo-500" /></label><p className="text-[10px] text-zinc-500">{dialog === 'plugin' ? 'Creates a Claude Code plugin manifest and bundled skill in .claude/plugins.' : dialog === 'skill' ? 'Creates standard SKILL.md files in .agents/skills and/or .claude/skills.' : 'Workflows are saved as Markdown prompts and run in a PocketPilot agent session.'}</p></div><div className="flex justify-end gap-2 border-t border-zinc-800 px-4 py-3"><button onClick={() => setDialog(null)} className="rounded px-3 py-1.5 text-xs text-zinc-400 hover:bg-zinc-800">Cancel</button><button onClick={() => void create()} disabled={busy || !slugify(name)} className="rounded bg-indigo-600 px-3 py-1.5 text-xs font-medium hover:bg-indigo-500 disabled:opacity-40">{busy ? 'Creating…' : 'Create'}</button></div></div></div>}
+    <nav className="flex gap-1 border-b border-zinc-800 px-4 py-2">
+      <Tab active={view === 'plugins'} icon={<Boxes />} label={`Plugins · ${plugins.length}`} onClick={() => { setView('plugins'); setEditing(null); }} />
+      <Tab active={view === 'skills'} icon={<BookOpen />} label={`Skills · ${skills.length}`} onClick={() => { setView('skills'); setEditing(null); }} />
+      <Tab active={view === 'workflows'} icon={<Workflow />} label="Workflows" onClick={() => { setView('workflows'); setEditing(null); }} />
+    </nav>
+    <main className="min-h-0 flex-1 overflow-y-auto p-5">
+      {view === 'plugins' && <PluginList plugins={plugins} onInstall={() => setInstallOpen(true)} onRefresh={refresh} onUpdate={async (plugin) => { setBusy(true); try { await window.pocketpilot?.call('plugins.install', { source: plugin.source, updateExisting: true }); await refresh(); setNotice(`${plugin.name} updated. Review its bundled skills before enabling.`); } catch (error) { setNotice(error instanceof Error ? error.message : String(error)); } finally { setBusy(false); } }} />}
+      {view === 'skills' && <SkillList skills={skills} selected={selectedSkill} onSelect={setSelectedSkill} onCreate={() => setSkillEditor({ name: '', description: '', content: '', scope: workspacePath ? 'workspace' : 'user', provider: 'both', overwrite: false })} onEdit={(skill) => setSkillEditor({ name: skill.name, description: skill.description, content: skill.content, scope: skill.scope, provider: skill.providers.length > 1 ? 'both' : skill.providers[0] ?? 'both', overwrite: true })} />}
+      {view === 'workflows' && <div className="mx-auto max-w-4xl">
+        {editing || (name && steps.length > 0)
+          ? <WorkflowEditor title={editing ? `Edit ${editing.name}` : 'New workflow'} name={name} description={description} steps={steps} providers={providers} busy={busy} onName={setName} onDescription={setDescription} onSave={() => void saveWorkflow()} onCancel={() => { setEditing(null); setName(''); setSteps([]); }} onSteps={setSteps} onUpdateStep={updateStep} />
+          : <WorkflowList workflows={workflows} runs={runs} busy={busy} onCreate={() => startEdit()} onEdit={startEdit} onRun={(workflow) => void runWorkflow(workflow)} onResume={async (run) => { await window.pocketpilot?.call('workflows.resume', { runId: run.id }); await refresh(); }} onCancel={async (run) => { await window.pocketpilot?.call('workflows.cancel', { runId: run.id }); await refresh(); }} onDelete={async (workflow) => { if (confirm(`Delete ${workflow.name}?`)) { await window.pocketpilot?.call('workflows.delete', { id: workflow.id }); await refresh(); } }} />}
+        <p className="mt-4 text-[10px] text-zinc-600"><Clock3 className="mr-1 inline h-3 w-3" />Manual runs persist locally. Schedules and event triggers are a later phase.</p>
+      </div>}
+    </main>
+    {notice && <div className="border-t border-zinc-800 px-5 py-2 text-xs text-zinc-400">{notice}</div>}
+    {installOpen && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"><div className="w-full max-w-lg rounded-lg border border-zinc-700 bg-zinc-900 shadow-xl">
+      <div className="flex items-center justify-between border-b border-zinc-800 px-4 py-3"><div><h2 className="text-sm font-semibold">Install agent package</h2><p className="mt-1 text-[10px] text-zinc-500">Browse a catalog, Git URL, or local folder</p></div><button onClick={() => setInstallOpen(false)} className="text-zinc-400"><X className="h-4 w-4" /></button></div>
+      <div className="flex gap-1 border-b border-zinc-800 px-4 py-2"><button onClick={() => setInstallMode('source')} className={`rounded px-2.5 py-1 text-xs ${installMode==='source'?'bg-zinc-800':'text-zinc-400'}`}>Git or folder</button><button onClick={() => setInstallMode('catalog')} className={`rounded px-2.5 py-1 text-xs ${installMode==='catalog'?'bg-zinc-800':'text-zinc-400'}`}>Catalog</button></div>
+      {installMode === 'source' ? <div className="space-y-3 p-4"><div className="flex gap-2"><input autoFocus value={source} onChange={(event) => setSource(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') void install(); }} placeholder="https://github.com/team/agent-skills.git" className="min-w-0 flex-1 rounded border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs" /><button onClick={async () => { const folder = await window.pocketpilot?.pickFolder(); if (folder) setSource(folder); }} className="shrink-0 rounded border border-zinc-700 px-2.5 text-xs text-zinc-300 hover:bg-zinc-800">Browse folder</button></div><PackageNotice /></div> : <div className="space-y-3 p-4"><div className="flex gap-2"><input value={catalogUrl} onChange={(event) => setCatalogUrl(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') void loadCatalog(); }} placeholder="https://example.org/pocketpilot-catalog.json" className="min-w-0 flex-1 rounded border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs" /><button onClick={() => void loadCatalog()} disabled={busy || !catalogUrl.trim()} className="rounded border border-zinc-700 px-3 text-xs disabled:opacity-40">Browse</button></div><div className="max-h-56 space-y-2 overflow-auto">{catalog.map((entry) => <div key={entry.id} className="flex items-center justify-between rounded border border-zinc-800 bg-zinc-950 p-3"><div className="min-w-0"><p className="text-xs font-medium">{entry.name} <span className="text-zinc-500">{entry.version}</span></p><p className="mt-1 truncate text-[10px] text-zinc-500">{entry.description}</p></div><button onClick={async () => { setSource(entry.source); setInstallMode('source'); }} className="ml-3 rounded bg-indigo-600 px-2.5 py-1 text-[10px]">Select</button></div>)}</div><PackageNotice /></div>}
+      <div className="flex justify-end gap-2 border-t border-zinc-800 px-4 py-3"><button onClick={() => setInstallOpen(false)} className="rounded px-3 py-1.5 text-xs text-zinc-400">Cancel</button><button onClick={() => void install()} disabled={busy || !source.trim()} className="rounded bg-indigo-600 px-3 py-1.5 text-xs disabled:opacity-40">{busy ? 'Installing…' : 'Install selected package'}</button></div>
+    </div></div>}
+    {skillEditor && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"><div className="flex max-h-[90vh] w-full max-w-2xl flex-col rounded-lg border border-zinc-700 bg-zinc-900 shadow-xl"><div className="flex items-center justify-between border-b border-zinc-800 px-4 py-3"><h2 className="text-sm font-semibold">{skillEditor.overwrite ? 'Edit skill' : 'Create skill'}</h2><button onClick={() => setSkillEditor(null)} className="text-zinc-400"><X className="h-4 w-4" /></button></div><div className="grid gap-3 overflow-y-auto p-4 sm:grid-cols-2"><label className="text-xs text-zinc-400">Name<input value={skillEditor.name} onChange={(event) => setSkillEditor({ ...skillEditor, name: event.target.value })} className="mt-1 block w-full rounded border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white" /></label><label className="text-xs text-zinc-400">Description<input value={skillEditor.description} onChange={(event) => setSkillEditor({ ...skillEditor, description: event.target.value })} className="mt-1 block w-full rounded border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white" /></label><label className="text-xs text-zinc-400">Provider<select value={skillEditor.provider} onChange={(event) => setSkillEditor({ ...skillEditor, provider: event.target.value })} className="mt-1 block w-full rounded border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white"><option value="both">Claude Code and Codex</option><option value="claude">Claude Code</option><option value="codex">Codex</option></select></label><label className="text-xs text-zinc-400">Scope<select value={skillEditor.scope} onChange={(event) => setSkillEditor({ ...skillEditor, scope: event.target.value })} className="mt-1 block w-full rounded border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white"><option value="workspace" disabled={!workspacePath}>Current workspace</option><option value="user">User</option></select></label><label className="text-xs text-zinc-400 sm:col-span-2">Instructions<textarea rows={14} value={skillEditor.content} onChange={(event) => setSkillEditor({ ...skillEditor, content: event.target.value })} placeholder="Write the reusable instructions for this skill" className="mt-1 block w-full resize-y rounded border border-zinc-700 bg-zinc-950 p-3 font-mono text-xs leading-5 text-zinc-200" /></label></div><div className="flex justify-end gap-2 border-t border-zinc-800 px-4 py-3"><button onClick={() => setSkillEditor(null)} className="rounded px-3 py-1.5 text-xs text-zinc-400">Cancel</button><button onClick={() => void saveSkill()} disabled={busy || !skillEditor.name.trim() || !skillEditor.content.trim()} className="rounded bg-indigo-600 px-3 py-1.5 text-xs disabled:opacity-40">Save skill</button></div></div></div>}
   </div>;
+}
+
+function Tab({ active, icon, label, onClick }: { active: boolean; icon: React.ReactNode; label: string; onClick: () => void }) { return <button onClick={onClick} className={`inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-xs ${active ? 'bg-zinc-800 text-white' : 'text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200'}`}>{icon}{label}</button>; }
+function Empty({ icon, title, body, action }: { icon: React.ReactNode; title: string; body: string; action?: React.ReactNode }) { return <div className="rounded-lg border border-dashed border-zinc-800 p-10 text-center"><span className="mx-auto inline-flex rounded-lg bg-zinc-900 p-3 text-zinc-500">{icon}</span><h2 className="mt-3 text-sm font-semibold">{title}</h2><p className="mx-auto mt-2 max-w-md text-xs leading-5 text-zinc-500">{body}</p>{action && <div className="mt-4">{action}</div>}</div>; }
+function PackageNotice() { return <div className="rounded border border-amber-500/20 bg-amber-500/5 p-3 text-[11px] leading-5 text-amber-100/70">Packages are installed as data only. PocketPilot reads bundled SKILL.md files and does not execute package code. New packages stay disabled until you inspect their manifest and bundled skills.</div>; }
+
+function PluginList({ plugins, onInstall, onRefresh, onUpdate }: { plugins: AgentPluginManifestDto[]; onInstall: () => void; onRefresh: () => Promise<void>; onUpdate: (plugin: AgentPluginManifestDto) => void }) {
+  if (!plugins.length) return <Empty icon={<Boxes />} title="No plugins installed" body="Install a PocketPilot package from an HTTPS Git URL or a local folder. Packages are inspected before activation and do not execute plugin code." action={<button onClick={onInstall} className="rounded bg-indigo-600 px-3 py-2 text-xs">Install a package</button>} />;
+  return <div className="mx-auto grid max-w-4xl gap-3 md:grid-cols-2">{plugins.map((plugin) => <article key={plugin.id} className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-4">
+    <div className="flex items-start justify-between gap-3"><div className="min-w-0"><h2 className="truncate text-sm font-semibold">{plugin.name}<span className="ml-2 text-[10px] font-normal text-zinc-500">v{plugin.version}</span></h2><p className="mt-1 text-xs leading-5 text-zinc-400">{plugin.description || 'Agent package'}</p></div><button role="switch" aria-checked={plugin.enabled} title={plugin.enabled ? 'Disable plugin' : 'Enable plugin'} onClick={async () => { await window.pocketpilot?.call('plugins.setEnabled', { id: plugin.id, enabled: !plugin.enabled }); await onRefresh(); }} className={`h-5 w-9 rounded-full p-0.5 ${plugin.enabled ? 'bg-emerald-600' : 'bg-zinc-700'}`}><span className={`block h-4 w-4 rounded-full bg-white transition-transform ${plugin.enabled ? 'translate-x-4' : ''}`} /></button></div>
+    <div className="mt-4 flex flex-wrap gap-1">{plugin.providers.map((provider) => <span key={provider} className="rounded bg-zinc-800 px-2 py-0.5 text-[10px]">{provider}</span>)}<span className="rounded bg-zinc-800 px-2 py-0.5 text-[10px] text-zinc-400">{plugin.skills.length} skills</span>{plugin.capabilities.map((capability) => <span key={capability} className="rounded border border-amber-500/20 bg-amber-500/5 px-2 py-0.5 text-[10px] text-amber-200">capability: {capability}</span>)}</div><p className="mt-3 truncate border-t border-zinc-800 pt-2 text-[10px] text-zinc-500">{plugin.source}</p>
+    <div className="mt-2 flex justify-end gap-1"><button onClick={() => onUpdate(plugin)} className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] text-zinc-400 hover:bg-zinc-800"><RefreshCw className="h-3 w-3" /> Update</button><button onClick={async () => { if (confirm(`Uninstall ${plugin.name}?`)) { await window.pocketpilot?.call('plugins.uninstall', { id: plugin.id }); await onRefresh(); } }} className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] text-zinc-500 hover:bg-rose-500/10 hover:text-rose-300"><Trash2 className="h-3 w-3" /> Uninstall</button></div>
+  </article>)}</div>;
+}
+
+function SkillList({ skills, selected, onSelect, onCreate, onEdit }: { skills: AgentSkillDto[]; selected: AgentSkillDto | null; onSelect: (skill: AgentSkillDto) => void; onCreate: () => void; onEdit: (skill: AgentSkillDto) => void }) {
+  if (!skills.length) return <Empty icon={<BookOpen />} title="No skills found" body="Skills are discovered from enabled plugin packages, your user skill folders, and the selected workspace." action={<button onClick={onCreate} className="rounded bg-indigo-600 px-3 py-2 text-xs">Create a skill</button>} />;
+  const groups = skills.reduce<Record<string, AgentSkillDto[]>>((all, skill) => { (all[skill.scope] ??= []).push(skill); return all; }, {});
+  return <div className="mx-auto grid max-w-5xl gap-4 lg:grid-cols-[280px_1fr]"><aside className="space-y-4"><button onClick={onCreate} className="inline-flex items-center gap-1 rounded bg-indigo-600 px-2.5 py-1.5 text-xs"><Plus className="h-3 w-3" />New skill</button>{Object.entries(groups).map(([scope, list]) => <section key={scope}><h2 className="mb-1 px-2 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">{scope} · {list.length}</h2>{list.map((skill) => <button key={skill.path} onClick={() => onSelect(skill)} className={`mb-0.5 w-full rounded px-2.5 py-2 text-left ${selected?.path === skill.path ? 'bg-zinc-800 text-white' : 'text-zinc-300 hover:bg-zinc-900'}`}><span className="block text-xs font-medium">{skill.name}</span><span className="mt-1 block truncate text-[10px] text-zinc-500">{skill.description}</span></button>)}</section>)}</aside><section className="flex min-h-64 min-w-0 flex-col rounded-lg border border-zinc-800 bg-zinc-900/50 p-4">{selected ? <><div className="flex justify-between"><div><h2 className="text-sm font-semibold">{selected.name}</h2><p className="my-2 break-all text-[10px] text-zinc-500">{selected.path}</p><div className="flex gap-1">{selected.providers.map((provider) => <span key={provider} className="rounded bg-zinc-800 px-2 py-0.5 text-[10px]">{provider}</span>)}</div></div>{selected.scope !== 'plugin' && <button onClick={() => onEdit(selected)} className="h-fit rounded px-2 py-1 text-[10px] text-zinc-400 hover:bg-zinc-800">Edit</button>}</div><pre className="mt-4 min-h-0 flex-1 overflow-auto whitespace-pre-wrap rounded bg-zinc-950 p-3 font-mono text-[11px] leading-5 text-zinc-300">{selected.content}</pre></> : <p className="text-xs text-zinc-500">Choose a skill to inspect its source and provider scope.</p>}</section></div>;
+}
+
+function WorkflowEditor(props: { title: string; name: string; description: string; steps: WorkflowStepDto[]; providers: string[]; busy: boolean; onName: (value: string) => void; onDescription: (value: string) => void; onSave: () => void; onCancel: () => void; onSteps: (fn: (old: WorkflowStepDto[]) => WorkflowStepDto[]) => void; onUpdateStep: (index: number, change: Partial<WorkflowStepDto>) => void }) {
+  const { title, name, description, steps, providers, busy, onName, onDescription, onSave, onCancel, onSteps, onUpdateStep } = props;
+  return <><div className="mb-4 flex items-center justify-between"><div><button onClick={onCancel} className="text-xs text-zinc-500 hover:text-white">← Workflows</button><h2 className="mt-2 text-sm font-semibold">{title}</h2></div><button onClick={onSave} disabled={busy || !name.trim() || !steps.length} className="inline-flex items-center gap-1 rounded bg-indigo-600 px-3 py-1.5 text-xs disabled:opacity-40"><Save className="h-3.5 w-3.5" /> Save</button></div>
+    <div className="space-y-3 rounded-lg border border-zinc-800 bg-zinc-900/40 p-4"><label className="block text-xs text-zinc-400">Name<input value={name} onChange={(event) => onName(event.target.value)} className="mt-1 block w-full rounded border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white" /></label><label className="block text-xs text-zinc-400">Description<input value={description} onChange={(event) => onDescription(event.target.value)} className="mt-1 block w-full rounded border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white" /></label>
+      <div className="pt-2"><div className="mb-2 flex items-center justify-between"><h3 className="text-xs font-semibold">Steps · run in order</h3><div className="flex gap-1"><button onClick={() => onSteps((old) => [...old, newStep('agent')])} className="rounded bg-zinc-800 px-2 py-1 text-[10px]">+ Agent step</button><button onClick={() => onSteps((old) => [...old, newStep('approval')])} className="rounded bg-zinc-800 px-2 py-1 text-[10px]">+ Approval gate</button></div></div>
+      {steps.map((step, index) => <div key={step.id} className="mb-2 rounded border border-zinc-800 bg-zinc-950 p-3"><div className="mb-2 flex items-center gap-2"><span className="rounded bg-zinc-800 px-2 py-1 text-[10px] text-zinc-400">{index + 1} · {step.kind}</span><input value={step.name} onChange={(event) => onUpdateStep(index, { name: event.target.value })} className="min-w-0 flex-1 rounded border border-zinc-800 bg-zinc-900 px-2 py-1 text-xs" />{step.kind === 'agent' && <select aria-label="Provider" value={step.provider ?? ''} onChange={(event) => onUpdateStep(index, { provider: event.target.value || null })} className="rounded border border-zinc-800 bg-zinc-900 px-2 py-1 text-[10px]"><option value="">Default agent</option>{providers.map((provider) => <option key={provider}>{provider}</option>)}</select>}<button disabled={!index} onClick={() => onSteps((old) => { const next = [...old]; [next[index - 1], next[index]] = [next[index], next[index - 1]]; return next; })} title="Move up" className="text-zinc-500 disabled:opacity-20"><ArrowUp className="h-3 w-3" /></button><button disabled={index === steps.length - 1} onClick={() => onSteps((old) => { const next = [...old]; [next[index + 1], next[index]] = [next[index], next[index + 1]]; return next; })} title="Move down" className="text-zinc-500 disabled:opacity-20"><ArrowDown className="h-3 w-3" /></button><button onClick={() => onSteps((old) => old.filter((_, i) => i !== index))} title="Remove step" className="text-zinc-500 hover:text-rose-300"><X className="h-3 w-3" /></button></div>{step.kind === 'agent' ? <textarea value={step.prompt ?? ''} onChange={(event) => onUpdateStep(index, { prompt: event.target.value })} rows={3} placeholder="Describe the work for this agent step" className="w-full resize-y rounded border border-zinc-800 bg-zinc-900 p-2 font-mono text-xs leading-5" /> : <p className="text-[11px] text-zinc-500">The run pauses until you approve this gate.</p>}</div>)}</div>
+    </div></>;
+}
+
+function WorkflowList(props: { workflows: WorkflowDefinitionDto[]; runs: WorkflowRunDto[]; busy: boolean; onCreate: () => void; onEdit: (workflow: WorkflowDefinitionDto) => void; onRun: (workflow: WorkflowDefinitionDto) => void; onResume: (run: WorkflowRunDto) => void; onCancel: (run: WorkflowRunDto) => void; onDelete: (workflow: WorkflowDefinitionDto) => void }) {
+  const { workflows, runs, busy, onCreate, onEdit, onRun, onResume, onCancel, onDelete } = props;
+  if (!workflows.length) return <Empty icon={<Workflow />} title="No workflows yet" body="Build a durable multi step workflow from agent tasks and approval gates." action={<button onClick={onCreate} className="rounded bg-indigo-600 px-3 py-2 text-xs">Create workflow</button>} />;
+  return <div className="grid gap-3 md:grid-cols-2">{workflows.map((workflow) => <article key={workflow.id} className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-4"><div className="flex justify-between"><div><h2 className="text-sm font-semibold">{workflow.name}<span className="ml-2 text-[10px] font-normal text-zinc-600">v{workflow.version}</span></h2><p className="mt-1 text-xs text-zinc-400">{workflow.description || 'No description'}</p></div><button onClick={() => onEdit(workflow)} className="h-fit rounded px-2 py-1 text-[10px] text-zinc-400 hover:bg-zinc-800">Edit</button></div><p className="mt-3 text-[10px] text-zinc-500">{workflow.steps.length} steps · {workflow.workspacePath ? 'Workspace' : 'Global'}</p><div className="mt-3 flex gap-2"><button disabled={busy} onClick={() => onRun(workflow)} className="inline-flex items-center gap-1 rounded bg-emerald-700 px-2.5 py-1.5 text-xs"><CirclePlay className="h-3.5 w-3.5" /> Run</button><button onClick={() => onDelete(workflow)} className="rounded p-1.5 text-zinc-500 hover:bg-rose-500/10 hover:text-rose-300"><Trash2 className="h-3.5 w-3.5" /></button></div>{runs.filter((run) => run.workflowId === workflow.id).slice(0, 3).map((run) => <div key={run.id} className="mt-3 rounded border border-zinc-800 px-2.5 py-2"><div className="flex items-center justify-between text-[10px]"><span className="inline-flex items-center gap-1 text-zinc-300"><Activity className="h-3 w-3" />{run.status}</span>{run.status === 'WaitingApproval' && <button onClick={() => onResume(run)} className="inline-flex items-center gap-1 rounded bg-amber-500/20 px-2 py-1 text-amber-200"><Check className="h-3 w-3" />Approve</button>}{run.status === 'Running' && <button onClick={() => onCancel(run)} className="rounded px-2 py-1 text-rose-300">Cancel</button>}</div><div className="mt-1 flex gap-1">{run.stepStatuses.map((state, i) => <span key={i} title={`Step ${i + 1}: ${state}`} className={`h-1.5 flex-1 rounded ${state === 'Completed' || state === 'Approved' ? 'bg-emerald-500' : state === 'Running' ? 'bg-indigo-400' : state === 'Failed' ? 'bg-rose-500' : state === 'Pending' ? 'bg-zinc-700' : 'bg-amber-500'}`} />)}</div>{run.error && <p className="mt-1 truncate text-[10px] text-rose-300">{run.error}</p>}</div>)}</article>)}</div>;
 }
