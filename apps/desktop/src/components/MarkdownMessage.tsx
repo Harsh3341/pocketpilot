@@ -9,6 +9,34 @@ interface MarkdownMessageProps {
   cwd?: string;
 }
 
+interface MarkdownNode {
+  type: string;
+  value?: string;
+  children?: MarkdownNode[];
+}
+
+function preserveSoftLineBreaks() {
+  return (tree: MarkdownNode) => {
+    const visit = (node: MarkdownNode) => {
+      if (!node.children) return;
+
+      node.children = node.children.flatMap((child) => {
+        visit(child);
+        if (child.type !== 'text' || !child.value?.includes('\n')) return [child];
+
+        const lines = child.value.split(/\r?\n/);
+        return lines.flatMap((line, index) =>
+          index === lines.length - 1
+            ? [{ ...child, value: line }]
+            : [{ ...child, value: line }, { type: 'break' }],
+        );
+      });
+    };
+
+    visit(tree);
+  };
+}
+
 function CodeBlock({
   className,
   children,
@@ -52,7 +80,7 @@ export function MarkdownMessage({ content, cwd }: MarkdownMessageProps) {
   return (
     <div className="prose prose-invert max-w-none text-sm leading-relaxed text-zinc-200 space-y-2 break-words">
       <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
+        remarkPlugins={[remarkGfm, preserveSoftLineBreaks]}
         components={{
           p: ({ children }) => <p className="my-1.5 leading-relaxed">{children}</p>,
           ul: ({ children }) => <ul className="my-1.5 list-disc pl-5 space-y-0.5">{children}</ul>,
