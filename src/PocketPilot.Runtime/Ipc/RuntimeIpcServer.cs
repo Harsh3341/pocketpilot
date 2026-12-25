@@ -277,6 +277,23 @@ public sealed class RuntimeIpcServer(PocketPilotRuntime runtime, string endpoint
                 PermissionMode mode = Enum.Parse<PermissionMode>(RequireString(p, "mode"), ignoreCase: true);
                 return await runtime.SetSessionPermissionModeAsync(sessionId, mode, ct);
             }
+            case IpcJson.SessionsSetTaskMode:
+            {
+                string sessionId = RequireString(p, "sessionId");
+                AgentTaskMode mode = Enum.TryParse(OptionalString(p, "mode"), true, out AgentTaskMode parsedMode)
+                    ? parsedMode
+                    : throw new InvalidOperationException("Invalid task mode.");
+                return await runtime.SetSessionTaskModeAsync(sessionId, mode, ct);
+            }
+            case IpcJson.PlansGet:
+                return await runtime.GetTaskPlanAsync(RequireString(p, "sessionId"), ct);
+
+            case IpcJson.PlansSave:
+            {
+                SaveTaskPlanRequest request = p.Deserialize<SaveTaskPlanRequest>(IpcJson.Options)
+                    ?? throw new InvalidOperationException("Invalid task plan request.");
+                return await runtime.SaveTaskPlanAsync(request, ct);
+            }
 
             case IpcJson.SessionsFork:
                 return await runtime.ForkSessionAsync(RequireString(p, "sessionId"), OptionalString(p, "title"), ct);
@@ -431,6 +448,10 @@ public sealed class RuntimeIpcServer(PocketPilotRuntime runtime, string endpoint
 
             case IpcJson.GitPrStatus:
                 return await runtime.GetPullRequestStatusAsync(RequireString(p, "cwd"), ct);
+
+            case IpcJson.GitPrFeedback:
+                return await runtime.GetPullRequestFeedbackAsync(RequireString(p, "cwd"), ct);
+
 
             case IpcJson.WorktreesList:
                 return await runtime.ListWorktreesAsync(RequireString(p, "repoPath"), ct);

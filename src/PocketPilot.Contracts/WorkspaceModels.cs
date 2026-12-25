@@ -72,6 +72,26 @@ public sealed record PullRequestInfoDto(
     IReadOnlyList<PullRequestCheckDto> Checks,
     string? Error = null);
 /// <summary>
+/// A GitHub review comment or summary that can be returned to an agent.
+/// </summary>
+public sealed record PullRequestFeedbackItemDto(
+    string Id,
+    string Kind,
+    string Author,
+    string Body,
+    string? Path = null,
+    int? Line = null,
+    string? Url = null);
+/// <summary>
+/// Review feedback currently available for the branch's pull request.
+/// </summary>
+public sealed record PullRequestFeedbackDto(
+    bool Exists,
+    int? Number,
+    string? Url,
+    IReadOnlyList<PullRequestFeedbackItemDto> Items,
+    string? Error = null);
+/// <summary>
 /// Carries GitStatusDto data between PocketPilot components.
 /// Its members form a serialized or in-process contract for callers.
 /// </summary>

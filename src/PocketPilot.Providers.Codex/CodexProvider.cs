@@ -159,7 +159,7 @@ public sealed class CodexProvider(AppConfig config, IApprovalService approvals) 
         {
             List<object> input = new()
             {
-                new { type = "text", text = context.Prompt, text_elements = Array.Empty<object>() },
+                new { type = "text", text = PromptForMode(context), text_elements = Array.Empty<object>() },
             };
             if (context.Attachment is not null)
                 input.Add(new { type = "localImage", path = context.Attachment.Path });
@@ -275,7 +275,7 @@ public sealed class CodexProvider(AppConfig config, IApprovalService approvals) 
                     threadId = context.Session.EngineSessionId,
                     cwd = context.Session.Cwd,
                     approvalPolicy = "on-request",
-                    sandbox = "workspace-write",
+                    sandbox = context.Session.TaskMode == AgentTaskMode.Plan ? "read-only" : "workspace-write",
                 }, TimeSpan.FromSeconds(60), ct);
                 string? resumedId = resumed.ValueKind == JsonValueKind.Object && resumed.TryGetProperty("thread", out JsonElement resumedThread)
                     ? Str(resumedThread, "id")
@@ -293,7 +293,7 @@ public sealed class CodexProvider(AppConfig config, IApprovalService approvals) 
         {
             ["cwd"] = context.Session.Cwd,
             ["approvalPolicy"] = "on-request",
-            ["sandbox"] = "workspace-write",
+            ["sandbox"] = context.Session.TaskMode == AgentTaskMode.Plan ? "read-only" : "workspace-write",
             ["serviceName"] = "pocketpilot",
         };
         string? requestedModel = context.ModelOptions?.Model ?? config.CodexModel;
@@ -310,6 +310,11 @@ public sealed class CodexProvider(AppConfig config, IApprovalService approvals) 
         context.OnEngineSessionId(threadId);
         return (threadId, Str(started, "model") ?? requestedModel);
     }
+
+    private static string PromptForMode(ProviderTurnContext context)
+        => context.Session.TaskMode == AgentTaskMode.Plan
+            ? "Plan mode is active. Inspect the workspace and reason about the requested work, but do not edit files or run commands that change state. Return a concise, ordered implementation plan with likely files and verification steps.\n\n" + context.Prompt
+            : context.Prompt;
 
     private async Task<CodexRpcClient> EnsureRpcAsync(CancellationToken ct)
     {

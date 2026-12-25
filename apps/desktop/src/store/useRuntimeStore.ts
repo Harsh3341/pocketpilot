@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import type {
   ActivityEntry,
+  AgentTaskMode,
   ApprovalDecision,
   ApprovalRuleDto,
   AwayModeStateDto,
@@ -18,6 +19,8 @@ import type {
   RuntimeStatusDto,
   SessionDto,
   SessionUsageDto,
+  TaskPlanDto,
+  TaskPlanItemDto,
   TurnDto,
   TurnModelOptionsDto,
   TurnUsageDto,
@@ -25,7 +28,7 @@ import type {
   WorkspaceUsageDto,
 } from '../types';
 
-export type CenterTab = 'chat' | 'editor' | 'diff' | 'inbox' | 'agents' | 'village' | 'connections' | 'usage' | 'extensions';
+export type CenterTab = 'chat' | 'plan' | 'review' | 'editor' | 'diff' | 'inbox' | 'agents' | 'village' | 'connections' | 'usage' | 'extensions';
 
 interface RuntimeState {
   connected: boolean;
@@ -36,6 +39,7 @@ interface RuntimeState {
   activeSessionId: string | null;
   activeTab: CenterTab;
   turnsBySession: Record<string, TurnDto[]>;
+  taskPlansBySession: Record<string, TaskPlanDto>;
   queuedTurnsBySession: Record<string, QueuedTurnDto[]>;
   modelOptionsBySession: Record<string, TurnModelOptionsDto>;
   streamingTextByTurn: Record<string, string>;
@@ -79,9 +83,12 @@ interface RuntimeState {
   forkSession: (sessionId: string, title?: string) => Promise<SessionDto | null>;
   clearSessionContext: (sessionId: string) => Promise<void>;
   stopTurn: (sessionId: string) => Promise<void>;
+  loadTaskPlan: (sessionId: string) => Promise<void>;
+  saveTaskPlan: (sessionId: string, items: TaskPlanItemDto[]) => Promise<void>;
   resolveApproval: (decisionId: string, decision: ApprovalDecision, alwaysAllowInProject?: boolean) => Promise<void>;
   resolveQuestion: (decisionId: string, answers: QuestionAnswerDto[] | null) => Promise<void>;
   setSessionPermissionMode: (sessionId: string, mode: PermissionMode) => Promise<void>;
+  setSessionTaskMode: (sessionId: string, mode: AgentTaskMode) => Promise<void>;
   refreshApprovalRules: () => Promise<void>;
   deleteApprovalRule: (ruleId: string) => Promise<void>;
   refreshGitStatus: (cwd: string) => Promise<void>;
@@ -121,6 +128,7 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => ({
   activeSessionId: null,
   activeTab: 'chat',
   turnsBySession: {},
+  taskPlansBySession: {},
   queuedTurnsBySession: {},
   modelOptionsBySession: {},
   streamingTextByTurn: {},
@@ -188,8 +196,10 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => ({
         const activeSession = sessions.find((s) => s.id === nextActive);
         if (activeSession) {
           const turns = await api.call<TurnDto[]>('turns.list', { sessionId: activeSession.id, limit: 100 });
+          const taskPlan = await api.call<TaskPlanDto>('plans.get', { sessionId: activeSession.id });
           set((state) => ({
             turnsBySession: { ...state.turnsBySession, [activeSession.id]: turns },
+            taskPlansBySession: { ...state.taskPlansBySession, [activeSession.id]: taskPlan },
           }));
           void get().loadSessionUsage(activeSession.id);
           void get().refreshGitStatus(activeSession.cwd);
@@ -207,9 +217,13 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => ({
     const session = get().sessions.find((s) => s.id === sessionId);
     if (!session) return;
     try {
-      const turns = await bridge().call<TurnDto[]>('turns.list', { sessionId, limit: 100 });
+      const [turns, taskPlan] = await Promise.all([
+        bridge().call<TurnDto[]>('turns.list', { sessionId, limit: 100 }),
+        bridge().call<TaskPlanDto>('plans.get', { sessionId }),
+      ]);
       set((state) => ({
         turnsBySession: { ...state.turnsBySession, [sessionId]: turns },
+        taskPlansBySession: { ...state.taskPlansBySession, [sessionId]: taskPlan },
       }));
       void get().loadSessionUsage(sessionId);
       void get().refreshGitStatus(session.cwd);
@@ -261,6 +275,7 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => ({
         const { [sessionId]: _removedTurns, ...restTurns } = state.turnsBySession;
         const { [sessionId]: _removedQueue, ...restQueue } = state.queuedTurnsBySession;
         const { [sessionId]: _removedModelOptions, ...restModelOptions } = state.modelOptionsBySession;
+        const { [sessionId]: _removedTaskPlan, ...restTaskPlans } = state.taskPlansBySession;
         nextActive =
           state.activeSessionId === sessionId
             ? remaining[0]?.id ?? null
@@ -272,6 +287,7 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => ({
           turnsBySession: restTurns,
           queuedTurnsBySession: restQueue,
           modelOptionsBySession: restModelOptions,
+          taskPlansBySession: restTaskPlans,
           activities: state.activities.filter((a) => a.sessionId !== sessionId),
           pendingDecisions: state.pendingDecisions.filter((d) => d.sessionId !== sessionId),
           errorBanner: null,
@@ -323,6 +339,24 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => ({
   stopTurn: async (sessionId) => {
     try {
       await bridge().call('turns.stop', { sessionId });
+    } catch (err) {
+      set({ errorBanner: err instanceof Error ? err.message : String(err) });
+    }
+  },
+
+  loadTaskPlan: async (sessionId) => {
+    try {
+      const taskPlan = await bridge().call<TaskPlanDto>('plans.get', { sessionId });
+      set((state) => ({ taskPlansBySession: { ...state.taskPlansBySession, [sessionId]: taskPlan } }));
+    } catch (err) {
+      set({ errorBanner: err instanceof Error ? err.message : String(err) });
+    }
+  },
+
+  saveTaskPlan: async (sessionId, items) => {
+    try {
+      const taskPlan = await bridge().call<TaskPlanDto>('plans.save', { sessionId, items });
+      set((state) => ({ taskPlansBySession: { ...state.taskPlansBySession, [sessionId]: taskPlan } }));
     } catch (err) {
       set({ errorBanner: err instanceof Error ? err.message : String(err) });
     }
@@ -400,6 +434,18 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => ({
       });
       set((state) => ({
         sessions: state.sessions.map((s) => (s.id === updated.id ? updated : s)),
+        errorBanner: null,
+      }));
+    } catch (err) {
+      set({ errorBanner: err instanceof Error ? err.message : String(err) });
+    }
+  },
+
+  setSessionTaskMode: async (sessionId, mode) => {
+    try {
+      const updated = await bridge().call<SessionDto>('sessions.setTaskMode', { sessionId, mode });
+      set((state) => ({
+        sessions: state.sessions.map((session) => session.id === updated.id ? updated : session),
         errorBanner: null,
       }));
     } catch (err) {

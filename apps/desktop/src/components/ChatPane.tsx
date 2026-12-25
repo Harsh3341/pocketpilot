@@ -61,6 +61,7 @@ export function ChatPane() {
     clearSessionContext,
     stopTurn,
     setSessionPermissionMode,
+    setSessionTaskMode,
     removeReviewComment,
     clearReviewComments,
     setShowNewTaskModal,
@@ -188,6 +189,7 @@ export function ChatPane() {
   }
 
   const isRunning = session.status === 'Running';
+  const supportsPlanMode = session.provider === 'claude' || session.provider === 'codex';
 
   const SLASH_COMMANDS = [
     { cmd: '/fork', desc: 'Branch this conversation into a new session' },
@@ -349,6 +351,30 @@ export function ChatPane() {
           <p className="text-[11px] text-zinc-500">{session.cwd}</p>
         </div>
         <div className="flex items-center gap-2">
+          {supportsPlanMode && (
+            <div className="inline-flex rounded-md border border-zinc-800 bg-zinc-900 p-0.5" aria-label="Task mode">
+              <button
+                type="button"
+                onClick={() => void setSessionTaskMode(session.id, 'Plan')}
+                disabled={isRunning}
+                title="Plan mode asks the agent to inspect and propose a plan without changing files."
+                aria-pressed={(session.taskMode ?? 'Build') === 'Plan'}
+                className={`rounded px-2 py-1 text-[11px] font-medium disabled:opacity-50 ${(session.taskMode ?? 'Build') === 'Plan' ? 'bg-indigo-600/25 text-indigo-200' : 'text-zinc-400 hover:text-zinc-200'}`}
+              >
+                Plan
+              </button>
+              <button
+                type="button"
+                onClick={() => void setSessionTaskMode(session.id, 'Build')}
+                disabled={isRunning}
+                title="Build mode lets the agent implement changes within the selected permission mode."
+                aria-pressed={(session.taskMode ?? 'Build') === 'Build'}
+                className={`rounded px-2 py-1 text-[11px] font-medium disabled:opacity-50 ${(session.taskMode ?? 'Build') === 'Build' ? 'bg-emerald-600/20 text-emerald-200' : 'text-zinc-400 hover:text-zinc-200'}`}
+              >
+                Build
+              </button>
+            </div>
+          )}
           <select
             value={session.permissionMode ?? 'Supervised'}
             onChange={(e) => void setSessionPermissionMode(session.id, e.target.value as PermissionMode)}
@@ -368,6 +394,15 @@ export function ChatPane() {
           )}
         </div>
       </div>
+
+      {supportsPlanMode && (session.taskMode ?? 'Build') === 'Plan' && (
+        <div className="flex items-start gap-2 border-b border-indigo-500/25 bg-indigo-500/5 px-4 py-2 text-[11px] text-indigo-100/90">
+          <span className="mt-0.5 h-2 w-2 shrink-0 rounded-full bg-indigo-400" />
+          <span>
+            Plan mode is active. The provider is restricted to read-only planning. Switch to Build when you are ready to make changes.
+          </span>
+        </div>
+      )}
 
       <div className="relative flex-1 overflow-hidden">
         <div

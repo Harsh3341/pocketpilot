@@ -3,7 +3,9 @@ export type TurnStatus = 'Running' | 'Completed' | 'Failed' | 'Interrupted';
 export type DecisionKind = 'Approval' | 'Question';
 export type ApprovalDecision = 'Allow' | 'Deny';
 export type PermissionMode = 'Supervised' | 'AutoAcceptEdits' | 'Auto' | 'FullAccess';
+export type AgentTaskMode = 'Build' | 'Plan';
 export type FollowUpMode = 'Queue' | 'Steer';
+export type PlanStepStatus = 'Pending' | 'InProgress' | 'Completed';
 
 export interface TurnModelOptionsDto {
   model?: string;
@@ -66,7 +68,20 @@ export interface SessionDto {
   createdAt: string;
   updatedAt: string;
   permissionMode?: PermissionMode;
+  taskMode?: AgentTaskMode;
   label?: string;
+}
+
+export interface TaskPlanItemDto {
+  id: string;
+  text: string;
+  status: PlanStepStatus;
+}
+
+export interface TaskPlanDto {
+  sessionId: string;
+  items: TaskPlanItemDto[];
+  updatedAt: string;
 }
 
 export interface TurnDto {
@@ -279,6 +294,24 @@ export interface PullRequestInfoDto {
   url?: string | null;
   state?: string | null;
   checks: PullRequestCheckDto[];
+  error?: string | null;
+}
+
+export interface PullRequestFeedbackItemDto {
+  id: string;
+  kind: string;
+  author: string;
+  body: string;
+  path?: string | null;
+  line?: number | null;
+  url?: string | null;
+}
+
+export interface PullRequestFeedbackDto {
+  exists: boolean;
+  number?: number | null;
+  url?: string | null;
+  items: PullRequestFeedbackItemDto[];
   error?: string | null;
 }
 

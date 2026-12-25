@@ -16,6 +16,9 @@ public interface IRuntimeClient
     Task<IReadOnlyList<SavedSessionInfoDto>> ListSavedSessionsAsync(string? provider = null, int limit = 10, CancellationToken ct = default);
     Task<bool> DeleteSessionAsync(string sessionId, CancellationToken ct = default);
     Task<SessionDto> SetSessionPermissionModeAsync(string sessionId, PermissionMode mode, CancellationToken ct = default);
+    Task<SessionDto> SetSessionTaskModeAsync(string sessionId, AgentTaskMode mode, CancellationToken ct = default);
+    Task<TaskPlanDto> GetTaskPlanAsync(string sessionId, CancellationToken ct = default);
+    Task<TaskPlanDto> SaveTaskPlanAsync(SaveTaskPlanRequest request, CancellationToken ct = default);
     Task<SessionDto> ForkSessionAsync(string sessionId, string? title = null, CancellationToken ct = default);
     Task<SessionDto> ClearSessionContextAsync(string sessionId, CancellationToken ct = default);
 
@@ -43,6 +46,7 @@ public interface IRuntimeClient
     Task<GitPushResultDto> PushGitAsync(string cwd, bool setUpstream = true, CancellationToken ct = default);
     Task<PullRequestInfoDto> CreatePullRequestAsync(CreatePrRequest request, CancellationToken ct = default);
     Task<PullRequestInfoDto> GetPullRequestStatusAsync(string cwd, CancellationToken ct = default);
+    Task<PullRequestFeedbackDto> GetPullRequestFeedbackAsync(string cwd, CancellationToken ct = default);
     Task<IReadOnlyList<GitWorktreeDto>> ListWorktreesAsync(string repoPath, CancellationToken ct = default);
     Task<GitWorktreeDto> CreateWorktreeAsync(CreateWorktreeRequest request, CancellationToken ct = default);
     Task RemoveWorktreeAsync(string repoPath, string worktreePath, bool force = false, CancellationToken ct = default);

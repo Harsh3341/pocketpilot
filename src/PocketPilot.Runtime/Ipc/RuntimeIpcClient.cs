@@ -120,6 +120,21 @@ public sealed class RuntimeIpcClient(string endpoint) : IRuntimeClient, IAsyncDi
     public Task<SessionDto> SetSessionPermissionModeAsync(string sessionId, PermissionMode mode, CancellationToken ct = default)
         => CallAsync<SessionDto>(IpcJson.SessionsSetPermissionMode, new { sessionId, mode = mode.ToString() }, ct);
     /// <summary>
+    /// Performs the SetSessionTaskModeAsync operation.
+    /// </summary>
+    public Task<SessionDto> SetSessionTaskModeAsync(string sessionId, AgentTaskMode mode, CancellationToken ct = default)
+        => CallAsync<SessionDto>(IpcJson.SessionsSetTaskMode, new { sessionId, mode = mode.ToString() }, ct);
+    /// <summary>
+    /// Loads the durable checklist for a session.
+    /// </summary>
+    public Task<TaskPlanDto> GetTaskPlanAsync(string sessionId, CancellationToken ct = default)
+        => CallAsync<TaskPlanDto>(IpcJson.PlansGet, new { sessionId }, ct);
+    /// <summary>
+    /// Saves the durable checklist for a session.
+    /// </summary>
+    public Task<TaskPlanDto> SaveTaskPlanAsync(SaveTaskPlanRequest request, CancellationToken ct = default)
+        => CallAsync<TaskPlanDto>(IpcJson.PlansSave, request, ct);
+    /// <summary>
     /// Performs the ForkSessionAsync operation.
     /// It exposes this behavior to callers of the containing type.
     /// </summary>
@@ -269,6 +284,11 @@ public sealed class RuntimeIpcClient(string endpoint) : IRuntimeClient, IAsyncDi
     /// </summary>
     public Task<PullRequestInfoDto> GetPullRequestStatusAsync(string cwd, CancellationToken ct = default)
         => CallAsync<PullRequestInfoDto>(IpcJson.GitPrStatus, new { cwd }, ct);
+    /// <summary>
+    /// Reads PR reviews and inline comments from the configured GitHub repository.
+    /// </summary>
+    public Task<PullRequestFeedbackDto> GetPullRequestFeedbackAsync(string cwd, CancellationToken ct = default)
+        => CallAsync<PullRequestFeedbackDto>(IpcJson.GitPrFeedback, new { cwd }, ct);
     /// <summary>
     /// Gets, sets, or exposes the ct member value.
     /// Callers use this member to access the containing type state.

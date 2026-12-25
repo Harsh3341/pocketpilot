@@ -57,6 +57,37 @@ public enum PermissionMode
     FullAccess,
 }
 /// <summary>
+/// Indicates whether a session is planning or implementing a task.
+/// </summary>
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum AgentTaskMode
+{
+    Build,
+    Plan,
+}
+/// <summary>
+/// Tracks progress for one step in a task plan.
+/// </summary>
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum PlanStepStatus
+{
+    Pending,
+    InProgress,
+    Completed,
+}
+/// <summary>
+/// One durable, user-editable step in a session plan.
+/// </summary>
+public sealed record TaskPlanItemDto(string Id, string Text, PlanStepStatus Status = PlanStepStatus.Pending);
+/// <summary>
+/// The persisted plan associated with one agent session.
+/// </summary>
+public sealed record TaskPlanDto(string SessionId, IReadOnlyList<TaskPlanItemDto> Items, DateTimeOffset UpdatedAt);
+/// <summary>
+/// Saves a session's ordered task plan.
+/// </summary>
+public sealed record SaveTaskPlanRequest(string SessionId, IReadOnlyList<TaskPlanItemDto> Items);
+/// <summary>
 /// Lists the supported FollowUpMode values.
 /// Members identify states or choices used by PocketPilot.
 /// </summary>
@@ -154,7 +185,8 @@ public sealed record SessionDto(
     SessionStatus Status,
     DateTimeOffset CreatedAt,
     DateTimeOffset UpdatedAt,
-    PermissionMode PermissionMode = PermissionMode.Supervised)
+    PermissionMode PermissionMode = PermissionMode.Supervised,
+    AgentTaskMode TaskMode = AgentTaskMode.Build)
 {
     /// <summary>
     /// Provides the documented public member of this PocketPilot type.

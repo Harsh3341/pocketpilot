@@ -18,6 +18,11 @@ public sealed class SqliteSessionStore : IDisposable
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         PropertyNameCaseInsensitive = true,
     };
+    private static readonly JsonSerializerOptions PlanJsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        PropertyNameCaseInsensitive = true,
+    };
     /// <summary>
     /// Gets, sets, or exposes the get member value.
     /// Callers use this member to access the containing type state.
@@ -109,6 +114,12 @@ public sealed class SqliteSessionStore : IDisposable
 
                 CREATE INDEX IF NOT EXISTS idx_turns_session ON turns(session_id, started_at);
 
+                CREATE TABLE IF NOT EXISTS task_plans (
+                    session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+                    items_json TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+
                 CREATE TABLE IF NOT EXISTS decisions (
                     id TEXT PRIMARY KEY,
                     session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
@@ -155,6 +166,7 @@ public sealed class SqliteSessionStore : IDisposable
             cmd.ExecuteNonQuery();
 
             EnsureColumnExists(conn, "sessions", "permission_mode", "TEXT NOT NULL DEFAULT 'Supervised'");
+            EnsureColumnExists(conn, "sessions", "task_mode", "TEXT NOT NULL DEFAULT 'Build'");
             EnsureColumnExists(conn, "sessions", "context_handoff", "TEXT");
             EnsureColumnExists(conn, "turns", "input_tokens", "INTEGER");
             EnsureColumnExists(conn, "turns", "output_tokens", "INTEGER");
@@ -337,7 +349,8 @@ public sealed class SqliteSessionStore : IDisposable
         string? title = null,
         string? preferredShortId = null,
         DateTimeOffset? createdAt = null,
-        PermissionMode permissionMode = PermissionMode.Supervised)
+        PermissionMode permissionMode = PermissionMode.Supervised,
+        AgentTaskMode taskMode = AgentTaskMode.Build)
     {
         string normalizedCwd = NormalizePath(cwd);
         string resolvedTitle = string.IsNullOrWhiteSpace(title)
@@ -361,12 +374,13 @@ public sealed class SqliteSessionStore : IDisposable
                 SessionStatus.Idle,
                 now,
                 now,
-                permissionMode);
+                permissionMode,
+                taskMode);
 
             using SqliteCommand cmd = conn.CreateCommand();
             cmd.CommandText = """
-                INSERT INTO sessions (id, short_id, workspace_id, provider, cwd, engine_session_id, title, status, created_at, updated_at, permission_mode)
-                VALUES ($id, $shortId, $workspaceId, $provider, $cwd, $engineSessionId, $title, $status, $createdAt, $updatedAt, $permissionMode);
+                INSERT INTO sessions (id, short_id, workspace_id, provider, cwd, engine_session_id, title, status, created_at, updated_at, permission_mode, task_mode)
+                VALUES ($id, $shortId, $workspaceId, $provider, $cwd, $engineSessionId, $title, $status, $createdAt, $updatedAt, $permissionMode, $taskMode);
                 """;
             cmd.Parameters.AddWithValue("$id", session.Id);
             cmd.Parameters.AddWithValue("$shortId", session.ShortId);
@@ -379,6 +393,7 @@ public sealed class SqliteSessionStore : IDisposable
             cmd.Parameters.AddWithValue("$createdAt", session.CreatedAt.ToString("O"));
             cmd.Parameters.AddWithValue("$updatedAt", session.UpdatedAt.ToString("O"));
             cmd.Parameters.AddWithValue("$permissionMode", session.PermissionMode.ToString());
+            cmd.Parameters.AddWithValue("$taskMode", session.TaskMode.ToString());
             cmd.ExecuteNonQuery();
             return session;
         }
@@ -405,6 +420,60 @@ public sealed class SqliteSessionStore : IDisposable
             cmd.ExecuteNonQuery();
         }
         return GetSession(sessionId);
+    }
+    /// <summary>
+    /// Updates the persisted task mode for a session.
+    /// </summary>
+    public SessionDto? UpdateSessionTaskMode(string sessionId, AgentTaskMode mode)
+    {
+        string now = DateTimeOffset.UtcNow.ToString("O");
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            using SqliteCommand cmd = conn.CreateCommand();
+            cmd.CommandText = "UPDATE sessions SET task_mode = $mode, updated_at = $now WHERE id = $id;";
+            cmd.Parameters.AddWithValue("$mode", mode.ToString());
+            cmd.Parameters.AddWithValue("$now", now);
+            cmd.Parameters.AddWithValue("$id", sessionId);
+            cmd.ExecuteNonQuery();
+        }
+        return GetSession(sessionId);
+    }
+    /// <summary>
+    /// Reads the durable task checklist for a session.
+    /// </summary>
+    public TaskPlanDto GetTaskPlan(string sessionId)
+    {
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            using SqliteCommand cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT items_json, updated_at FROM task_plans WHERE session_id = $sessionId LIMIT 1;";
+            cmd.Parameters.AddWithValue("$sessionId", sessionId);
+            using SqliteDataReader reader = cmd.ExecuteReader();
+            if (!reader.Read()) return new TaskPlanDto(sessionId, [], DateTimeOffset.UtcNow);
+            IReadOnlyList<TaskPlanItemDto> items = JsonSerializer.Deserialize<List<TaskPlanItemDto>>(reader.GetString(0), PlanJsonOptions) ?? [];
+            return new TaskPlanDto(sessionId, items, DateTimeOffset.Parse(reader.GetString(1)));
+        }
+    }
+    /// <summary>
+    /// Replaces the durable task checklist for a session.
+    /// </summary>
+    public TaskPlanDto SaveTaskPlan(string sessionId, IReadOnlyList<TaskPlanItemDto> items)
+    {
+        DateTimeOffset updatedAt = DateTimeOffset.UtcNow;
+        string json = JsonSerializer.Serialize(items, PlanJsonOptions);
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            using SqliteCommand cmd = conn.CreateCommand();
+            cmd.CommandText = "INSERT INTO task_plans (session_id, items_json, updated_at) VALUES ($sessionId, $items, $updatedAt) ON CONFLICT(session_id) DO UPDATE SET items_json = excluded.items_json, updated_at = excluded.updated_at;";
+            cmd.Parameters.AddWithValue("$sessionId", sessionId);
+            cmd.Parameters.AddWithValue("$items", json);
+            cmd.Parameters.AddWithValue("$updatedAt", updatedAt.ToString("O"));
+            cmd.ExecuteNonQuery();
+        }
+        return new TaskPlanDto(sessionId, items, updatedAt);
     }
     /// <summary>
     /// Gets, sets, or exposes the contextHandoff member value.
@@ -640,7 +709,7 @@ public sealed class SqliteSessionStore : IDisposable
             if (string.IsNullOrWhiteSpace(workspaceId))
             {
                 cmd.CommandText = """
-                    SELECT id, short_id, workspace_id, provider, cwd, engine_session_id, title, status, created_at, updated_at, permission_mode
+                    SELECT id, short_id, workspace_id, provider, cwd, engine_session_id, title, status, created_at, updated_at, permission_mode, task_mode
                     FROM sessions
                     ORDER BY updated_at DESC;
                     """;
@@ -648,7 +717,7 @@ public sealed class SqliteSessionStore : IDisposable
             else
             {
                 cmd.CommandText = """
-                    SELECT id, short_id, workspace_id, provider, cwd, engine_session_id, title, status, created_at, updated_at, permission_mode
+                    SELECT id, short_id, workspace_id, provider, cwd, engine_session_id, title, status, created_at, updated_at, permission_mode, task_mode
                     FROM sessions
                     WHERE workspace_id = $workspaceId
                     ORDER BY updated_at DESC;
@@ -677,7 +746,7 @@ public sealed class SqliteSessionStore : IDisposable
             using SqliteConnection conn = OpenConnection();
             using SqliteCommand cmd = conn.CreateCommand();
             cmd.CommandText = """
-                SELECT id, short_id, workspace_id, provider, cwd, engine_session_id, title, status, created_at, updated_at, permission_mode
+                SELECT id, short_id, workspace_id, provider, cwd, engine_session_id, title, status, created_at, updated_at, permission_mode, task_mode
                 FROM sessions
                 WHERE id = $id OR lower(short_id) = lower($id)
                 LIMIT 1;
@@ -699,7 +768,7 @@ public sealed class SqliteSessionStore : IDisposable
             using SqliteConnection conn = OpenConnection();
             using SqliteCommand cmd = conn.CreateCommand();
             cmd.CommandText = """
-                SELECT id, short_id, workspace_id, provider, cwd, engine_session_id, title, status, created_at, updated_at, permission_mode
+                SELECT id, short_id, workspace_id, provider, cwd, engine_session_id, title, status, created_at, updated_at, permission_mode, task_mode
                 FROM sessions
                 WHERE provider = $provider AND engine_session_id = $engineSessionId
                 LIMIT 1;
@@ -1151,7 +1220,7 @@ public sealed class SqliteSessionStore : IDisposable
             using (SqliteCommand cmd = conn.CreateCommand())
             {
                 cmd.CommandText = """
-                    SELECT id, short_id, workspace_id, provider, cwd, engine_session_id, title, status, created_at, updated_at, permission_mode
+                    SELECT id, short_id, workspace_id, provider, cwd, engine_session_id, title, status, created_at, updated_at, permission_mode, task_mode
                     FROM sessions
                     WHERE workspace_id = $workspaceId;
                     """;
@@ -1437,6 +1506,10 @@ public sealed class SqliteSessionStore : IDisposable
             Enum.TryParse<PermissionMode>(reader.GetString(10), ignoreCase: true, out PermissionMode parsed)
             ? parsed
             : PermissionMode.Supervised;
+        AgentTaskMode taskMode = reader.FieldCount > 11 && !reader.IsDBNull(11) &&
+            Enum.TryParse<AgentTaskMode>(reader.GetString(11), ignoreCase: true, out AgentTaskMode parsedTaskMode)
+            ? parsedTaskMode
+            : AgentTaskMode.Build;
         return new SessionDto(
             reader.GetString(0),
             reader.GetString(1),
@@ -1448,7 +1521,8 @@ public sealed class SqliteSessionStore : IDisposable
             status,
             DateTimeOffset.Parse(reader.GetString(8)),
             DateTimeOffset.Parse(reader.GetString(9)),
-            mode);
+            mode,
+            taskMode);
     }
 
     private static TurnDto ReadTurn(SqliteDataReader reader)
