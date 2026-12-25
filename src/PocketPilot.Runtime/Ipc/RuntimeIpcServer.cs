@@ -546,6 +546,60 @@ public sealed class RuntimeIpcServer(PocketPilotRuntime runtime, string endpoint
             case IpcJson.CredentialsDelete:
                 return await runtime.DeleteCredentialAsync(RequireString(p, "key"), ct);
 
+            case IpcJson.PluginsList:
+                return runtime.ListAgentPlugins();
+
+            case IpcJson.PluginsCatalog:
+                return await runtime.GetAgentPluginCatalogAsync(RequireString(p, "url"), ct);
+
+            case IpcJson.PluginsInstall:
+            {
+                InstallAgentPluginRequest req = p.Deserialize<InstallAgentPluginRequest>(IpcJson.Options)
+                    ?? throw new InvalidOperationException("Invalid plugin install request.");
+                return await runtime.InstallAgentPluginAsync(req, ct);
+            }
+
+            case IpcJson.PluginsSetEnabled:
+                return await runtime.SetAgentPluginEnabledAsync(RequireString(p, "id"), p.TryGetProperty("enabled", out JsonElement pluginEnabled) && pluginEnabled.ValueKind == JsonValueKind.True, ct);
+
+            case IpcJson.PluginsUninstall:
+                return await runtime.UninstallAgentPluginAsync(RequireString(p, "id"), ct);
+
+            case IpcJson.SkillsList:
+                return runtime.ListAgentSkills(OptionalString(p, "workspacePath"));
+
+            case IpcJson.SkillsSave:
+            {
+                SaveAgentSkillRequest req = p.Deserialize<SaveAgentSkillRequest>(IpcJson.Options)
+                    ?? throw new InvalidOperationException("Invalid skill request.");
+                return runtime.SaveAgentSkill(req);
+            }
+
+            case IpcJson.WorkflowsList:
+                return runtime.ListWorkflows(OptionalString(p, "workspacePath"));
+
+            case IpcJson.WorkflowsSave:
+            {
+                SaveWorkflowRequest req = p.Deserialize<SaveWorkflowRequest>(IpcJson.Options)
+                    ?? throw new InvalidOperationException("Invalid workflow request.");
+                return runtime.SaveWorkflow(req);
+            }
+
+            case IpcJson.WorkflowsDelete:
+                return runtime.DeleteWorkflow(RequireString(p, "id"));
+
+            case IpcJson.WorkflowsRun:
+                return await runtime.StartWorkflowAsync(RequireString(p, "workflowId"), ct);
+
+            case IpcJson.WorkflowsRunsList:
+                return runtime.ListWorkflowRuns(OptionalString(p, "workflowId"));
+
+            case IpcJson.WorkflowsResume:
+                return await runtime.ResumeWorkflowAsync(RequireString(p, "runId"), ct);
+
+            case IpcJson.WorkflowsCancel:
+                return await runtime.CancelWorkflowAsync(RequireString(p, "runId"), ct);
+
             default:
                 throw new InvalidOperationException($"Unknown IPC method '{method}'.");
         }

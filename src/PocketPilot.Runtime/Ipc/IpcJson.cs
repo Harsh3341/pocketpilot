@@ -70,6 +70,20 @@ public static class IpcJson
     public const string CredentialsStatus = "credentials.status";
     public const string CredentialsSet = "credentials.set";
     public const string CredentialsDelete = "credentials.delete";
+    public const string PluginsList = "plugins.list";
+    public const string PluginsCatalog = "plugins.catalog";
+    public const string PluginsInstall = "plugins.install";
+    public const string PluginsSetEnabled = "plugins.setEnabled";
+    public const string PluginsUninstall = "plugins.uninstall";
+    public const string SkillsList = "skills.list";
+    public const string SkillsSave = "skills.save";
+    public const string WorkflowsList = "workflows.list";
+    public const string WorkflowsSave = "workflows.save";
+    public const string WorkflowsDelete = "workflows.delete";
+    public const string WorkflowsRun = "workflows.run";
+    public const string WorkflowsRunsList = "workflows.runs.list";
+    public const string WorkflowsResume = "workflows.resume";
+    public const string WorkflowsCancel = "workflows.cancel";
     public const string EventsSubscribe = "events.subscribe";
     public const string EventNotification = "runtime.event";
 }

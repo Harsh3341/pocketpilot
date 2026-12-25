@@ -58,12 +58,16 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
     private readonly NotificationRouter _notifications;
     private readonly TaskCoordinator _coordinator;
     private readonly VillageService _village;
+    private readonly ExtensionManagementService _extensions;
     private readonly OsCredentialStore _credentials;
     private readonly Dictionary<string, IAgentProvider> _providers;
     private readonly List<string> _channelNames = new();
     private readonly object _turnsLock = new();
     private readonly Dictionary<string, LiveTurn> _activeTurns = new();
     private readonly Dictionary<string, List<QueuedTurnDto>> _queuedTurns = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Task> _workflowTasks = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, CancellationTokenSource> _workflowCancellations = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _workflowSessions = new();
     private readonly DateTimeOffset _startedAt = DateTimeOffset.UtcNow;
 
     public AppConfig Config => _config;
@@ -94,6 +98,7 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
             config.AwayModeDefault);
         _coordinator = new TaskCoordinator(this, _fileGit);
         _village = new VillageService(this, _store);
+        _extensions = new ExtensionManagementService(config, store);
         _credentials = credentialStore ?? new OsCredentialStore();
         _providers = providers.ToDictionary(p => p.Name, StringComparer.OrdinalIgnoreCase);
 
@@ -111,6 +116,19 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
 
         foreach (WorkspaceDto ws in _store.ListWorkspaces())
             _watcher.Watch(ws.RootPath);
+
+        foreach (WorkflowRunDto pendingRun in _extensions.ListWorkflowRuns().Where(run => run.Status == "Running"))
+        {
+            WorkflowDefinitionDto? workflow = _extensions.ListWorkflows().FirstOrDefault(item => item.Id == pendingRun.WorkflowId);
+            if (workflow is null) continue;
+            List<string> stepStatuses = pendingRun.StepStatuses.ToList();
+            if (pendingRun.CurrentStep < stepStatuses.Count && stepStatuses[pendingRun.CurrentStep] == "Running")
+                stepStatuses[pendingRun.CurrentStep] = "Pending";
+            WorkflowRunDto recovered = pendingRun with { StepStatuses = stepStatuses };
+            CancellationTokenSource recoveredCts = new();
+            _workflowCancellations[recovered.Id] = recoveredCts;
+            _workflowTasks[recovered.Id] = Task.Run(() => ExecuteWorkflowAsync(workflow, recovered, recoveredCts.Token));
+        }
     }
 
     public void RegisterChannelName(string name)
@@ -176,6 +194,138 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
 
     public Task<VillageDispatchResultDto> DispatchVillageTaskAsync(VillageDispatchRequest request, CancellationToken ct = default)
         => _village.DispatchAsync(request, ct);
+
+    public IReadOnlyList<AgentPluginManifestDto> ListAgentPlugins() => _extensions.ListPlugins();
+    public Task<IReadOnlyList<AgentPluginCatalogEntryDto>> GetAgentPluginCatalogAsync(string url, CancellationToken ct = default) => _extensions.GetPluginCatalogAsync(url, ct);
+    public Task<AgentPluginManifestDto> InstallAgentPluginAsync(InstallAgentPluginRequest request, CancellationToken ct = default) => _extensions.InstallPluginAsync(request, ct);
+    public Task<AgentPluginManifestDto> SetAgentPluginEnabledAsync(string id, bool enabled, CancellationToken ct = default) => Task.FromResult(_extensions.SetPluginEnabled(id, enabled));
+    public Task<bool> UninstallAgentPluginAsync(string id, CancellationToken ct = default) => Task.FromResult(_extensions.UninstallPlugin(id));
+    public IReadOnlyList<AgentSkillDto> ListAgentSkills(string? workspacePath = null) => _extensions.ListSkills(workspacePath);
+    public IReadOnlyList<AgentSkillDto> SaveAgentSkill(SaveAgentSkillRequest request) => _extensions.SaveSkill(request);
+    public IReadOnlyList<WorkflowDefinitionDto> ListWorkflows(string? workspacePath = null) => _extensions.ListWorkflows(workspacePath);
+    public WorkflowDefinitionDto SaveWorkflow(SaveWorkflowRequest request) => _extensions.SaveWorkflow(request);
+    public bool DeleteWorkflow(string id) => _extensions.DeleteWorkflow(id);
+    public IReadOnlyList<WorkflowRunDto> ListWorkflowRuns(string? workflowId = null) => _extensions.ListWorkflowRuns(workflowId);
+
+    public Task<WorkflowRunDto> StartWorkflowAsync(string workflowId, CancellationToken ct = default)
+    {
+        WorkflowDefinitionDto workflow = _extensions.ListWorkflows().FirstOrDefault(item => item.Id == workflowId)
+            ?? throw new InvalidOperationException("Workflow was not found.");
+        if (!workflow.Enabled) throw new InvalidOperationException("Enable the workflow before running it.");
+        WorkflowRunDto run = new(Guid.NewGuid().ToString("N"), workflow.Id, workflow.Name, "Running", 0,
+            Enumerable.Repeat("Pending", workflow.Steps.Count).ToList(), null, DateTimeOffset.UtcNow, null,
+            Enumerable.Repeat("", workflow.Steps.Count).ToList());
+        _extensions.SaveWorkflowRun(run);
+        CancellationTokenSource cts = new();
+        _workflowCancellations[run.Id] = cts;
+        _workflowTasks[run.Id] = Task.Run(() => ExecuteWorkflowAsync(workflow, run, cts.Token), CancellationToken.None);
+        return Task.FromResult(run);
+    }
+
+    public Task<WorkflowRunDto> ResumeWorkflowAsync(string runId, CancellationToken ct = default)
+    {
+        WorkflowRunDto run = _extensions.ListWorkflowRuns().FirstOrDefault(item => item.Id == runId)
+            ?? throw new InvalidOperationException("Workflow run was not found.");
+        if (run.Status != "WaitingApproval") throw new InvalidOperationException("This workflow run is not waiting for approval.");
+        WorkflowDefinitionDto workflow = _extensions.ListWorkflows().First(item => item.Id == run.WorkflowId);
+        List<string> statuses = run.StepStatuses.ToList();
+        statuses[run.CurrentStep] = "Approved";
+        run = run with { Status = "Running", CurrentStep = run.CurrentStep + 1, StepStatuses = statuses, Error = null };
+        _extensions.SaveWorkflowRun(run);
+        CancellationTokenSource cts = new();
+        _workflowCancellations[run.Id] = cts;
+        _workflowTasks[run.Id] = Task.Run(() => ExecuteWorkflowAsync(workflow, run, cts.Token), CancellationToken.None);
+        return Task.FromResult(run);
+    }
+
+    public async Task<WorkflowRunDto> CancelWorkflowAsync(string runId, CancellationToken ct = default)
+    {
+        WorkflowRunDto run = _extensions.ListWorkflowRuns().FirstOrDefault(item => item.Id == runId)
+            ?? throw new InvalidOperationException("Workflow run was not found.");
+        if (run.Status is not ("Running" or "WaitingApproval")) throw new InvalidOperationException("Workflow run is already finished.");
+        if (run.Status == "WaitingApproval")
+        {
+            WorkflowRunDto cancelled = run with { Status = "Cancelled", CompletedAt = DateTimeOffset.UtcNow };
+            _extensions.SaveWorkflowRun(cancelled);
+            return cancelled;
+        }
+        if (_workflowCancellations.TryGetValue(runId, out CancellationTokenSource? cts)) cts.Cancel();
+        if (_workflowSessions.TryGetValue(runId, out string? sessionId)) await StopTurnAsync(sessionId, ct);
+        return run with { Status = "Cancelled", CompletedAt = DateTimeOffset.UtcNow };
+    }
+
+    private async Task ExecuteWorkflowAsync(WorkflowDefinitionDto workflow, WorkflowRunDto run, CancellationToken ct)
+    {
+        List<string> statuses = run.StepStatuses.ToList();
+        List<string> results = (run.StepResults ?? []).ToList();
+        while (results.Count < workflow.Steps.Count) results.Add("");
+        try
+        {
+            for (int i = run.CurrentStep; i < workflow.Steps.Count; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                WorkflowStepDto step = workflow.Steps[i];
+                if (step.Kind == "approval")
+                {
+                    run = run with { Status = "WaitingApproval", CurrentStep = i, StepStatuses = statuses };
+                    _extensions.SaveWorkflowRun(run);
+                    return;
+                }
+
+                statuses[i] = "Running";
+                run = run with { CurrentStep = i, StepStatuses = statuses };
+                _extensions.SaveWorkflowRun(run);
+                string cwd = workflow.WorkspacePath ?? _store.ListWorkspaces().FirstOrDefault()?.RootPath
+                    ?? throw new InvalidOperationException("Open a workspace before running this workflow.");
+                string provider = string.IsNullOrWhiteSpace(step.Provider) ? _providers.Keys.OrderBy(value => value, StringComparer.OrdinalIgnoreCase).FirstOrDefault() ?? "claude" : step.Provider;
+                ct.ThrowIfCancellationRequested();
+                SessionDto session = await CreateSessionAsync(new CreateSessionRequest(provider, cwd, Title: $"{workflow.Name}: {step.Name}"), ct);
+                _workflowSessions[run.Id] = session.Id;
+                string context = string.Join("\n\n", workflow.Steps.Take(i).Select((previous, index) =>
+                    string.IsNullOrWhiteSpace(results[index]) ? null : $"### {previous.Name}\n{results[index]}" ).Where(text => text is not null));
+                string prompt = string.IsNullOrWhiteSpace(context) ? step.Prompt ?? "" : $"{step.Prompt}\n\n## Prior workflow step results\n{context}";
+                ct.ThrowIfCancellationRequested();
+                TurnDto turn = await StartTurnAsync(new StartTurnRequest(session.Id, prompt), ct);
+                if (ct.IsCancellationRequested)
+                {
+                    await StopTurnAsync(session.Id);
+                    ct.ThrowIfCancellationRequested();
+                }
+                while (true)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    TurnDto? current = (await ListTurnsAsync(session.Id, 10, ct)).FirstOrDefault(item => item.Id == turn.Id);
+                    if (current is null) throw new InvalidOperationException("Workflow agent turn disappeared.");
+                    if (current.Status == TurnStatus.Completed) break;
+                    if (current.Status is TurnStatus.Failed or TurnStatus.Interrupted) throw new InvalidOperationException(current.Error ?? "Workflow agent step failed.");
+                    await Task.Delay(500, ct);
+                }
+                statuses[i] = "Completed";
+                string resultText = (await ListTurnsAsync(session.Id, 10, ct)).FirstOrDefault(item => item.Id == turn.Id)?.AssistantText ?? "";
+                results[i] = resultText.Length > 20_000 ? resultText[..20_000] + "\n[Result trimmed for workflow context.]" : resultText;
+                _workflowSessions.TryRemove(run.Id, out _);
+                run = run with { CurrentStep = i + 1, StepStatuses = statuses, StepResults = results };
+                _extensions.SaveWorkflowRun(run);
+            }
+            _extensions.SaveWorkflowRun(run with { Status = "Completed", CurrentStep = workflow.Steps.Count, StepStatuses = statuses, StepResults = results, CompletedAt = DateTimeOffset.UtcNow });
+        }
+        catch (OperationCanceledException)
+        {
+            _extensions.SaveWorkflowRun(run with { Status = "Cancelled", StepStatuses = statuses, StepResults = results, CompletedAt = DateTimeOffset.UtcNow });
+        }
+        catch (Exception ex)
+        {
+            int index = Math.Clamp(run.CurrentStep, 0, Math.Max(0, statuses.Count - 1));
+            if (statuses.Count > 0) statuses[index] = "Failed";
+            _extensions.SaveWorkflowRun(run with { Status = "Failed", StepStatuses = statuses, StepResults = results, Error = ex.Message, CompletedAt = DateTimeOffset.UtcNow });
+        }
+        finally
+        {
+            _workflowTasks.TryRemove(run.Id, out _);
+            _workflowSessions.TryRemove(run.Id, out _);
+            if (_workflowCancellations.TryRemove(run.Id, out CancellationTokenSource? cts)) cts.Dispose();
+        }
+    }
 
     public Task<CredentialStoreStatusDto> GetCredentialStatusAsync(CancellationToken ct = default)
         => Task.FromResult(new CredentialStoreStatusDto(_credentials.BackendName, _credentials.ListKeys()));
@@ -1019,6 +1169,13 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
     {
         _watcher.Dispose();
         _approvals.CancelAll("Runtime stopped");
+
+        foreach (CancellationTokenSource workflowCts in _workflowCancellations.Values)
+            workflowCts.Cancel();
+        foreach (string workflowSession in _workflowSessions.Values.Distinct(StringComparer.Ordinal))
+            await StopTurnAsync(workflowSession);
+        try { await Task.WhenAll(_workflowTasks.Values); }
+        catch (Exception ex) { Log.Debug($"Workflow shutdown: {ex.Message}"); }
 
         List<string> activeSessionIds;
         lock (_turnsLock) activeSessionIds = _activeTurns.Keys.ToList();
