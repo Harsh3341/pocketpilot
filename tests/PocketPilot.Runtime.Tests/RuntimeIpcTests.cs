@@ -21,12 +21,17 @@ public sealed class RuntimeIpcTests : IDisposable
         Directory.CreateDirectory(_projectDir);
     }
 
-    private sealed class ApprovalRequestingProvider(IApprovalService approvals) : IAgentProvider
+    private sealed class ApprovalRequestingProvider(IApprovalService approvals) : IAgentProvider, IAgentModelCatalog
     {
         public string Name => "claude";
+        public TurnModelOptionsDto? ModelOptions { get; private set; }
+
+        public Task<IReadOnlyList<ProviderModelDto>> ListModelsAsync(CancellationToken ct = default)
+            => Task.FromResult<IReadOnlyList<ProviderModelDto>>([new("sonnet", "Sonnet", ["high"])]);
 
         public async Task RunTurnAsync(ProviderTurnContext context, ITurnEventSink sink, CancellationToken ct)
         {
+            ModelOptions = context.ModelOptions;
             ApprovalDecision decision = await approvals.RequestApprovalAsync(new ApprovalRequestContext(
                 "claude",
                 context.Session.Cwd,
@@ -73,8 +78,9 @@ public sealed class RuntimeIpcTests : IDisposable
         using SqliteSessionStore store = new SqliteSessionStore(_tempDir);
         RuntimeEventBus bus = new RuntimeEventBus();
         ApprovalManager approvals = new ApprovalManager(store, bus, 30);
+        ApprovalRequestingProvider provider = new(approvals);
         await using PocketPilotRuntime runtime = new PocketPilotRuntime(
-            config, store, bus, approvals, new IAgentProvider[] { new ApprovalRequestingProvider(approvals) });
+            config, store, bus, approvals, new IAgentProvider[] { provider });
 
         await using RuntimeIpcServer server = new RuntimeIpcServer(runtime, endpoint);
         await server.StartAsync();
@@ -83,6 +89,9 @@ public sealed class RuntimeIpcTests : IDisposable
         RuntimeStatusDto status = await client.GetStatusAsync();
         Assert.Equal(PocketPilotRuntime.RuntimeVersion, status.Version);
         Assert.Contains("claude", status.Providers);
+        ProviderModelDto model = Assert.Single(await client.ListProviderModelsAsync("claude"));
+        Assert.Equal("sonnet", model.Id);
+        Assert.Contains("high", model.Efforts);
 
         SessionDto session = await client.CreateSessionAsync(new CreateSessionRequest("claude", _projectDir));
         Assert.Equal("claude", session.Provider);
@@ -107,9 +116,11 @@ public sealed class RuntimeIpcTests : IDisposable
         });
 
         await Task.Delay(100);
-        await client.StartTurnAsync(new StartTurnRequest(session.Id, "Run command"));
+        TurnModelOptionsDto modelOptions = new(model.Id, "high");
+        await client.EnqueueTurnAsync(session.Id, "Run command", modelOptions: modelOptions);
 
         ApprovalRequestedEvent approvalEvent = await approvalSeen.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(modelOptions, provider.ModelOptions);
         DecisionResolutionResult resolution = await client.ResolveApprovalAsync(
             approvalEvent.Decision.Id, ApprovalDecision.Allow, "desktop");
         Assert.Equal(DecisionResolutionStatus.Resolved, resolution.Status);

@@ -8,11 +8,22 @@ using PocketPilot.Core;
 namespace PocketPilot.Providers.Claude;
 
 /// <summary>Channel-independent Claude Code agent provider.</summary>
-public sealed class ClaudeProvider(AppConfig config, string settingsPath) : IAgentProvider
+public sealed class ClaudeProvider(AppConfig config, string settingsPath) : IAgentProvider, IAgentModelCatalog
 {
     private readonly ConcurrentDictionary<string, Process> _processes = new();
+    private static readonly IReadOnlyList<string> Efforts = ["low", "medium", "high", "xhigh", "max"];
+    private static readonly IReadOnlyList<ProviderModelDto> Models =
+    [
+        new("fable", "Fable", Efforts),
+        new("opus", "Opus", Efforts),
+        new("sonnet", "Sonnet", Efforts),
+        new("haiku", "Haiku", Efforts),
+    ];
 
     public string Name => "claude";
+
+    public Task<IReadOnlyList<ProviderModelDto>> ListModelsAsync(CancellationToken ct = default)
+        => Task.FromResult(Models);
 
     public async Task RunTurnAsync(ProviderTurnContext context, ITurnEventSink sink, CancellationToken ct)
     {
@@ -49,6 +60,16 @@ public sealed class ClaudeProvider(AppConfig config, string settingsPath) : IAge
         psi.ArgumentList.Add("default");
         psi.ArgumentList.Add("--settings");
         psi.ArgumentList.Add(settingsPath);
+        if (context.ModelOptions?.Model is { } model)
+        {
+            psi.ArgumentList.Add("--model");
+            psi.ArgumentList.Add(model);
+        }
+        if (context.ModelOptions?.Effort is { } effort)
+        {
+            psi.ArgumentList.Add("--effort");
+            psi.ArgumentList.Add(effort);
+        }
         if (!string.IsNullOrWhiteSpace(context.Session.EngineSessionId))
         {
             psi.ArgumentList.Add("--resume");

@@ -10,12 +10,16 @@ namespace PocketPilot.Runtime.Tests;
 
 public sealed class ComposerQueueTests : IDisposable
 {
-    private sealed class ControlledProvider : IAgentProvider
+    private sealed class ControlledProvider : IAgentProvider, IAgentModelCatalog
     {
         public string Name => "mock";
         public TaskCompletionSource FirstTurnGate { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public List<string> ExecutedPrompts { get; } = [];
         public TaskCompletionSource SecondTurnDone { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TurnModelOptionsDto? SecondTurnOptions { get; private set; }
+
+        public Task<IReadOnlyList<ProviderModelDto>> ListModelsAsync(CancellationToken ct = default)
+            => Task.FromResult<IReadOnlyList<ProviderModelDto>>([new("test-model", "Test Model", ["high"])]);
 
         public async Task RunTurnAsync(ProviderTurnContext context, ITurnEventSink sink, CancellationToken ct)
         {
@@ -28,6 +32,7 @@ public sealed class ComposerQueueTests : IDisposable
             sink.Publish(new TextDeltaEvent(context.Session.Id, context.TurnId, $"reply:{context.Prompt}", DateTimeOffset.UtcNow));
             if (context.Prompt == "second")
             {
+                SecondTurnOptions = context.ModelOptions;
                 SecondTurnDone.TrySetResult();
             }
         }
@@ -71,9 +76,11 @@ public sealed class ComposerQueueTests : IDisposable
 
         await runtime.StartTurnAsync(new StartTurnRequest(session.Id, "first"));
 
-        QueuedTurnDto? q1 = await runtime.EnqueueTurnAsync(session.Id, "second", FollowUpMode.Queue);
+        TurnModelOptionsDto options = new("test-model", "high");
+        QueuedTurnDto? q1 = await runtime.EnqueueTurnAsync(session.Id, "second", FollowUpMode.Queue, modelOptions: options);
         QueuedTurnDto? q2 = await runtime.EnqueueTurnAsync(session.Id, "to-cancel", FollowUpMode.Queue);
         Assert.NotNull(q1);
+        Assert.Equal(options, q1.ModelOptions);
         Assert.NotNull(q2);
 
         IReadOnlyList<QueuedTurnDto> queued = await runtime.ListQueuedTurnsAsync(session.Id);
@@ -86,6 +93,7 @@ public sealed class ComposerQueueTests : IDisposable
         await provider.SecondTurnDone.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
         Assert.Equal(["first", "second"], provider.ExecutedPrompts);
+        Assert.Equal(options, provider.SecondTurnOptions);
         Assert.Empty(await runtime.ListQueuedTurnsAsync(session.Id));
     }
 

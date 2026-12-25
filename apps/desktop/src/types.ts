@@ -5,11 +5,24 @@ export type ApprovalDecision = 'Allow' | 'Deny';
 export type PermissionMode = 'Supervised' | 'AutoAcceptEdits' | 'Auto' | 'FullAccess';
 export type FollowUpMode = 'Queue' | 'Steer';
 
+export interface TurnModelOptionsDto {
+  model?: string;
+  effort?: string;
+}
+
+export interface ProviderModelDto {
+  id: string;
+  name: string;
+  efforts: string[];
+  defaultEffort?: string;
+}
+
 export interface QueuedTurnDto {
   id: string;
   sessionId: string;
   prompt: string;
   queuedAt: string;
+  modelOptions?: TurnModelOptionsDto;
 }
 
 export interface ApprovalRuleDto {

@@ -94,8 +94,12 @@ public sealed class RuntimeIpcClient(string endpoint) : IRuntimeClient, IAsyncDi
     public Task<TurnDto> StartTurnAsync(StartTurnRequest request, CancellationToken ct = default)
         => CallAsync<TurnDto>(IpcJson.TurnsStart, request, ct);
 
-    public Task<QueuedTurnDto?> EnqueueTurnAsync(string sessionId, string prompt, FollowUpMode mode = FollowUpMode.Queue, CancellationToken ct = default)
-        => CallAsync<QueuedTurnDto?>(IpcJson.TurnsQueue, new { sessionId, prompt, mode = mode.ToString() }, ct);
+    public Task<QueuedTurnDto?> EnqueueTurnAsync(string sessionId, string prompt, FollowUpMode mode = FollowUpMode.Queue,
+        CancellationToken ct = default, TurnModelOptionsDto? modelOptions = null)
+        => CallAsync<QueuedTurnDto?>(IpcJson.TurnsQueue, new { sessionId, prompt, mode = mode.ToString(), modelOptions }, ct);
+
+    public Task<IReadOnlyList<ProviderModelDto>> ListProviderModelsAsync(string provider, CancellationToken ct = default)
+        => CallAsync<IReadOnlyList<ProviderModelDto>>(IpcJson.ProviderModels, new { provider }, ct);
 
     public Task<IReadOnlyList<QueuedTurnDto>> ListQueuedTurnsAsync(string sessionId, CancellationToken ct = default)
         => CallAsync<IReadOnlyList<QueuedTurnDto>>(IpcJson.TurnsQueueList, new { sessionId }, ct);

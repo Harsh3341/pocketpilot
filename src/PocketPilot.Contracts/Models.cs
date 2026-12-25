@@ -53,7 +53,16 @@ public sealed record QueuedTurnDto(
     string Id,
     string SessionId,
     string Prompt,
-    DateTimeOffset QueuedAt);
+    DateTimeOffset QueuedAt,
+    TurnModelOptionsDto? ModelOptions = null);
+
+public sealed record TurnModelOptionsDto(string? Model = null, string? Effort = null);
+
+public sealed record ProviderModelDto(
+    string Id,
+    string Name,
+    IReadOnlyList<string> Efforts,
+    string? DefaultEffort = null);
 
 public sealed record ApprovalRuleDto(
     string Id,
@@ -271,7 +280,8 @@ public sealed record StartTurnRequest(
     string SessionId,
     string Prompt,
     bool Announced = false,
-    AttachmentDto? Attachment = null);
+    AttachmentDto? Attachment = null,
+    TurnModelOptionsDto? ModelOptions = null);
 
 public sealed record HandoffRequestDto(
     string SessionId,

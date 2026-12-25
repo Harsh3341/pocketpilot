@@ -14,6 +14,7 @@ import {
 import { useRuntimeStore } from '../store/useRuntimeStore';
 import { DecisionCard } from './DecisionCard';
 import { MarkdownMessage } from './MarkdownMessage';
+import { ModelControls } from './ModelControls';
 import { UsageStrip } from './UsageStrip';
 import { formatProviderName } from '../utils/providers';
 import { formatCost, formatTokens } from '../utils/usage';
@@ -624,6 +625,7 @@ export function ChatPane() {
           </div>
         )}
 
+        <ModelControls key={session.provider} session={session} />
         <div className="flex items-end gap-2 rounded-xl border border-zinc-800 bg-zinc-900/80 px-3 py-2 focus-within:border-indigo-500/60">
           <textarea
             value={prompt}

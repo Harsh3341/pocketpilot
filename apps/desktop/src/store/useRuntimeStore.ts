@@ -19,6 +19,7 @@ import type {
   SessionDto,
   SessionUsageDto,
   TurnDto,
+  TurnModelOptionsDto,
   TurnUsageDto,
   WorkspaceDto,
   WorkspaceUsageDto,
@@ -36,6 +37,7 @@ interface RuntimeState {
   activeTab: CenterTab;
   turnsBySession: Record<string, TurnDto[]>;
   queuedTurnsBySession: Record<string, QueuedTurnDto[]>;
+  modelOptionsBySession: Record<string, TurnModelOptionsDto>;
   streamingTextByTurn: Record<string, string>;
   liveUsageByTurn: Record<string, TurnUsageDto>;
   sessionUsage: SessionUsageDto | null;
@@ -69,6 +71,7 @@ interface RuntimeState {
   deleteSession: (sessionId: string) => Promise<boolean>;
   startTurn: (sessionId: string, prompt: string) => Promise<void>;
   enqueueTurn: (sessionId: string, prompt: string, mode?: FollowUpMode) => Promise<void>;
+  setModelOptions: (sessionId: string, options: TurnModelOptionsDto) => void;
   cancelQueuedTurn: (sessionId: string, queuedTurnId: string) => Promise<void>;
   forkSession: (sessionId: string, title?: string) => Promise<SessionDto | null>;
   clearSessionContext: (sessionId: string) => Promise<void>;
@@ -116,6 +119,7 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => ({
   activeTab: 'chat',
   turnsBySession: {},
   queuedTurnsBySession: {},
+  modelOptionsBySession: {},
   streamingTextByTurn: {},
   liveUsageByTurn: {},
   sessionUsage: null,
@@ -251,6 +255,7 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => ({
         const remaining = state.sessions.filter((s) => s.id !== sessionId);
         const { [sessionId]: _removedTurns, ...restTurns } = state.turnsBySession;
         const { [sessionId]: _removedQueue, ...restQueue } = state.queuedTurnsBySession;
+        const { [sessionId]: _removedModelOptions, ...restModelOptions } = state.modelOptionsBySession;
         nextActive =
           state.activeSessionId === sessionId
             ? remaining[0]?.id ?? null
@@ -261,6 +266,7 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => ({
           activeSessionId: nextActive,
           turnsBySession: restTurns,
           queuedTurnsBySession: restQueue,
+          modelOptionsBySession: restModelOptions,
           activities: state.activities.filter((a) => a.sessionId !== sessionId),
           pendingDecisions: state.pendingDecisions.filter((d) => d.sessionId !== sessionId),
           errorBanner: null,
@@ -310,12 +316,16 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => ({
 
   enqueueTurn: async (sessionId, prompt, mode = 'Queue') => {
     try {
-      await bridge().call<QueuedTurnDto | null>('turns.queue', { sessionId, prompt, mode });
+      const modelOptions = get().modelOptionsBySession[sessionId];
+      await bridge().call<QueuedTurnDto | null>('turns.queue', { sessionId, prompt, mode, modelOptions });
       set({ errorBanner: null });
     } catch (err) {
       set({ errorBanner: err instanceof Error ? err.message : String(err) });
     }
   },
+
+  setModelOptions: (sessionId, options) =>
+    set((state) => ({ modelOptionsBySession: { ...state.modelOptionsBySession, [sessionId]: options } })),
 
   cancelQueuedTurn: async (sessionId, queuedTurnId) => {
     try {

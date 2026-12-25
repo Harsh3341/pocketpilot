@@ -8,7 +8,7 @@ using PocketPilot.Core;
 namespace PocketPilot.Providers.Codex;
 
 /// <summary>Channel-independent Codex agent provider backed by codex app-server JSON-RPC.</summary>
-public sealed class CodexProvider(AppConfig config, IApprovalService approvals) : IAgentProvider
+public sealed class CodexProvider(AppConfig config, IApprovalService approvals) : IAgentProvider, IAgentModelCatalog
 {
     private sealed class ActiveTurn
     {
@@ -16,6 +16,7 @@ public sealed class CodexProvider(AppConfig config, IApprovalService approvals) 
         public required ITurnEventSink Sink { get; init; }
         public required TaskCompletionSource Completion { get; init; }
         public required CodexUsageTracker UsageTracker { get; init; }
+        public string? Model { get; init; }
         public string? ProviderTurnId { get; set; }
     }
 
@@ -28,11 +29,47 @@ public sealed class CodexProvider(AppConfig config, IApprovalService approvals) 
 
     public string Name => "codex";
 
+    public async Task<IReadOnlyList<ProviderModelDto>> ListModelsAsync(CancellationToken ct = default)
+    {
+        CodexRpcClient rpc = await EnsureRpcAsync(ct);
+        List<ProviderModelDto> models = [];
+        string? cursor = null;
+        do
+        {
+            JsonElement response = await rpc.RequestAsync("model/list", new { cursor },
+                TimeSpan.FromSeconds(15), ct);
+            if (response.ValueKind != JsonValueKind.Object ||
+                !response.TryGetProperty("data", out JsonElement data) || data.ValueKind != JsonValueKind.Array)
+                throw new InvalidOperationException("Codex returned an invalid model catalog.");
+
+            foreach (JsonElement entry in data.EnumerateArray())
+            {
+                string? id = Str(entry, "model") ?? Str(entry, "id");
+                if (string.IsNullOrWhiteSpace(id)) continue;
+                List<string> efforts = [];
+                if (entry.TryGetProperty("supportedReasoningEfforts", out JsonElement options) &&
+                    options.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (JsonElement option in options.EnumerateArray())
+                    {
+                        if (Str(option, "reasoningEffort") is { Length: > 0 } effort)
+                            efforts.Add(effort);
+                    }
+                }
+                models.Add(new ProviderModelDto(id, Str(entry, "displayName") ?? id, efforts,
+                    Str(entry, "defaultReasoningEffort")));
+            }
+            cursor = Str(response, "nextCursor");
+        } while (!string.IsNullOrEmpty(cursor));
+
+        return models;
+    }
+
     public async Task RunTurnAsync(ProviderTurnContext context, ITurnEventSink sink, CancellationToken ct)
     {
         CodexRpcClient rpc = await EnsureRpcAsync(ct);
         bool resumedThread = !string.IsNullOrWhiteSpace(context.Session.EngineSessionId);
-        string threadId = await EnsureThreadAsync(context, rpc, ct);
+        (string threadId, string? threadModel) = await EnsureThreadAsync(context, rpc, ct);
 
         ActiveTurn active = new ActiveTurn
         {
@@ -40,6 +77,7 @@ public sealed class CodexProvider(AppConfig config, IApprovalService approvals) 
             Sink = sink,
             Completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously),
             UsageTracker = new CodexUsageTracker(resumedThread),
+            Model = context.ModelOptions?.Model ?? threadModel,
         };
         _active[threadId] = active;
 
@@ -52,17 +90,21 @@ public sealed class CodexProvider(AppConfig config, IApprovalService approvals) 
             if (context.Attachment is not null)
                 input.Add(new { type = "localImage", path = context.Attachment.Path });
 
-            JsonElement result = await rpc.RequestAsync("turn/start", new
+            Dictionary<string, object> turnParams = new()
             {
-                threadId,
-                input,
-            }, TimeSpan.FromSeconds(60), ct);
+                ["threadId"] = threadId,
+                ["input"] = input,
+            };
+            if (context.ModelOptions?.Model is { } model) turnParams["model"] = model;
+            if (context.ModelOptions?.Effort is { } effort) turnParams["effort"] = effort;
+            JsonElement result = await rpc.RequestAsync("turn/start", turnParams, TimeSpan.FromSeconds(60), ct);
 
             if (result.ValueKind == JsonValueKind.Object &&
                 result.TryGetProperty("turn", out JsonElement turn) &&
                 turn.TryGetProperty("id", out JsonElement turnId))
             {
-                context.OnProviderTurnId(turnId.GetString());
+                active.ProviderTurnId = turnId.GetString();
+                context.OnProviderTurnId(active.ProviderTurnId);
             }
 
             await active.Completion.Task.WaitAsync(ct);
@@ -139,7 +181,7 @@ public sealed class CodexProvider(AppConfig config, IApprovalService approvals) 
         }
     }
 
-    private async Task<string> EnsureThreadAsync(ProviderTurnContext context, CodexRpcClient rpc, CancellationToken ct)
+    private async Task<(string Id, string? Model)> EnsureThreadAsync(ProviderTurnContext context, CodexRpcClient rpc, CancellationToken ct)
     {
         if (!string.IsNullOrWhiteSpace(context.Session.EngineSessionId))
         {
@@ -152,11 +194,10 @@ public sealed class CodexProvider(AppConfig config, IApprovalService approvals) 
                     approvalPolicy = "on-request",
                     sandbox = "workspace-write",
                 }, TimeSpan.FromSeconds(60), ct);
-                if (resumed.ValueKind == JsonValueKind.Object &&
-                    resumed.TryGetProperty("thread", out JsonElement rt) &&
-                    rt.TryGetProperty("id", out JsonElement rid))
-                    return rid.GetString()!;
-                return context.Session.EngineSessionId;
+                string? resumedId = resumed.ValueKind == JsonValueKind.Object && resumed.TryGetProperty("thread", out JsonElement resumedThread)
+                    ? Str(resumedThread, "id")
+                    : null;
+                return (resumedId ?? context.Session.EngineSessionId, Str(resumed, "model"));
             }
             catch (Exception ex)
             {
@@ -172,8 +213,9 @@ public sealed class CodexProvider(AppConfig config, IApprovalService approvals) 
             ["sandbox"] = "workspace-write",
             ["serviceName"] = "pocketpilot",
         };
-        if (!string.IsNullOrWhiteSpace(config.CodexModel))
-            threadParams["model"] = config.CodexModel;
+        string? requestedModel = context.ModelOptions?.Model ?? config.CodexModel;
+        if (!string.IsNullOrWhiteSpace(requestedModel))
+            threadParams["model"] = requestedModel;
 
         JsonElement started = await rpc.RequestAsync("thread/start", threadParams, TimeSpan.FromSeconds(60), ct);
         if (started.ValueKind != JsonValueKind.Object ||
@@ -183,7 +225,7 @@ public sealed class CodexProvider(AppConfig config, IApprovalService approvals) 
             throw new InvalidOperationException("Codex did not return a thread id.");
 
         context.OnEngineSessionId(threadId);
-        return threadId;
+        return (threadId, Str(started, "model") ?? requestedModel);
     }
 
     private async Task<CodexRpcClient> EnsureRpcAsync(CancellationToken ct)
@@ -266,7 +308,7 @@ public sealed class CodexProvider(AppConfig config, IApprovalService approvals) 
         if (Str(p, "turnId") is { } turnId && active.ProviderTurnId is { } currentTurnId && turnId != currentTurnId)
             return;
 
-        if (active.UsageTracker.Observe(p, config.CodexModel) is { } usage)
+        if (active.UsageTracker.Observe(p, active.Model) is { } usage)
         {
             active.Sink.Publish(new TurnUsageEvent(
                 active.Context.Session.Id,

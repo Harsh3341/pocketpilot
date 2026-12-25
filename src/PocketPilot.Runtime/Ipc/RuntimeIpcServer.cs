@@ -290,8 +290,14 @@ public sealed class RuntimeIpcServer(PocketPilotRuntime runtime, string endpoint
                                     Enum.TryParse<FollowUpMode>(rawMode, ignoreCase: true, out FollowUpMode parsed)
                     ? parsed
                     : FollowUpMode.Queue;
-                return await runtime.EnqueueTurnAsync(sessionId, prompt, mode, ct);
+                TurnModelOptionsDto? modelOptions = p.TryGetProperty("modelOptions", out JsonElement options)
+                    ? options.Deserialize<TurnModelOptionsDto>(IpcJson.Options)
+                    : null;
+                return await runtime.EnqueueTurnAsync(sessionId, prompt, mode, ct, modelOptions);
             }
+
+            case IpcJson.ProviderModels:
+                return await runtime.ListProviderModelsAsync(RequireString(p, "provider"), ct);
 
             case IpcJson.TurnsQueueList:
                 return await runtime.ListQueuedTurnsAsync(RequireString(p, "sessionId"), ct);

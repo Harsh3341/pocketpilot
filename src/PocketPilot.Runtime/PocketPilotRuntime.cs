@@ -326,6 +326,7 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
         if (!_providers.TryGetValue(session.Provider, out IAgentProvider? provider))
             throw new InvalidOperationException($"Provider '{session.Provider}' is not registered.");
 
+        ValidateModelOptions(session.Provider, request.ModelOptions);
         TurnDto turn = _store.CreateTurn(session.Id, request.Prompt);
         LiveTurn liveTurn = new LiveTurn
         {
@@ -364,6 +365,25 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
         SessionDto? session = _store.GetSession(sessionId);
         return Task.FromResult<IReadOnlyList<TurnDto>>(session is null ? [] : _store.ListTurns(session.Id, limit));
     }
+
+    public Task<IReadOnlyList<ProviderModelDto>> ListProviderModelsAsync(string provider, CancellationToken ct = default)
+        => _providers.GetValueOrDefault(provider) is IAgentModelCatalog catalog
+            ? catalog.ListModelsAsync(ct)
+            : Task.FromResult<IReadOnlyList<ProviderModelDto>>([]);
+
+    private void ValidateModelOptions(string provider, TurnModelOptionsDto? options)
+    {
+        if (options is null || (options.Model is null && options.Effort is null)) return;
+        if (_providers.GetValueOrDefault(provider) is not IAgentModelCatalog)
+            throw new InvalidOperationException($"Provider '{provider}' does not support model or effort selection.");
+
+        if (!IsValidModelOption(options.Model) || !IsValidModelOption(options.Effort))
+            throw new InvalidOperationException("Invalid model or effort value.");
+    }
+
+    private static bool IsValidModelOption(string? value)
+        => value is null || (value.Length is > 0 and <= 512 && value[0] != '-' &&
+            !value.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)));
 
     public Task<SessionUsageDto?> GetSessionUsageAsync(string sessionId, CancellationToken ct = default)
         => Task.FromResult(_store.GetSessionUsage(sessionId));
@@ -574,24 +594,27 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
         string sessionId,
         string prompt,
         FollowUpMode mode = FollowUpMode.Queue,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        TurnModelOptionsDto? modelOptions = null)
     {
         SessionDto session = _store.GetSession(sessionId)
             ?? throw new InvalidOperationException($"Session '{sessionId}' not found.");
 
+        ValidateModelOptions(session.Provider, modelOptions);
+        StartTurnRequest request = new(session.Id, prompt, ModelOptions: modelOptions);
         bool busy;
         lock (_turnsLock) busy = _activeTurns.ContainsKey(session.Id);
 
         if (!busy)
         {
-            await StartTurnAsync(new StartTurnRequest(session.Id, prompt), ct);
+            await StartTurnAsync(request, ct);
             return null;
         }
 
         if (mode == FollowUpMode.Steer)
         {
             await StopTurnAsync(session.Id, ct);
-            await StartTurnAsync(new StartTurnRequest(session.Id, prompt), ct);
+            await StartTurnAsync(request, ct);
             return null;
         }
 
@@ -599,7 +622,8 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
             Guid.NewGuid().ToString("N")[..10],
             session.Id,
             prompt,
-            DateTimeOffset.UtcNow);
+            DateTimeOffset.UtcNow,
+            modelOptions);
 
         IReadOnlyList<QueuedTurnDto> snapshot;
         lock (_turnsLock)
@@ -796,6 +820,7 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
                 TurnId = liveTurn.TurnId,
                 Prompt = request.Prompt,
                 Attachment = request.Attachment,
+                ModelOptions = request.ModelOptions,
                 OnEngineSessionId = engineId =>
                 {
                     if (string.IsNullOrWhiteSpace(engineId) ||
@@ -875,7 +900,8 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
                     _eventBus.Publish(new TurnQueueUpdatedEvent(liveTurn.Session.Id, remaining, DateTimeOffset.UtcNow));
                     try
                     {
-                        await StartTurnAsync(new StartTurnRequest(liveTurn.Session.Id, nextQueued.Prompt));
+                        await StartTurnAsync(new StartTurnRequest(liveTurn.Session.Id, nextQueued.Prompt,
+                            ModelOptions: nextQueued.ModelOptions));
                     }
                     catch (Exception ex)
                     {

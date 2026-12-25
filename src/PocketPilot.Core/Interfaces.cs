@@ -16,6 +16,7 @@ public sealed class ProviderTurnContext
     public required string TurnId { get; init; }
     public required string Prompt { get; init; }
     public AttachmentDto? Attachment { get; init; }
+    public TurnModelOptionsDto? ModelOptions { get; init; }
     public required Action<string> OnEngineSessionId { get; init; }
     public required Action<string?> OnProviderTurnId { get; init; }
     public required Func<bool> IsStopRequested { get; init; }
@@ -30,6 +31,11 @@ public interface IAgentProvider : IAsyncDisposable
     Task InterruptAsync(SessionDto session, string? providerTurnId, CancellationToken ct = default);
     Task<IReadOnlyList<SavedSessionInfoDto>> ListSavedSessionsAsync(int limit = 10, CancellationToken ct = default);
     Task<SavedSessionInfoDto?> FindSavedSessionAsync(string engineSessionId, CancellationToken ct = default);
+}
+
+public interface IAgentModelCatalog
+{
+    Task<IReadOnlyList<ProviderModelDto>> ListModelsAsync(CancellationToken ct = default);
 }
 
 /// <summary>Optional messaging or remote-control channel adapter (Telegram, Discord, Slack, etc.).</summary>
