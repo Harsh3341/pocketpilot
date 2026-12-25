@@ -17,6 +17,20 @@ export interface ProviderModelDto {
   defaultEffort?: string;
 }
 
+export interface ProviderLimitWindowDto {
+  name: string;
+  usedPercent: number;
+  resetsAt?: string | null;
+  windowDurationMinutes?: number | null;
+}
+
+export interface ProviderLimitsDto {
+  provider: string;
+  windows: ProviderLimitWindowDto[];
+  retrievedAt: string;
+  status?: string | null;
+}
+
 export interface QueuedTurnDto {
   id: string;
   sessionId: string;

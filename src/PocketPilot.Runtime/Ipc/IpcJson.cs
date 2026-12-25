@@ -28,6 +28,7 @@ public static class IpcJson
     public const string TurnsStart = "turns.start";
     public const string TurnsQueue = "turns.queue";
     public const string ProviderModels = "providers.models";
+    public const string ProviderUsageLimits = "providers.usageLimits";
     public const string TurnsQueueList = "turns.queue.list";
     public const string TurnsQueueCancel = "turns.queue.cancel";
     public const string TurnsList = "turns.list";

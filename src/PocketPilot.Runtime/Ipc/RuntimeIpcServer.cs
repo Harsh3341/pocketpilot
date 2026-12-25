@@ -323,6 +323,9 @@ public sealed class RuntimeIpcServer(PocketPilotRuntime runtime, string endpoint
             case IpcJson.UsageSession:
                 return await runtime.GetSessionUsageAsync(RequireString(p, "sessionId"), ct);
 
+            case IpcJson.ProviderUsageLimits:
+                return await runtime.GetProviderUsageLimitsAsync(ct);
+
             case IpcJson.UsageWorkspace:
             {
                 int days = p.ValueKind == JsonValueKind.Object &&

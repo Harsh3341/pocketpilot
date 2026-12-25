@@ -38,6 +38,12 @@ public interface IAgentModelCatalog
     Task<IReadOnlyList<ProviderModelDto>> ListModelsAsync(CancellationToken ct = default);
 }
 
+/// <summary>Optional live quota information exposed by providers that supply it.</summary>
+public interface IAgentUsageLimits
+{
+    Task<ProviderLimitsDto?> GetUsageLimitsAsync(CancellationToken ct = default);
+}
+
 /// <summary>Optional messaging or remote-control channel adapter (Telegram, Discord, Slack, etc.).</summary>
 public interface IChannelAdapter : IAsyncDisposable
 {

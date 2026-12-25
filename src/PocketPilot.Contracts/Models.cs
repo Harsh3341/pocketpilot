@@ -64,6 +64,18 @@ public sealed record ProviderModelDto(
     IReadOnlyList<string> Efforts,
     string? DefaultEffort = null);
 
+public sealed record ProviderLimitWindowDto(
+    string Name,
+    double UsedPercent,
+    DateTimeOffset? ResetsAt,
+    int? WindowDurationMinutes = null);
+
+public sealed record ProviderLimitsDto(
+    string Provider,
+    IReadOnlyList<ProviderLimitWindowDto> Windows,
+    DateTimeOffset RetrievedAt,
+    string? Status = null);
+
 public sealed record ApprovalRuleDto(
     string Id,
     string WorkspacePath,

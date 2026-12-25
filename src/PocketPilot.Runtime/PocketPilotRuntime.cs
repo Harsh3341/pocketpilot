@@ -371,6 +371,33 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
             ? catalog.ListModelsAsync(ct)
             : Task.FromResult<IReadOnlyList<ProviderModelDto>>([]);
 
+    public async Task<IReadOnlyList<ProviderLimitsDto>> GetProviderUsageLimitsAsync(CancellationToken ct = default)
+    {
+        List<ProviderLimitsDto> results = [];
+        foreach (IAgentProvider provider in _providers.Values.OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase))
+        {
+            if (provider is not IAgentUsageLimits limits)
+            {
+                results.Add(new ProviderLimitsDto(provider.Name, [], DateTimeOffset.UtcNow,
+                    "This provider does not expose account quota data."));
+                continue;
+            }
+            try
+            {
+                ProviderLimitsDto? result = await limits.GetUsageLimitsAsync(ct);
+                results.Add(result ?? new ProviderLimitsDto(provider.Name, [], DateTimeOffset.UtcNow,
+                    "Quota data is not available yet. Start a provider turn to refresh it."));
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (Exception)
+            {
+                results.Add(new ProviderLimitsDto(provider.Name, [], DateTimeOffset.UtcNow,
+                    "Could not read quota data. Check the provider sign-in and try again."));
+            }
+        }
+        return results;
+    }
+
     private void ValidateModelOptions(string provider, TurnModelOptionsDto? options)
     {
         if (options is null || (options.Model is null && options.Effort is null)) return;

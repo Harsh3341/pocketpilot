@@ -8,7 +8,7 @@ using PocketPilot.Core;
 namespace PocketPilot.Providers.Codex;
 
 /// <summary>Channel-independent Codex agent provider backed by codex app-server JSON-RPC.</summary>
-public sealed class CodexProvider(AppConfig config, IApprovalService approvals) : IAgentProvider, IAgentModelCatalog
+public sealed class CodexProvider(AppConfig config, IApprovalService approvals) : IAgentProvider, IAgentModelCatalog, IAgentUsageLimits
 {
     private sealed class ActiveTurn
     {
@@ -28,6 +28,42 @@ public sealed class CodexProvider(AppConfig config, IApprovalService approvals) 
     private CodexRpcClient? _rpc;
 
     public string Name => "codex";
+
+    public async Task<ProviderLimitsDto?> GetUsageLimitsAsync(CancellationToken ct = default)
+    {
+        CodexRpcClient rpc = await EnsureRpcAsync(ct);
+        JsonElement response = await rpc.RequestAsync("account/rateLimits/read", null, TimeSpan.FromSeconds(15), ct);
+        if (response.ValueKind != JsonValueKind.Object) return null;
+        JsonElement limits = response.TryGetProperty("rateLimitsByLimitId", out JsonElement byId) && byId.ValueKind == JsonValueKind.Object
+            ? byId
+            : response.TryGetProperty("rateLimits", out JsonElement primary) && primary.ValueKind == JsonValueKind.Object
+                ? primary
+                : default;
+        if (limits.ValueKind != JsonValueKind.Object) return null;
+
+        List<ProviderLimitWindowDto> windows = [];
+        foreach (JsonProperty limit in limits.EnumerateObject())
+        {
+            if (limit.Value.ValueKind != JsonValueKind.Object) continue;
+            foreach (string windowName in new[] { "primary", "secondary" })
+            {
+                if (!limit.Value.TryGetProperty(windowName, out JsonElement window) || window.ValueKind != JsonValueKind.Object ||
+                    !window.TryGetProperty("usedPercent", out JsonElement used) || !used.TryGetDouble(out double usedPercent)) continue;
+                DateTimeOffset? reset = null;
+                if (window.TryGetProperty("resetsAt", out JsonElement resetEl) && resetEl.TryGetInt64(out long seconds) &&
+                    seconds is >= 0 and <= 253402300799)
+                    reset = DateTimeOffset.FromUnixTimeSeconds(seconds);
+                int? duration = window.TryGetProperty("windowDurationMins", out JsonElement durationEl) && durationEl.TryGetInt32(out int mins)
+                    ? mins
+                    : null;
+                string name = limit.Name == "codex" ? windowName : $"{limit.Name} {windowName}";
+                windows.Add(new ProviderLimitWindowDto(name, Math.Clamp(usedPercent, 0, 100), reset, duration));
+            }
+        }
+
+        return new ProviderLimitsDto(Name, windows, DateTimeOffset.UtcNow,
+            windows.Count == 0 ? "Rate limits are not available for this Codex account." : null);
+    }
 
     public async Task<IReadOnlyList<ProviderModelDto>> ListModelsAsync(CancellationToken ct = default)
     {

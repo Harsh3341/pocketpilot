@@ -8,9 +8,11 @@ using PocketPilot.Core;
 namespace PocketPilot.Providers.Claude;
 
 /// <summary>Channel-independent Claude Code agent provider.</summary>
-public sealed class ClaudeProvider(AppConfig config, string settingsPath) : IAgentProvider, IAgentModelCatalog
+public sealed class ClaudeProvider(AppConfig config, string settingsPath) : IAgentProvider, IAgentModelCatalog, IAgentUsageLimits
 {
     private readonly ConcurrentDictionary<string, Process> _processes = new();
+    private readonly object _limitsLock = new();
+    private ProviderLimitsDto? _latestLimits;
     private static readonly IReadOnlyList<string> Efforts = ["low", "medium", "high", "xhigh", "max"];
     private static readonly IReadOnlyList<ProviderModelDto> Models =
     [
@@ -24,6 +26,13 @@ public sealed class ClaudeProvider(AppConfig config, string settingsPath) : IAge
 
     public Task<IReadOnlyList<ProviderModelDto>> ListModelsAsync(CancellationToken ct = default)
         => Task.FromResult(Models);
+
+    public Task<ProviderLimitsDto?> GetUsageLimitsAsync(CancellationToken ct = default)
+    {
+        lock (_limitsLock) return Task.FromResult<ProviderLimitsDto?>(_latestLimits ??
+            new ProviderLimitsDto(Name, [], DateTimeOffset.UtcNow,
+                "Claude quota data appears after Claude Code reports a rate-limit event during a turn."));
+    }
 
     public async Task RunTurnAsync(ProviderTurnContext context, ITurnEventSink sink, CancellationToken ct)
     {
@@ -197,6 +206,10 @@ public sealed class ClaudeProvider(AppConfig config, string settingsPath) : IAge
                             sawText = true;
                         }
                     }
+                    else if (type == "rate_limit_event")
+                    {
+                        ObserveRateLimits(root);
+                    }
                 }
                 catch (JsonException)
                 {
@@ -240,6 +253,40 @@ public sealed class ClaudeProvider(AppConfig config, string settingsPath) : IAge
             _processes.TryRemove(context.Session.Id, out _);
         }
     }
+
+    private void ObserveRateLimits(JsonElement root)
+    {
+        if (!root.TryGetProperty("rate_limit_info", out JsonElement info) || info.ValueKind != JsonValueKind.Object) return;
+        List<ProviderLimitWindowDto> windows = [];
+        if (info.TryGetProperty("unifiedWindows", out JsonElement unified) && unified.ValueKind == JsonValueKind.Object)
+        {
+            foreach (JsonProperty property in unified.EnumerateObject())
+                AddLimitWindow(windows, property.Name, property.Value);
+        }
+        if (windows.Count == 0)
+            AddLimitWindow(windows, StringValue(info, "rateLimitType") ?? "provider", info);
+        if (windows.Count == 0) return;
+        ProviderLimitsDto snapshot = new(Name, windows, DateTimeOffset.UtcNow);
+        lock (_limitsLock) _latestLimits = snapshot;
+    }
+
+    private static void AddLimitWindow(List<ProviderLimitWindowDto> windows, string name, JsonElement window)
+    {
+        if (window.ValueKind != JsonValueKind.Object || !window.TryGetProperty("utilization", out JsonElement utilization) ||
+            !utilization.TryGetDouble(out double used)) return;
+        // Claude's stream rate_limit_event reports utilization as a fraction; tolerate percent-shaped values too.
+        double percent = used <= 1 ? used * 100 : used;
+        DateTimeOffset? reset = null;
+        if (window.TryGetProperty("resetsAt", out JsonElement resetEl) && resetEl.TryGetInt64(out long timestamp))
+        {
+            long seconds = timestamp > 10_000_000_000 ? timestamp / 1000 : timestamp;
+            if (seconds is >= 0 and <= 253402300799) reset = DateTimeOffset.FromUnixTimeSeconds(seconds);
+        }
+        windows.Add(new ProviderLimitWindowDto(name.Replace('_', ' '), Math.Clamp(percent, 0, 100), reset));
+    }
+
+    private static string? StringValue(JsonElement obj, string property)
+        => obj.TryGetProperty(property, out JsonElement value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 
     public Task InterruptAsync(SessionDto session, string? providerTurnId, CancellationToken ct = default)
     {
