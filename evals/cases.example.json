@@ -1,0 +1,12 @@
+{
+  "cases": [
+    {
+      "id": "usage-normalization-change",
+      "workspaces": {
+        "baseline": "E:\\eval-workspaces\\pocketpilot-baseline",
+        "candidate": "E:\\eval-workspaces\\pocketpilot-candidate"
+      },
+      "prompt": "Implement the task described by this eval case. Follow the repository instructions, make the smallest correct change, and run the relevant checks."
+    }
+  ]
+}

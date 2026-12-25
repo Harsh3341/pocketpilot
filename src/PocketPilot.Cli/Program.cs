@@ -46,6 +46,8 @@ public static class Program
                         return await AwayCommandAsync(args);
                     case "credentials":
                         return CredentialsCommand(args);
+                    case "eval":
+                        return await EvalCommand.RunAsync(args);
                 }
             }
 

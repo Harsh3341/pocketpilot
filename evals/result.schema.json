@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pocketpilot.local/evals/result.schema.json",
+  "title": "PocketPilot live eval result",
+  "type": "object",
+  "required": ["schemaVersion", "runId", "variant", "caseId", "provider", "outcome"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "runId": { "type": "string", "minLength": 1 },
+    "variant": { "enum": ["baseline", "candidate"] },
+    "revision": { "type": ["string", "null"] },
+    "caseId": { "type": "string", "minLength": 1 },
+    "provider": { "type": "string", "minLength": 1 },
+    "model": { "type": ["string", "null"] },
+    "completedAt": { "type": ["string", "null"], "format": "date-time" },
+    "outcome": { "enum": ["completed", "failed", "interrupted"] },
+    "qualityScore": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+    "qualityNotes": { "type": ["string", "null"] },
+    "usage": {
+      "type": ["object", "null"],
+      "required": ["inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens"],
+      "properties": {
+        "inputTokens": { "type": "integer", "minimum": 0 },
+        "outputTokens": { "type": "integer", "minimum": 0 },
+        "cacheReadTokens": { "type": "integer", "minimum": 0 },
+        "cacheWriteTokens": { "type": "integer", "minimum": 0 },
+        "costUsd": { "type": ["number", "null"], "minimum": 0 },
+        "contextUsedTokens": { "type": ["integer", "null"], "minimum": 0 },
+        "contextWindowTokens": { "type": ["integer", "null"], "minimum": 0 }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}
