@@ -82,7 +82,7 @@ public sealed class ClaudeProvider(AppConfig config, string settingsPath) : IAge
         psi.ArgumentList.Add("stream-json");
         psi.ArgumentList.Add("--verbose");
         psi.ArgumentList.Add("--permission-mode");
-        psi.ArgumentList.Add("default");
+        psi.ArgumentList.Add(context.Session.TaskMode == AgentTaskMode.Plan ? "plan" : "default");
         psi.ArgumentList.Add("--settings");
         psi.ArgumentList.Add(settingsPath);
         if (context.ModelOptions?.Model is { } model)

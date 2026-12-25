@@ -4,7 +4,9 @@ import {
   Bell,
   BellOff,
   FileCode2,
+  FileDiff,
   GitCompare,
+  ClipboardList,
   MessageSquare,
   Plus,
   Search,
@@ -28,6 +30,8 @@ const TerminalPanel = lazy(() => import('./components/TerminalPanel').then((modu
 const VillagePane = lazy(() => import('./components/VillagePane').then((module) => ({ default: module.VillagePane })));
 const UsagePane = lazy(() => import('./components/UsagePane').then((module) => ({ default: module.UsagePane })));
 const ExtensionsPane = lazy(() => import('./components/ExtensionsPane').then((module) => ({ default: module.ExtensionsPane })));
+const PlanPane = lazy(() => import('./components/PlanPane').then((module) => ({ default: module.PlanPane })));
+const ReviewPane = lazy(() => import('./components/ReviewPane').then((module) => ({ default: module.ReviewPane })));
 
 export function App() {
   const {
@@ -220,6 +224,28 @@ export function App() {
                 Editor
               </button>
               <button
+                onClick={() => setActiveTab('plan')}
+                className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium ${
+                  activeTab === 'plan'
+                    ? 'bg-zinc-800 text-zinc-100'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                <ClipboardList className="h-3.5 w-3.5" />
+                Plan
+              </button>
+              <button
+                onClick={() => setActiveTab('review')}
+                className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium ${
+                  activeTab === 'review'
+                    ? 'bg-zinc-800 text-zinc-100'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                <FileDiff className="h-3.5 w-3.5" />
+                Review
+              </button>
+              <button
                 onClick={() => setActiveTab('diff')}
                 className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium ${
                   activeTab === 'diff'
@@ -247,6 +273,8 @@ export function App() {
           <main className="flex-1 min-h-0 overflow-hidden">
             <Suspense fallback={<div className="p-4 text-xs text-zinc-500">Loading view...</div>}>
               {activeTab === 'chat' && <ChatPane />}
+              {activeTab === 'plan' && <PlanPane />}
+              {activeTab === 'review' && <ReviewPane />}
               {activeTab === 'editor' && <CodeEditorPane />}
               {activeTab === 'diff' && <DiffViewerPane />}
               {activeTab === 'inbox' && <InboxPane />}

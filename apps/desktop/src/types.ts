@@ -3,7 +3,9 @@ export type TurnStatus = 'Running' | 'Completed' | 'Failed' | 'Interrupted';
 export type DecisionKind = 'Approval' | 'Question';
 export type ApprovalDecision = 'Allow' | 'Deny';
 export type PermissionMode = 'Supervised' | 'AutoAcceptEdits' | 'Auto' | 'FullAccess';
+export type AgentTaskMode = 'Build' | 'Plan';
 export type FollowUpMode = 'Queue' | 'Steer';
+export type PlanStepStatus = 'Pending' | 'InProgress' | 'Completed';
 
 export interface TurnModelOptionsDto {
   model?: string;
@@ -66,7 +68,20 @@ export interface SessionDto {
   createdAt: string;
   updatedAt: string;
   permissionMode?: PermissionMode;
+  taskMode?: AgentTaskMode;
   label?: string;
+}
+
+export interface TaskPlanItemDto {
+  id: string;
+  text: string;
+  status: PlanStepStatus;
+}
+
+export interface TaskPlanDto {
+  sessionId: string;
+  items: TaskPlanItemDto[];
+  updatedAt: string;
 }
 
 export interface TurnDto {

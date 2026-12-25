@@ -1050,6 +1050,48 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
         return Task.FromResult(updated);
     }
     /// <summary>
+    /// Updates the task mode used by the provider for a session.
+    /// </summary>
+    public Task<SessionDto> SetSessionTaskModeAsync(
+        string sessionId,
+        AgentTaskMode mode,
+        CancellationToken ct = default)
+    {
+        if (!Enum.IsDefined(mode))
+            throw new InvalidOperationException("Invalid session task mode.");
+        SessionDto current = _store.GetSession(sessionId)
+            ?? throw new InvalidOperationException($"Session '{sessionId}' not found.");
+        if (mode == AgentTaskMode.Plan && current.Provider is not ("claude" or "codex"))
+            throw new InvalidOperationException($"Plan mode is not supported by provider '{current.Provider}'.");
+        SessionDto updated = _store.UpdateSessionTaskMode(sessionId, mode)
+            ?? throw new InvalidOperationException($"Session '{sessionId}' not found.");
+        _eventBus.Publish(new SessionUpdatedEvent(updated, DateTimeOffset.UtcNow));
+        return Task.FromResult(updated);
+    }
+    /// <summary>
+    /// Loads a session's durable task checklist.
+    /// </summary>
+    public Task<TaskPlanDto> GetTaskPlanAsync(string sessionId, CancellationToken ct = default)
+    {
+        if (_store.GetSession(sessionId) is null)
+            throw new InvalidOperationException($"Session '{sessionId}' not found.");
+        return Task.FromResult(_store.GetTaskPlan(sessionId));
+    }
+    /// <summary>
+    /// Validates and saves a session's durable task checklist.
+    /// </summary>
+    public Task<TaskPlanDto> SaveTaskPlanAsync(SaveTaskPlanRequest request, CancellationToken ct = default)
+    {
+        if (request.Items is null)
+            throw new InvalidOperationException("A task plan must include a step list.");
+        if (_store.GetSession(request.SessionId) is null)
+            throw new InvalidOperationException($"Session '{request.SessionId}' not found.");
+        if (request.Items.Count > 100 || request.Items.Any(item => item is null || string.IsNullOrWhiteSpace(item.Id) || string.IsNullOrWhiteSpace(item.Text) || item.Text.Length > 2000 || !Enum.IsDefined(item.Status)) ||
+            request.Items.Select(item => item.Id).Distinct(StringComparer.Ordinal).Count() != request.Items.Count)
+            throw new InvalidOperationException("A task plan can contain up to 100 non-empty steps of at most 2000 characters each.");
+        return Task.FromResult(_store.SaveTaskPlan(request.SessionId, request.Items));
+    }
+    /// <summary>
     /// Performs the ForkSessionAsync operation.
     /// It exposes this behavior to callers of the containing type.
     /// </summary>
@@ -1069,7 +1111,9 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
             source.Cwd,
             source.EngineSessionId,
             forkedTitle,
-            permissionMode: source.PermissionMode);
+            permissionMode: source.PermissionMode,
+            taskMode: source.TaskMode);
+        _store.SaveTaskPlan(forked.Id, _store.GetTaskPlan(source.Id).Items);
         _eventBus.Publish(new SessionUpdatedEvent(forked, DateTimeOffset.UtcNow));
         return Task.FromResult(forked);
     }

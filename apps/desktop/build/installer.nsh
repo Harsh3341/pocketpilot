@@ -1,4 +1,4 @@
-; PocketPilot 2.0 Custom NSIS Installer Hooks (VS Code / T3 Code style)
+; PocketPilot 2.0 Custom NSIS Installer Hooks
 ; - Adds "Open with PocketPilot" to Windows Explorer folder context menus
 ; - Adds bundled PocketPilot CLI runtime directory to user PATH
 

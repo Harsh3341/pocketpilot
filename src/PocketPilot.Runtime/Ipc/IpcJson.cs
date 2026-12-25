@@ -73,6 +73,9 @@ public static class IpcJson
     /// Callers use this member to access the containing type state.
     /// </summary>
     public const string SessionsSetPermissionMode = "sessions.setPermissionMode";
+    public const string SessionsSetTaskMode = "sessions.setTaskMode";
+    public const string PlansGet = "plans.get";
+    public const string PlansSave = "plans.save";
     /// <summary>
     /// Gets, sets, or exposes the SessionsFork member value.
     /// Callers use this member to access the containing type state.
