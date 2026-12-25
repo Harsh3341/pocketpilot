@@ -27,6 +27,7 @@ const DiffViewerPane = lazy(() => import('./components/EditorPane').then((module
 const TerminalPanel = lazy(() => import('./components/TerminalPanel').then((module) => ({ default: module.TerminalPanel })));
 const VillagePane = lazy(() => import('./components/VillagePane').then((module) => ({ default: module.VillagePane })));
 const UsagePane = lazy(() => import('./components/UsagePane').then((module) => ({ default: module.UsagePane })));
+const ExtensionsPane = lazy(() => import('./components/ExtensionsPane').then((module) => ({ default: module.ExtensionsPane })));
 
 export function App() {
   const {
@@ -194,7 +195,7 @@ export function App() {
         <Sidebar />
 
         <div className="flex flex-1 flex-col min-w-0">
-          {activeTab !== 'inbox' && activeTab !== 'agents' && activeTab !== 'village' && activeTab !== 'connections' && (
+          {activeTab !== 'inbox' && activeTab !== 'agents' && activeTab !== 'village' && activeTab !== 'connections' && activeTab !== 'extensions' && (
             <div className="flex h-9 shrink-0 items-center gap-1 border-b border-zinc-800 bg-zinc-950/80 px-3">
               <button
                 onClick={() => setActiveTab('chat')}
@@ -253,6 +254,7 @@ export function App() {
               {activeTab === 'village' && <VillagePane />}
               {activeTab === 'connections' && <ConnectionsPane />}
               {activeTab === 'usage' && <UsagePane />}
+              {activeTab === 'extensions' && <ExtensionsPane />}
             </Suspense>
           </main>
 
