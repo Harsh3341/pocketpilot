@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import {
   BarChart3,
   Bell,
@@ -16,15 +16,17 @@ import {
 import { useRuntimeStore } from './store/useRuntimeStore';
 import { Sidebar } from './components/Sidebar';
 import { ChatPane } from './components/ChatPane';
-import { CodeEditorPane, DiffViewerPane } from './components/EditorPane';
 import { RightPanel } from './components/RightPanel';
-import { TerminalPanel } from './components/TerminalPanel';
 import { InboxPane } from './components/InboxPane';
 import { AgentsPane } from './components/AgentsPane';
-import { VillagePane } from './components/VillagePane';
 import { ConnectionsPane } from './components/ConnectionsPane';
-import { UsagePane } from './components/UsagePane';
 import { NewTaskModal, SearchModal } from './components/Modals';
+
+const CodeEditorPane = lazy(() => import('./components/EditorPane').then((module) => ({ default: module.CodeEditorPane })));
+const DiffViewerPane = lazy(() => import('./components/EditorPane').then((module) => ({ default: module.DiffViewerPane })));
+const TerminalPanel = lazy(() => import('./components/TerminalPanel').then((module) => ({ default: module.TerminalPanel })));
+const VillagePane = lazy(() => import('./components/VillagePane').then((module) => ({ default: module.VillagePane })));
+const UsagePane = lazy(() => import('./components/UsagePane').then((module) => ({ default: module.UsagePane })));
 
 export function App() {
   const {
@@ -242,17 +244,19 @@ export function App() {
           )}
 
           <main className="flex-1 min-h-0 overflow-hidden">
-            {activeTab === 'chat' && <ChatPane />}
-            {activeTab === 'editor' && <CodeEditorPane />}
-            {activeTab === 'diff' && <DiffViewerPane />}
-            {activeTab === 'inbox' && <InboxPane />}
-            {activeTab === 'agents' && <AgentsPane />}
-            {activeTab === 'village' && <VillagePane />}
-            {activeTab === 'connections' && <ConnectionsPane />}
-            {activeTab === 'usage' && <UsagePane />}
+            <Suspense fallback={<div className="p-4 text-xs text-zinc-500">Loading view...</div>}>
+              {activeTab === 'chat' && <ChatPane />}
+              {activeTab === 'editor' && <CodeEditorPane />}
+              {activeTab === 'diff' && <DiffViewerPane />}
+              {activeTab === 'inbox' && <InboxPane />}
+              {activeTab === 'agents' && <AgentsPane />}
+              {activeTab === 'village' && <VillagePane />}
+              {activeTab === 'connections' && <ConnectionsPane />}
+              {activeTab === 'usage' && <UsagePane />}
+            </Suspense>
           </main>
 
-          <TerminalPanel />
+          <Suspense fallback={null}><TerminalPanel /></Suspense>
         </div>
 
         <RightPanel />
