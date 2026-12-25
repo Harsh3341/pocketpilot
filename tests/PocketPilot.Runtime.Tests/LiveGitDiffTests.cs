@@ -5,22 +5,34 @@ using PocketPilot.Runtime.Events;
 using Xunit;
 
 namespace PocketPilot.Runtime.Tests;
-
+/// <summary>
+/// Represents the LiveGitDiffTests type in PocketPilot.
+/// It groups related behavior and data used by the application.
+/// </summary>
 public sealed class LiveGitDiffTests : IDisposable
 {
     private readonly string _repoDir;
-
+    /// <summary>
+    /// Provides the documented public member of this PocketPilot type.
+    /// Callers use it as part of the application API.
+    /// </summary>
     public LiveGitDiffTests()
     {
         _repoDir = Path.Combine(Path.GetTempPath(), $"pp-gitwatch-{Guid.NewGuid():N}");
         Directory.CreateDirectory(_repoDir);
     }
-
+    /// <summary>
+    /// Performs the Dispose operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public void Dispose()
     {
         try { Directory.Delete(_repoDir, recursive: true); } catch { }
     }
-
+    /// <summary>
+    /// Performs the WorkspaceWatcher_EmitsGitStatusChanged_WhenFileModified operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     [Fact]
     public async Task WorkspaceWatcher_EmitsGitStatusChanged_WhenFileModified()
     {
@@ -57,7 +69,10 @@ public sealed class LiveGitDiffTests : IDisposable
         Assert.True(received!.Status.IsGitRepo);
         Assert.Contains(received.Status.Changes, c => c.Path == "hello.txt");
     }
-
+    /// <summary>
+    /// Performs the ListRecentCommits_AndCommitDiff_WorkInGitRepo operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     [Fact]
     public async Task ListRecentCommits_AndCommitDiff_WorkInGitRepo()
     {

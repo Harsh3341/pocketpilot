@@ -6,12 +6,17 @@ using PocketPilot.Core;
 
 namespace PocketPilot.Runtime.Handoff;
 
-/// <summary>Closes a PC agent process and restores the terminal modes its TUI enabled.</summary>
+/// <summary>
+/// Closes a PC agent process and restores the terminal modes its TUI enabled.
+/// </summary>
 public static class TerminalReset
 {
     private const string Sequence =
         "\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1015l\x1b[?1004l\x1b[?2004l\x1b[?25h";
-
+    /// <summary>
+    /// Performs the CloseProcess operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public static void CloseProcess(int pid)
     {
         try
@@ -24,7 +29,10 @@ public static class TerminalReset
             Log.Debug($"close pc process {pid}: {ex.Message}");
         }
     }
-
+    /// <summary>
+    /// Performs the RunHelper operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public static int RunHelper(string[] args)
     {
         int pid = ParsePid(args);

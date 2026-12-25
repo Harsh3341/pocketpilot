@@ -3,9 +3,15 @@ using PocketPilot.Contracts;
 
 namespace PocketPilot.Core;
 
-/// <summary>Parses structured questions from Claude AskUserQuestion and Codex request_user_input payloads.</summary>
+/// <summary>
+/// Parses structured questions from Claude AskUserQuestion and Codex request_user_input payloads.
+/// </summary>
 public static class QuestionParser
 {
+    /// <summary>
+    /// Performs the Parse operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public static List<QuestionItemDto> Parse(JsonElement toolInput)
     {
         List<QuestionItemDto> questions = new();

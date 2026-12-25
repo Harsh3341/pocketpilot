@@ -7,16 +7,42 @@ using PocketPilot.Core;
 
 namespace PocketPilot.Providers.Codex;
 
-/// <summary>Channel-independent Codex agent provider backed by codex app-server JSON-RPC.</summary>
+/// <summary>
+/// Channel-independent Codex agent provider backed by codex app-server JSON-RPC.
+/// </summary>
 public sealed class CodexProvider(AppConfig config, IApprovalService approvals) : IAgentProvider, IAgentModelCatalog, IAgentUsageLimits
 {
     private sealed class ActiveTurn
     {
+        /// <summary>
+        /// Gets, sets, or exposes the init member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public required ProviderTurnContext Context { get; init; }
+        /// <summary>
+        /// Gets, sets, or exposes the init member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public required ITurnEventSink Sink { get; init; }
+        /// <summary>
+        /// Gets, sets, or exposes the init member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public required TaskCompletionSource Completion { get; init; }
+        /// <summary>
+        /// Gets, sets, or exposes the init member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public required CodexUsageTracker UsageTracker { get; init; }
+        /// <summary>
+        /// Gets, sets, or exposes the init member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public string? Model { get; init; }
+        /// <summary>
+        /// Gets, sets, or exposes the set member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public string? ProviderTurnId { get; set; }
     }
 
@@ -26,9 +52,15 @@ public sealed class CodexProvider(AppConfig config, IApprovalService approvals) 
     private readonly ConcurrentDictionary<string, ConcurrentDictionary<string, byte>> _deltaItems = new();
     private readonly ConcurrentDictionary<string, StringBuilder> _commandOutputs = new();
     private CodexRpcClient? _rpc;
-
+    /// <summary>
+    /// Gets, sets, or exposes the Name member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public string Name => "codex";
-
+    /// <summary>
+    /// Performs the GetUsageLimitsAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public async Task<ProviderLimitsDto?> GetUsageLimitsAsync(CancellationToken ct = default)
     {
         CodexRpcClient rpc = await EnsureRpcAsync(ct);
@@ -64,7 +96,10 @@ public sealed class CodexProvider(AppConfig config, IApprovalService approvals) 
         return new ProviderLimitsDto(Name, windows, DateTimeOffset.UtcNow,
             windows.Count == 0 ? "Rate limits are not available for this Codex account." : null);
     }
-
+    /// <summary>
+    /// Gets, sets, or exposes the ct member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public async Task<IReadOnlyList<ProviderModelDto>> ListModelsAsync(CancellationToken ct = default)
     {
         CodexRpcClient rpc = await EnsureRpcAsync(ct);
@@ -100,7 +135,10 @@ public sealed class CodexProvider(AppConfig config, IApprovalService approvals) 
 
         return models;
     }
-
+    /// <summary>
+    /// Performs the RunTurnAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public async Task RunTurnAsync(ProviderTurnContext context, ITurnEventSink sink, CancellationToken ct)
     {
         CodexRpcClient rpc = await EnsureRpcAsync(ct);
@@ -152,7 +190,10 @@ public sealed class CodexProvider(AppConfig config, IApprovalService approvals) 
             throw;
         }
     }
-
+    /// <summary>
+    /// Performs the InterruptAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public async Task InterruptAsync(SessionDto session, string? providerTurnId, CancellationToken ct = default)
     {
         CodexRpcClient? rpc = _rpc;
@@ -160,7 +201,10 @@ public sealed class CodexProvider(AppConfig config, IApprovalService approvals) 
         if (rpc is null || string.IsNullOrWhiteSpace(providerTurnId) || string.IsNullOrWhiteSpace(threadId)) return;
         await rpc.RequestAsync("turn/interrupt", new { threadId, turnId = providerTurnId }, TimeSpan.FromSeconds(15), ct);
     }
-
+    /// <summary>
+    /// Gets, sets, or exposes the ct member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public async Task<IReadOnlyList<SavedSessionInfoDto>> ListSavedSessionsAsync(int limit = 10, CancellationToken ct = default)
     {
         CodexRpcClient rpc = await EnsureRpcAsync(ct);
@@ -188,7 +232,10 @@ public sealed class CodexProvider(AppConfig config, IApprovalService approvals) 
         }
         return result;
     }
-
+    /// <summary>
+    /// Performs the FindSavedSessionAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public async Task<SavedSessionInfoDto?> FindSavedSessionAsync(string engineSessionId, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(engineSessionId) || engineSessionId.Length > 100 ||
@@ -840,7 +887,10 @@ public sealed class CodexProvider(AppConfig config, IApprovalService approvals) 
         if (char.IsLowSurrogate(text[start])) start++;
         return text[start..];
     }
-
+    /// <summary>
+    /// Performs the DisposeAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public async ValueTask DisposeAsync()
     {
         if (_rpc is not null) await _rpc.DisposeAsync();

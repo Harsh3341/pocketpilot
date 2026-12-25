@@ -4,11 +4,17 @@ using PocketPilot.Providers.Codex;
 using Xunit;
 
 namespace PocketPilot.Runtime.Tests;
-
+/// <summary>
+/// Represents the CodexUsageTests type in PocketPilot.
+/// It groups related behavior and data used by the application.
+/// </summary>
 public sealed class CodexUsageTests
 {
     private static JsonElement Json(string s) => JsonDocument.Parse(s).RootElement.Clone();
-
+    /// <summary>
+    /// Performs the Observe_AccumulatesDeltasAcrossNotificationsAndNormalizesCachedInput operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     [Fact]
     public void Observe_AccumulatesDeltasAcrossNotificationsAndNormalizesCachedInput()
     {
@@ -39,7 +45,10 @@ public sealed class CodexUsageTests
         Assert.Equal(500, second.ContextUsedTokens);
         Assert.Equal("gpt-5-codex", second.Model);
     }
-
+    /// <summary>
+    /// Performs the Observe_ResumedThreadSeedsFromLastAndOnlyAddsNewDeltas operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     [Fact]
     public void Observe_ResumedThreadSeedsFromLastAndOnlyAddsNewDeltas()
     {
@@ -62,7 +71,10 @@ public sealed class CodexUsageTests
         Assert.Equal(300, second.CacheReadTokens);
         Assert.Equal(170, second.OutputTokens);
     }
-
+    /// <summary>
+    /// Performs the Observe_SupportsLegacyTokenCountShape operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     [Fact]
     public void Observe_SupportsLegacyTokenCountShape()
     {
@@ -80,7 +92,10 @@ public sealed class CodexUsageTests
         Assert.Equal(500, usage.ContextUsedTokens);
         Assert.Equal(256000, usage.ContextWindowTokens);
     }
-
+    /// <summary>
+    /// Performs the Observe_MalformedOrEmpty_ReturnsNull operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     [Fact]
     public void Observe_MalformedOrEmpty_ReturnsNull()
     {

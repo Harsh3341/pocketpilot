@@ -2,15 +2,23 @@ using PocketPilot.Core;
 
 namespace PocketPilot.Cli;
 
-/// <summary>Installs a Codex skill that hands the current Codex session to Telegram.</summary>
+/// <summary>
+/// Installs a Codex skill that hands the current Codex session to Telegram.
+/// </summary>
 public static class CodexSkill
 {
     private const string Marker = "<!-- pocketpilot:handoff -->";
     private const string SkillName = "to-telegram";
-
+    /// <summary>
+    /// Performs the PathFor operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public static string PathFor()
         => Path.Combine(CodexHome(), "skills", SkillName, "SKILL.md");
-
+    /// <summary>
+    /// Provides the documented public member of this PocketPilot type.
+    /// Callers use it as part of the application API.
+    /// </summary>
     public static string? EnsureInstalled(AppConfig config)
     {
         string path = PathFor();
@@ -49,7 +57,10 @@ public static class CodexSkill
             return null;
         }
     }
-
+    /// <summary>
+    /// Performs the CodexHome operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public static string CodexHome()
     {
         string? home = Environment.GetEnvironmentVariable("CODEX_HOME");

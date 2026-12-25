@@ -4,19 +4,28 @@ using PocketPilot.Runtime.Persistence;
 using Xunit;
 
 namespace PocketPilot.Runtime.Tests;
-
+/// <summary>
+/// Represents the SqliteAndMigrationTests type in PocketPilot.
+/// It groups related behavior and data used by the application.
+/// </summary>
 public sealed class SqliteAndMigrationTests : IDisposable
 {
     private readonly string _tempDir = Path.Combine(Path.GetTempPath(), "pp-test-" + Guid.NewGuid().ToString("N"));
     private readonly string _projectDir;
-
+    /// <summary>
+    /// Provides the documented public member of this PocketPilot type.
+    /// Callers use it as part of the application API.
+    /// </summary>
     public SqliteAndMigrationTests()
     {
         Directory.CreateDirectory(_tempDir);
         _projectDir = Path.Combine(_tempDir, "repo-alpha");
         Directory.CreateDirectory(_projectDir);
     }
-
+    /// <summary>
+    /// Performs the LegacyJsonMigrator_ImportsSessionsIdempotentlyAndCreatesBackup operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     [Fact]
     public void LegacyJsonMigrator_ImportsSessionsIdempotentlyAndCreatesBackup()
     {
@@ -77,7 +86,10 @@ public sealed class SqliteAndMigrationTests : IDisposable
         IReadOnlyList<SessionDto> bound = store.ListChannelSessions("telegram", "12345");
         Assert.Equal(2, bound.Count);
     }
-
+    /// <summary>
+    /// Performs the RecoverInterruptedState_MarksRunningTurnsInterruptedAndPendingDecisionsCancelled operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     [Fact]
     public void RecoverInterruptedState_MarksRunningTurnsInterruptedAndPendingDecisionsCancelled()
     {
@@ -115,7 +127,10 @@ public sealed class SqliteAndMigrationTests : IDisposable
 
         Assert.Equal("cancelled", store.GetDecisionStatus("dec001"));
     }
-
+    /// <summary>
+    /// Performs the CompleteTurn_PersistsUsageAndListTurnsReturnsIt operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     [Fact]
     public void CompleteTurn_PersistsUsageAndListTurnsReturnsIt()
     {
@@ -137,7 +152,10 @@ public sealed class SqliteAndMigrationTests : IDisposable
         Assert.Equal(200000, stored.Usage.ContextWindowTokens);
         Assert.Equal("claude-opus-5-5", stored.Usage.Models!.Single().Model);
     }
-
+    /// <summary>
+    /// Performs the TurnWithoutUsage_ReadsUsageAsNull operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     [Fact]
     public void TurnWithoutUsage_ReadsUsageAsNull()
     {
@@ -149,7 +167,10 @@ public sealed class SqliteAndMigrationTests : IDisposable
 
         Assert.Null(Assert.Single(store.ListTurns(session.Id)).Usage);
     }
-
+    /// <summary>
+    /// Performs the LegacyTurnsTable_GetsUsageColumnsOnStartup operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     [Fact]
     public void LegacyTurnsTable_GetsUsageColumnsOnStartup()
     {
@@ -179,7 +200,10 @@ public sealed class SqliteAndMigrationTests : IDisposable
         Assert.Equal(1, stored.Usage!.InputTokens);
         Assert.Null(stored.Usage.CostUsd);
     }
-
+    /// <summary>
+    /// Performs the GetSessionUsage_SumsAllOutcomesAndUsesLatestTurnContext operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     [Fact]
     public void GetSessionUsage_SumsAllOutcomesAndUsesLatestTurnContext()
     {
@@ -205,7 +229,10 @@ public sealed class SqliteAndMigrationTests : IDisposable
         Assert.Equal("m2", usage.Model);
         Assert.Null(store.GetSessionUsage("missing-session"));
     }
-
+    /// <summary>
+    /// Performs the GetWorkspaceUsage_AggregatesAllTimeAndClampsDailyWindow operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     [Fact]
     public void GetWorkspaceUsage_AggregatesAllTimeAndClampsDailyWindow()
     {
@@ -236,7 +263,10 @@ public sealed class SqliteAndMigrationTests : IDisposable
         Assert.Equal(0, usage.Daily[0].Totals.TurnCount);
         Assert.Null(store.GetWorkspaceUsage("missing-workspace", 14));
     }
-
+    /// <summary>
+    /// Performs the Dispose operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public void Dispose()
     {
         try { Directory.Delete(_tempDir, recursive: true); } catch { }

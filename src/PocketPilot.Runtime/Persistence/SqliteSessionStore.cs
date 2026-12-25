@@ -6,7 +6,9 @@ using PocketPilot.Core;
 
 namespace PocketPilot.Runtime.Persistence;
 
-/// <summary>SQLite-backed store for workspaces, sessions, turns, decisions, and channel bindings.</summary>
+/// <summary>
+/// SQLite-backed store for workspaces, sessions, turns, decisions, and channel bindings.
+/// </summary>
 public sealed class SqliteSessionStore : IDisposable
 {
     private readonly string _connectionString;
@@ -16,9 +18,15 @@ public sealed class SqliteSessionStore : IDisposable
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         PropertyNameCaseInsensitive = true,
     };
-
+    /// <summary>
+    /// Gets, sets, or exposes the get member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public string DatabasePath { get; }
-
+    /// <summary>
+    /// Provides the documented public member of this PocketPilot type.
+    /// Callers use it as part of the application API.
+    /// </summary>
     public SqliteSessionStore(string dataDir)
     {
         Directory.CreateDirectory(dataDir);
@@ -176,7 +184,10 @@ public sealed class SqliteSessionStore : IDisposable
         alter.CommandText = $"ALTER TABLE {table} ADD COLUMN {column} {definition};";
         alter.ExecuteNonQuery();
     }
-
+    /// <summary>
+    /// Provides the documented public member of this PocketPilot type.
+    /// Callers use it as part of the application API.
+    /// </summary>
     public string? GetMetadata(string key)
     {
         lock (_lock)
@@ -188,7 +199,10 @@ public sealed class SqliteSessionStore : IDisposable
             return cmd.ExecuteScalar() as string;
         }
     }
-
+    /// <summary>
+    /// Performs the SetMetadata operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public void SetMetadata(string key, string value)
     {
         lock (_lock)
@@ -205,7 +219,9 @@ public sealed class SqliteSessionStore : IDisposable
         }
     }
 
-    /// <summary>Marks unfinished turns as interrupted and pending decisions as cancelled on startup.</summary>
+    /// <summary>
+    /// Marks unfinished turns as interrupted and pending decisions as cancelled on startup.
+    /// </summary>
     public (int InterruptedTurns, int CancelledDecisions) RecoverInterruptedState()
     {
         string now = DateTimeOffset.UtcNow.ToString("O");
@@ -256,7 +272,10 @@ public sealed class SqliteSessionStore : IDisposable
             return (turns, decisions);
         }
     }
-
+    /// <summary>
+    /// Provides the documented public member of this PocketPilot type.
+    /// Callers use it as part of the application API.
+    /// </summary>
     public WorkspaceDto EnsureWorkspace(string rootPath)
     {
         string normalized = NormalizePath(rootPath);
@@ -288,7 +307,10 @@ public sealed class SqliteSessionStore : IDisposable
             return created;
         }
     }
-
+    /// <summary>
+    /// Performs the ListWorkspaces operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public IReadOnlyList<WorkspaceDto> ListWorkspaces()
     {
         lock (_lock)
@@ -303,7 +325,10 @@ public sealed class SqliteSessionStore : IDisposable
             return list;
         }
     }
-
+    /// <summary>
+    /// Provides the documented public member of this PocketPilot type.
+    /// Callers use it as part of the application API.
+    /// </summary>
     public SessionDto CreateSession(
         string workspaceId,
         string provider,
@@ -358,7 +383,10 @@ public sealed class SqliteSessionStore : IDisposable
             return session;
         }
     }
-
+    /// <summary>
+    /// Provides the documented public member of this PocketPilot type.
+    /// Callers use it as part of the application API.
+    /// </summary>
     public SessionDto? UpdateSessionPermissionMode(string sessionId, PermissionMode mode)
     {
         string now = DateTimeOffset.UtcNow.ToString("O");
@@ -378,7 +406,10 @@ public sealed class SqliteSessionStore : IDisposable
         }
         return GetSession(sessionId);
     }
-
+    /// <summary>
+    /// Gets, sets, or exposes the contextHandoff member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public SessionDto? UpdateSessionDetails(string sessionId, string? title, string? provider, string? contextHandoff = null)
     {
         SessionDto? existing = GetSession(sessionId);
@@ -407,7 +438,10 @@ public sealed class SqliteSessionStore : IDisposable
         }
         return GetSession(sessionId);
     }
-
+    /// <summary>
+    /// Provides the documented public member of this PocketPilot type.
+    /// Callers use it as part of the application API.
+    /// </summary>
     public string? ConsumeSessionContextHandoff(string sessionId)
     {
         lock (_lock)
@@ -431,7 +465,10 @@ public sealed class SqliteSessionStore : IDisposable
             return context;
         }
     }
-
+    /// <summary>
+    /// Provides the documented public member of this PocketPilot type.
+    /// Callers use it as part of the application API.
+    /// </summary>
     public SessionDto? ClearSessionContextHandoff(string sessionId)
     {
         lock (_lock)
@@ -444,7 +481,10 @@ public sealed class SqliteSessionStore : IDisposable
         }
         return GetSession(sessionId);
     }
-
+    /// <summary>
+    /// Gets, sets, or exposes the pattern member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public ApprovalRuleDto UpsertApprovalRule(string workspacePath, string toolName, string? pattern = null)
     {
         string normalizedWs = NormalizePath(workspacePath);
@@ -500,7 +540,10 @@ public sealed class SqliteSessionStore : IDisposable
             return created;
         }
     }
-
+    /// <summary>
+    /// Performs the HasMatchingApprovalRule operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public bool HasMatchingApprovalRule(string cwd, string toolName)
     {
         if (string.IsNullOrWhiteSpace(cwd) || string.IsNullOrWhiteSpace(toolName))
@@ -530,7 +573,10 @@ public sealed class SqliteSessionStore : IDisposable
             return false;
         }
     }
-
+    /// <summary>
+    /// Performs the ListApprovalRules operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public IReadOnlyList<ApprovalRuleDto> ListApprovalRules(string? workspacePath = null)
     {
         lock (_lock)
@@ -566,7 +612,10 @@ public sealed class SqliteSessionStore : IDisposable
             return list;
         }
     }
-
+    /// <summary>
+    /// Performs the DeleteApprovalRule operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public bool DeleteApprovalRule(string ruleId)
     {
         lock (_lock)
@@ -578,7 +627,10 @@ public sealed class SqliteSessionStore : IDisposable
             return cmd.ExecuteNonQuery() > 0;
         }
     }
-
+    /// <summary>
+    /// Performs the ListSessions operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public IReadOnlyList<SessionDto> ListSessions(string? workspaceId = null)
     {
         lock (_lock)
@@ -611,7 +663,10 @@ public sealed class SqliteSessionStore : IDisposable
             return list;
         }
     }
-
+    /// <summary>
+    /// Provides the documented public member of this PocketPilot type.
+    /// Callers use it as part of the application API.
+    /// </summary>
     public SessionDto? GetSession(string idOrShortId)
     {
         if (string.IsNullOrWhiteSpace(idOrShortId)) return null;
@@ -632,7 +687,10 @@ public sealed class SqliteSessionStore : IDisposable
             return reader.Read() ? ReadSession(reader) : null;
         }
     }
-
+    /// <summary>
+    /// Provides the documented public member of this PocketPilot type.
+    /// Callers use it as part of the application API.
+    /// </summary>
     public SessionDto? FindSessionByEngineId(string provider, string engineSessionId)
     {
         if (string.IsNullOrWhiteSpace(engineSessionId)) return null;
@@ -652,7 +710,10 @@ public sealed class SqliteSessionStore : IDisposable
             return reader.Read() ? ReadSession(reader) : null;
         }
     }
-
+    /// <summary>
+    /// Provides the documented public member of this PocketPilot type.
+    /// Callers use it as part of the application API.
+    /// </summary>
     public SessionDto? UpdateSessionEngineId(string sessionId, string? engineSessionId)
     {
         string now = DateTimeOffset.UtcNow.ToString("O");
@@ -672,7 +733,10 @@ public sealed class SqliteSessionStore : IDisposable
         }
         return GetSession(sessionId);
     }
-
+    /// <summary>
+    /// Provides the documented public member of this PocketPilot type.
+    /// Callers use it as part of the application API.
+    /// </summary>
     public SessionDto? UpdateSessionCwd(string sessionId, string cwd, string workspaceId)
     {
         string now = DateTimeOffset.UtcNow.ToString("O");
@@ -693,7 +757,10 @@ public sealed class SqliteSessionStore : IDisposable
         }
         return GetSession(sessionId);
     }
-
+    /// <summary>
+    /// Provides the documented public member of this PocketPilot type.
+    /// Callers use it as part of the application API.
+    /// </summary>
     public SessionDto? UpdateSessionStatus(string sessionId, SessionStatus status)
     {
         string now = DateTimeOffset.UtcNow.ToString("O");
@@ -713,7 +780,10 @@ public sealed class SqliteSessionStore : IDisposable
         }
         return GetSession(sessionId);
     }
-
+    /// <summary>
+    /// Performs the DeleteSession operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public bool DeleteSession(string sessionId)
     {
         lock (_lock)
@@ -725,7 +795,10 @@ public sealed class SqliteSessionStore : IDisposable
             return cmd.ExecuteNonQuery() > 0;
         }
     }
-
+    /// <summary>
+    /// Performs the BindChannelSession operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public void BindChannelSession(string channelType, string channelPeerId, string sessionId, bool setActive)
     {
         string now = DateTimeOffset.UtcNow.ToString("O");
@@ -768,7 +841,10 @@ public sealed class SqliteSessionStore : IDisposable
             tx.Commit();
         }
     }
-
+    /// <summary>
+    /// Performs the UnbindChannelSession operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public void UnbindChannelSession(string channelType, string channelPeerId, string sessionId)
     {
         lock (_lock)
@@ -785,7 +861,10 @@ public sealed class SqliteSessionStore : IDisposable
             cmd.ExecuteNonQuery();
         }
     }
-
+    /// <summary>
+    /// Provides the documented public member of this PocketPilot type.
+    /// Callers use it as part of the application API.
+    /// </summary>
     public SessionDto? GetActiveChannelSession(string channelType, string channelPeerId)
     {
         lock (_lock)
@@ -805,7 +884,10 @@ public sealed class SqliteSessionStore : IDisposable
             return reader.Read() ? ReadSession(reader) : null;
         }
     }
-
+    /// <summary>
+    /// Performs the ListChannelSessions operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public IReadOnlyList<SessionDto> ListChannelSessions(string channelType, string channelPeerId)
     {
         lock (_lock)
@@ -828,7 +910,10 @@ public sealed class SqliteSessionStore : IDisposable
             return list;
         }
     }
-
+    /// <summary>
+    /// Provides the documented public member of this PocketPilot type.
+    /// Callers use it as part of the application API.
+    /// </summary>
     public TurnDto CreateTurn(string sessionId, string prompt)
     {
         TurnDto turn = new TurnDto(
@@ -857,7 +942,10 @@ public sealed class SqliteSessionStore : IDisposable
         }
         return turn;
     }
-
+    /// <summary>
+    /// Performs the CompleteTurn operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public void CompleteTurn(string turnId, TurnStatus status, string? assistantText, string? error, TurnUsageDto? usage = null)
     {
         string statusStr = status switch
@@ -901,7 +989,10 @@ public sealed class SqliteSessionStore : IDisposable
             cmd.ExecuteNonQuery();
         }
     }
-
+    /// <summary>
+    /// Performs the ListTurns operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public IReadOnlyList<TurnDto> ListTurns(string sessionId, int limit = 50)
     {
         lock (_lock)
@@ -929,15 +1020,45 @@ public sealed class SqliteSessionStore : IDisposable
 
     private sealed class UsageAccumulator
     {
+        /// <summary>
+        /// Gets, sets, or exposes the InputTokens member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public long InputTokens;
+        /// <summary>
+        /// Gets, sets, or exposes the OutputTokens member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public long OutputTokens;
+        /// <summary>
+        /// Gets, sets, or exposes the CacheReadTokens member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public long CacheReadTokens;
+        /// <summary>
+        /// Gets, sets, or exposes the CacheWriteTokens member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public long CacheWriteTokens;
+        /// <summary>
+        /// Gets, sets, or exposes the CostUsd member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public decimal? CostUsd;
+        /// <summary>
+        /// Gets, sets, or exposes the TurnCount member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public int TurnCount;
-
+        /// <summary>
+        /// Gets, sets, or exposes the CacheWriteTokens member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public long TotalTokens => InputTokens + OutputTokens + CacheReadTokens + CacheWriteTokens;
-
+        /// <summary>
+        /// Performs the Add operation.
+        /// It exposes this behavior to callers of the containing type.
+        /// </summary>
         public void Add(long input, long output, long cacheRead, long cacheWrite, decimal? cost)
         {
             InputTokens += input;
@@ -946,19 +1067,28 @@ public sealed class SqliteSessionStore : IDisposable
             CacheWriteTokens += cacheWrite;
             if (cost is not null) CostUsd = (CostUsd ?? 0m) + cost.Value;
         }
-
+        /// <summary>
+        /// Performs the AddTurn operation.
+        /// It exposes this behavior to callers of the containing type.
+        /// </summary>
         public void AddTurn(TurnUsageDto usage)
         {
             Add(usage.InputTokens, usage.OutputTokens, usage.CacheReadTokens, usage.CacheWriteTokens, usage.CostUsd);
             TurnCount++;
         }
-
+        /// <summary>
+        /// Provides the documented public member of this PocketPilot type.
+        /// Callers use it as part of the application API.
+        /// </summary>
         public UsageTotalsDto ToTotals() =>
             new(InputTokens, OutputTokens, CacheReadTokens, CacheWriteTokens, CostUsd, TurnCount);
     }
 
     private sealed record UsageTurnRow(string SessionId, DateTimeOffset StartedAt, long RowId, TurnUsageDto Usage);
-
+    /// <summary>
+    /// Provides the documented public member of this PocketPilot type.
+    /// Callers use it as part of the application API.
+    /// </summary>
     public SessionUsageDto? GetSessionUsage(string sessionId)
     {
         SessionDto? session = GetSession(sessionId);
@@ -997,7 +1127,10 @@ public sealed class SqliteSessionStore : IDisposable
                 latest?.Usage.Model);
         }
     }
-
+    /// <summary>
+    /// Gets, sets, or exposes the days member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public WorkspaceUsageDto? GetWorkspaceUsage(string workspaceId, int days = 14)
     {
         int clampedDays = Math.Clamp(days, 1, 90);
@@ -1184,7 +1317,10 @@ public sealed class SqliteSessionStore : IDisposable
         }
         return rows;
     }
-
+    /// <summary>
+    /// Performs the InsertDecision operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public void InsertDecision(PendingDecisionDto decision)
     {
         lock (_lock)
@@ -1207,7 +1343,10 @@ public sealed class SqliteSessionStore : IDisposable
             cmd.ExecuteNonQuery();
         }
     }
-
+    /// <summary>
+    /// Performs the ResolveDecision operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public void ResolveDecision(string decisionId, string status, string resolvedBy, string? resolutionJson)
     {
         string now = DateTimeOffset.UtcNow.ToString("O");
@@ -1228,7 +1367,10 @@ public sealed class SqliteSessionStore : IDisposable
             cmd.ExecuteNonQuery();
         }
     }
-
+    /// <summary>
+    /// Provides the documented public member of this PocketPilot type.
+    /// Callers use it as part of the application API.
+    /// </summary>
     public string? GetDecisionStatus(string decisionId)
     {
         lock (_lock)
@@ -1357,7 +1499,10 @@ public sealed class SqliteSessionStore : IDisposable
             reader.IsDBNull(15) ? null : reader.GetInt64(15),
             models);
     }
-
+    /// <summary>
+    /// Performs the ListVillageDistricts operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public IReadOnlyList<VillageDistrictDto> ListVillageDistricts()
     {
         lock (_lock)
@@ -1377,7 +1522,10 @@ public sealed class SqliteSessionStore : IDisposable
             return list;
         }
     }
-
+    /// <summary>
+    /// Provides the documented public member of this PocketPilot type.
+    /// Callers use it as part of the application API.
+    /// </summary>
     public VillageDistrictDto UpsertVillageDistrict(UpsertVillageDistrictRequest req)
     {
         string id = string.IsNullOrWhiteSpace(req.Id) ? Guid.NewGuid().ToString("N")[..12] : req.Id.Trim();
@@ -1425,7 +1573,10 @@ public sealed class SqliteSessionStore : IDisposable
 
         return ListVillageDistricts().First(d => d.Id == id);
     }
-
+    /// <summary>
+    /// Performs the DeleteVillageDistrict operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public bool DeleteVillageDistrict(string districtId)
     {
         lock (_lock)
@@ -1437,7 +1588,10 @@ public sealed class SqliteSessionStore : IDisposable
             return cmd.ExecuteNonQuery() > 0;
         }
     }
-
+    /// <summary>
+    /// Provides the documented public member of this PocketPilot type.
+    /// Callers use it as part of the application API.
+    /// </summary>
     public VillageDistrictDto? RecordVillageDistrictMission(string districtId, string sessionId)
     {
         lock (_lock)
@@ -1488,7 +1642,10 @@ public sealed class SqliteSessionStore : IDisposable
 
     private static string NormalizePath(string path)
         => Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-
+    /// <summary>
+    /// Performs the Dispose operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public void Dispose()
     {
         // Connections are short-lived and unpooled so database files can be cleanly moved/removed.

@@ -5,13 +5,19 @@ using PocketPilot.Runtime;
 using Xunit;
 
 namespace PocketPilot.Runtime.Tests;
-
+/// <summary>
+/// Represents the GitWorkflowTests type in PocketPilot.
+/// It groups related behavior and data used by the application.
+/// </summary>
 public sealed class GitWorkflowTests : IDisposable
 {
     private readonly string _tempDir;
     private readonly AppConfig _config;
     private readonly WorkspaceFileGitService _service;
-
+    /// <summary>
+    /// Provides the documented public member of this PocketPilot type.
+    /// Callers use it as part of the application API.
+    /// </summary>
     public GitWorkflowTests()
     {
         _tempDir = Path.Combine(Path.GetTempPath(), "pp-git-wf-" + Guid.NewGuid().ToString("N")[..8]);
@@ -23,7 +29,10 @@ public sealed class GitWorkflowTests : IDisposable
         };
         _service = new WorkspaceFileGitService(_config);
     }
-
+    /// <summary>
+    /// Performs the StageUnstageAndCommit_UpdatesIsStagedAndCreatesCommit operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     [Fact]
     public async Task StageUnstageAndCommit_UpdatesIsStagedAndCreatesCommit()
     {
@@ -78,7 +87,10 @@ public sealed class GitWorkflowTests : IDisposable
         if (p.ExitCode != 0)
             throw new InvalidOperationException($"git {string.Join(' ', args)} failed: {p.StandardError.ReadToEnd()}");
     }
-
+    /// <summary>
+    /// Performs the Dispose operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public void Dispose()
     {
         try

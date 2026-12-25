@@ -3,12 +3,21 @@ using PocketPilot.Core;
 
 namespace PocketPilot.Runtime.Handoff;
 
-/// <summary>Opens a terminal window resuming a saved Claude or Codex session on the PC.</summary>
+/// <summary>
+/// Opens a terminal window resuming a saved Claude or Codex session on the PC.
+/// </summary>
 public static class TerminalLauncher
 {
+    /// <summary>
+    /// Provides the documented public member of this PocketPilot type.
+    /// Callers use it as part of the application API.
+    /// </summary>
     public static string? Launch(string cwd, string claudeBin, string sessionId)
         => Launch(cwd, claudeBin, new[] { "--resume", sessionId });
-
+    /// <summary>
+    /// Provides the documented public member of this PocketPilot type.
+    /// Callers use it as part of the application API.
+    /// </summary>
     public static string? LaunchCodex(string cwd, string codexBin, string threadId)
         => Launch(cwd, codexBin, new[] { "resume", threadId });
 

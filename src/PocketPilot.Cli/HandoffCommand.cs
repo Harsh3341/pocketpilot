@@ -6,9 +6,15 @@ using PocketPilot.Runtime.Handoff;
 
 namespace PocketPilot.Cli;
 
-/// <summary>CLI shim run from a PC session to hand it over to the PocketPilot runtime.</summary>
+/// <summary>
+/// CLI shim run from a PC session to hand it over to the PocketPilot runtime.
+/// </summary>
 public static class HandoffCommand
 {
+    /// <summary>
+    /// Performs the RunAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public static async Task<int> RunAsync(string[] args)
     {
         int port = ParsePort(args);

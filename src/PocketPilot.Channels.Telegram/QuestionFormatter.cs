@@ -4,9 +4,15 @@ using PocketPilot.Contracts;
 
 namespace PocketPilot.Channels.Telegram;
 
-/// <summary>Renders structured questions as Telegram HTML.</summary>
+/// <summary>
+/// Renders structured questions as Telegram HTML.
+/// </summary>
 public static class QuestionFormatter
 {
+    /// <summary>
+    /// Performs the BuildHeader operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public static string BuildHeader(string source, string cwd, string? sessionLabel)
     {
         string sourceName = source.Equals("claude", StringComparison.OrdinalIgnoreCase)
@@ -19,7 +25,10 @@ public static class QuestionFormatter
             (string.IsNullOrWhiteSpace(sessionLabel) ? "" : $" · <code>{Html(sessionLabel)}</code>");
         return $"<b>Question from {Html(sourceName)}</b>\n{projectLine}";
     }
-
+    /// <summary>
+    /// Performs the RenderPrompt operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public static string RenderPrompt(
         string headerHtml, QuestionItemDto question, int index, int total, IReadOnlyCollection<int> picked)
     {
@@ -48,7 +57,10 @@ public static class QuestionFormatter
 
         return sb.ToString().TrimEnd();
     }
-
+    /// <summary>
+    /// Performs the RenderFinal operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public static string RenderFinal(
         string headerHtml,
         IReadOnlyList<QuestionItemDto> questions,

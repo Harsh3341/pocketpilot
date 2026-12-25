@@ -7,36 +7,73 @@ using PocketPilot.Runtime.Persistence;
 using Xunit;
 
 namespace PocketPilot.Runtime.Tests;
-
+/// <summary>
+/// Represents the ExtensionManagementTests type in PocketPilot.
+/// It groups related behavior and data used by the application.
+/// </summary>
 public sealed class ExtensionManagementTests : IDisposable
 {
     private sealed class PromptRecordingProvider : IAgentProvider
     {
+        /// <summary>
+        /// Gets, sets, or exposes the Name member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public string Name => "test";
+        /// <summary>
+        /// Gets, sets, or exposes the get member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public List<string> Prompts { get; } = [];
+        /// <summary>
+        /// Performs the RunTurnAsync operation.
+        /// It exposes this behavior to callers of the containing type.
+        /// </summary>
         public Task RunTurnAsync(ProviderTurnContext context, ITurnEventSink sink, CancellationToken ct)
         {
             Prompts.Add(context.Prompt);
             sink.Publish(new TextDeltaEvent(context.Session.Id, context.TurnId, $"Output for {Prompts.Count}", DateTimeOffset.UtcNow));
             return Task.CompletedTask;
         }
+        /// <summary>
+        /// Performs the InterruptAsync operation.
+        /// It exposes this behavior to callers of the containing type.
+        /// </summary>
         public Task InterruptAsync(SessionDto session, string? providerTurnId, CancellationToken ct = default) => Task.CompletedTask;
+        /// <summary>
+        /// Gets, sets, or exposes the ct member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public Task<IReadOnlyList<SavedSessionInfoDto>> ListSavedSessionsAsync(int limit = 10, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<SavedSessionInfoDto>>([]);
+        /// <summary>
+        /// Performs the FindSavedSessionAsync operation.
+        /// It exposes this behavior to callers of the containing type.
+        /// </summary>
         public Task<SavedSessionInfoDto?> FindSavedSessionAsync(string engineSessionId, CancellationToken ct = default) => Task.FromResult<SavedSessionInfoDto?>(null);
+        /// <summary>
+        /// Performs the DisposeAsync operation.
+        /// It exposes this behavior to callers of the containing type.
+        /// </summary>
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
     private readonly string _root = Path.Combine(Path.GetTempPath(), "pp-extensions-" + Guid.NewGuid().ToString("N"));
     private readonly AppConfig _config;
     private readonly SqliteSessionStore _store;
-
+    /// <summary>
+    /// Provides the documented public member of this PocketPilot type.
+    /// Callers use it as part of the application API.
+    /// </summary>
     public ExtensionManagementTests()
     {
         Directory.CreateDirectory(_root);
         _config = new AppConfig { AllowedRoots = [_root], DataDir = Path.Combine(_root, "data") };
         _store = new SqliteSessionStore(_config.DataDir);
     }
-
+    /// <summary>
+    /// Performs the InstallPlugin_ValidatesAndStoresDisabledPackage operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     [Fact]
     public async Task InstallPlugin_ValidatesAndStoresDisabledPackage()
     {
@@ -74,7 +111,10 @@ public sealed class ExtensionManagementTests : IDisposable
         Assert.False(updated.Enabled);
         Assert.Single(service.ListPlugins());
     }
-
+    /// <summary>
+    /// Performs the WorkflowDefinitions_AreValidatedVersionedAndPersisted operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     [Fact]
     public void WorkflowDefinitions_AreValidatedVersionedAndPersisted()
     {
@@ -94,7 +134,10 @@ public sealed class ExtensionManagementTests : IDisposable
         Assert.Equal("review output", Assert.Single(reopened.ListWorkflowRuns()).StepResults![0]);
         Assert.Throws<InvalidOperationException>(() => service.SaveWorkflow(request with { Steps = [] }));
     }
-
+    /// <summary>
+    /// Performs the SaveWorkspaceSkill_WritesClaudeAndCodexNativeLocations operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     [Fact]
     public void SaveWorkspaceSkill_WritesClaudeAndCodexNativeLocations()
     {
@@ -113,7 +156,10 @@ public sealed class ExtensionManagementTests : IDisposable
             "Release Review", "Changed", "Replace existing", "workspace", "both", workspace)));
         Assert.All(saved, skill => Assert.Contains("Review tests and release notes.", File.ReadAllText(skill.Path)));
     }
-
+    /// <summary>
+    /// Performs the InstallClaudePlugin_ImportsItsSkillsWithoutExecutingPluginCode operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     [Fact]
     public async Task InstallClaudePlugin_ImportsItsSkillsWithoutExecutingPluginCode()
     {
@@ -134,7 +180,10 @@ public sealed class ExtensionManagementTests : IDisposable
         Assert.False(plugin.Enabled);
         Assert.Single(plugin.Skills);
     }
-
+    /// <summary>
+    /// Performs the WorkflowRunner_PassesPriorStepResultsAndPersistsCompletion operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     [Fact]
     public async Task WorkflowRunner_PassesPriorStepResultsAndPersistsCompletion()
     {
@@ -163,7 +212,10 @@ public sealed class ExtensionManagementTests : IDisposable
         Assert.Contains("Output for 1", provider.Prompts[1]);
         Assert.Equal("Output for 2", run.StepResults![1]);
     }
-
+    /// <summary>
+    /// Performs the Dispose operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public void Dispose()
     {
         _store.Dispose();

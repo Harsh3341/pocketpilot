@@ -3,9 +3,15 @@ using PocketPilot.Contracts;
 
 namespace PocketPilot.Providers.Acp;
 
-/// <summary>Best-effort parser for optional usage data in ACP session/update notifications.</summary>
+/// <summary>
+/// Best-effort parser for optional usage data in ACP session/update notifications.
+/// </summary>
 public static class AcpUsageParser
 {
+    /// <summary>
+    /// Provides the documented public member of this PocketPilot type.
+    /// Callers use it as part of the application API.
+    /// </summary>
     public static TurnUsageDto? TryParse(JsonElement update)
     {
         if (update.ValueKind != JsonValueKind.Object) return null;

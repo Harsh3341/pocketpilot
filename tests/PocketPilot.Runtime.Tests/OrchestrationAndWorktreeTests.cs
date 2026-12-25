@@ -10,33 +10,62 @@ using PocketPilot.Runtime.Persistence;
 using Xunit;
 
 namespace PocketPilot.Runtime.Tests;
-
+/// <summary>
+/// Represents the OrchestrationAndWorktreeTests type in PocketPilot.
+/// It groups related behavior and data used by the application.
+/// </summary>
 public sealed class OrchestrationAndWorktreeTests
 {
     private sealed class RecordingProvider(string name) : IAgentProvider
     {
+        /// <summary>
+        /// Gets, sets, or exposes the name member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public string Name => name;
+        /// <summary>
+        /// Gets, sets, or exposes the get member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public ConcurrentBag<(string SessionId, string Cwd, string Prompt)> ReceivedPrompts { get; } = new();
-
+        /// <summary>
+        /// Performs the RunTurnAsync operation.
+        /// It exposes this behavior to callers of the containing type.
+        /// </summary>
         public Task RunTurnAsync(ProviderTurnContext context, ITurnEventSink sink, CancellationToken ct)
         {
             ReceivedPrompts.Add((context.Session.Id, context.Session.Cwd, context.Prompt));
             sink.Publish(new TextDeltaEvent(context.Session.Id, context.TurnId, $"[{name}] completed review/task.", DateTimeOffset.UtcNow));
             return Task.CompletedTask;
         }
-
+        /// <summary>
+        /// Performs the InterruptAsync operation.
+        /// It exposes this behavior to callers of the containing type.
+        /// </summary>
         public Task InterruptAsync(SessionDto session, string? providerTurnId, CancellationToken ct = default)
             => Task.CompletedTask;
-
+        /// <summary>
+        /// Gets, sets, or exposes the ct member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public Task<IReadOnlyList<SavedSessionInfoDto>> ListSavedSessionsAsync(int limit = 10, CancellationToken ct = default)
             => Task.FromResult<IReadOnlyList<SavedSessionInfoDto>>([]);
-
+        /// <summary>
+        /// Performs the FindSavedSessionAsync operation.
+        /// It exposes this behavior to callers of the containing type.
+        /// </summary>
         public Task<SavedSessionInfoDto?> FindSavedSessionAsync(string engineSessionId, CancellationToken ct = default)
             => Task.FromResult<SavedSessionInfoDto?>(null);
-
+        /// <summary>
+        /// Performs the DisposeAsync operation.
+        /// It exposes this behavior to callers of the containing type.
+        /// </summary>
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
-
+    /// <summary>
+    /// Performs the Config_ParsesAcpProviders operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     [Fact]
     public void Config_ParsesAcpProviders()
     {
@@ -61,7 +90,10 @@ public sealed class OrchestrationAndWorktreeTests
             Environment.SetEnvironmentVariable("POCKETPILOT_ACP_PROVIDERS", savedAcp);
         }
     }
-
+    /// <summary>
+    /// Performs the Worktrees_CrossAgentReview_And_AgentTeam_WorkOverIpc operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     [Fact]
     public async Task Worktrees_CrossAgentReview_And_AgentTeam_WorkOverIpc()
     {

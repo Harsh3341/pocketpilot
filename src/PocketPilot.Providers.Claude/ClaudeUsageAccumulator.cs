@@ -3,7 +3,9 @@ using PocketPilot.Contracts;
 
 namespace PocketPilot.Providers.Claude;
 
-/// <summary>Tracks normalized token usage across Claude CLI stream-json events for one turn.</summary>
+/// <summary>
+/// Tracks normalized token usage across Claude CLI stream-json events for one turn.
+/// </summary>
 public sealed class ClaudeUsageAccumulator
 {
     private long _input;
@@ -13,9 +15,15 @@ public sealed class ClaudeUsageAccumulator
     private string? _model;
     private long? _contextUsed;
     private long? _contextWindow;
-
+    /// <summary>
+    /// Gets, sets, or exposes the set member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public TurnUsageDto? Latest { get; private set; }
-
+    /// <summary>
+    /// Provides the documented public member of this PocketPilot type.
+    /// Callers use it as part of the application API.
+    /// </summary>
     public TurnUsageDto? ObserveAssistant(JsonElement root)
     {
         if (root.ValueKind != JsonValueKind.Object) return null;
@@ -47,7 +55,10 @@ public sealed class ClaudeUsageAccumulator
         Latest = Build(null);
         return Latest;
     }
-
+    /// <summary>
+    /// Provides the documented public member of this PocketPilot type.
+    /// Callers use it as part of the application API.
+    /// </summary>
     public TurnUsageDto? ObserveResult(JsonElement root)
     {
         if (root.ValueKind != JsonValueKind.Object) return null;

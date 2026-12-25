@@ -3,13 +3,25 @@ using PocketPilot.Core;
 
 namespace PocketPilot.Channels.Telegram;
 
-/// <summary>An image waiting to be downloaded from Telegram.</summary>
+/// <summary>
+/// An image waiting to be downloaded from Telegram.
+/// </summary>
 public sealed record ImageSource(string FileId, string FileName, string MediaType, long? DeclaredSize);
 
-/// <summary>Resolves, downloads and cleans up image attachments from Telegram messages.</summary>
+/// <summary>
+/// Resolves, downloads and cleans up image attachments from Telegram messages.
+/// </summary>
 public static class ImageInput
 {
+    /// <summary>
+    /// Gets, sets, or exposes the 1024 member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public const long MaxImageBytes = 10 * 1024 * 1024;
+    /// <summary>
+    /// Gets, sets, or exposes the DefaultPrompt member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public const string DefaultPrompt = "Look at this image.";
 
     private static readonly Dictionary<string, string> SupportedMime =
@@ -21,7 +33,10 @@ public static class ImageInput
             ["image/gif"] = ".gif",
             ["image/webp"] = ".webp",
         };
-
+    /// <summary>
+    /// Provides the documented public member of this PocketPilot type.
+    /// Callers use it as part of the application API.
+    /// </summary>
     public static (ImageSource? Source, string? Error) Describe(TelegramMessage message)
     {
         TelegramPhotoSize? photo = PickLargestPhoto(message.Photo);
@@ -47,7 +62,10 @@ public static class ImageInput
             : Path.GetFileName(document.FileName);
         return (new ImageSource(document.FileId, name, mime, document.FileSize), null);
     }
-
+    /// <summary>
+    /// Performs the DownloadAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public static async Task<AttachmentDto> DownloadAsync(
         TelegramClient telegram, ImageSource source, string dataDir, CancellationToken ct = default)
     {

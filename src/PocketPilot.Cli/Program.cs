@@ -17,9 +17,15 @@ using PocketPilot.Runtime.Persistence;
 
 namespace PocketPilot.Cli;
 
-/// <summary>Entry point for the PocketPilot local runtime, shims, and CLI commands.</summary>
+/// <summary>
+/// Entry point for the PocketPilot local runtime, shims, and CLI commands.
+/// </summary>
 public static class Program
 {
+    /// <summary>
+    /// Performs the Main operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public static async Task<int> Main(string[] args)
     {
         try

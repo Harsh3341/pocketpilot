@@ -8,22 +8,34 @@ using PocketPilot.Runtime.Persistence;
 using Xunit;
 
 namespace PocketPilot.Runtime.Tests;
-
+/// <summary>
+/// Represents the AcpProviderTests type in PocketPilot.
+/// It groups related behavior and data used by the application.
+/// </summary>
 public sealed class AcpProviderTests : IDisposable
 {
     private readonly string _tempDir;
-
+    /// <summary>
+    /// Provides the documented public member of this PocketPilot type.
+    /// Callers use it as part of the application API.
+    /// </summary>
     public AcpProviderTests()
     {
         _tempDir = Path.Combine(Path.GetTempPath(), $"pp-acp-test-{Guid.NewGuid():N}");
         Directory.CreateDirectory(_tempDir);
     }
-
+    /// <summary>
+    /// Performs the Dispose operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public void Dispose()
     {
         try { Directory.Delete(_tempDir, recursive: true); } catch { }
     }
-
+    /// <summary>
+    /// Performs the RunTurn_WhenAgentDoesNotSupportLoadSession_CreatesNewSessionInsteadOfSessionNotFound operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     [Fact]
     public async Task RunTurn_WhenAgentDoesNotSupportLoadSession_CreatesNewSessionInsteadOfSessionNotFound()
     {
@@ -61,7 +73,10 @@ public sealed class AcpProviderTests : IDisposable
         Assert.Equal("new-session-42", updatedEngineSessionId);
         Assert.Equal("reply:new-session-42:hello turn 2", sink.CombinedText);
     }
-
+    /// <summary>
+    /// Performs the RunTurn_WhenAgentSupportsLoadSession_LoadsExistingSessionAndSuppressesReplay operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     [Fact]
     public async Task RunTurn_WhenAgentSupportsLoadSession_LoadsExistingSessionAndSuppressesReplay()
     {
@@ -99,7 +114,10 @@ public sealed class AcpProviderTests : IDisposable
         Assert.Null(updatedEngineSessionId);
         Assert.Equal("reply:existing-session-99:continue work", sink.CombinedText);
     }
-
+    /// <summary>
+    /// Performs the RunTurn_WhenLoadSessionReturnsNotFound_FallsBackToSessionNew operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     [Fact]
     public async Task RunTurn_WhenLoadSessionReturnsNotFound_FallsBackToSessionNew()
     {
@@ -137,7 +155,10 @@ public sealed class AcpProviderTests : IDisposable
         Assert.Equal("new-session-42", updatedEngineSessionId);
         Assert.Equal("reply:new-session-42:recover", sink.CombinedText);
     }
-
+    /// <summary>
+    /// Performs the RunTurn_DeduplicatesToolUpdates_ResolvesPermissionOptionId_AndRepliesToUnhandledRequests operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     [Fact]
     public async Task RunTurn_DeduplicatesToolUpdates_ResolvesPermissionOptionId_AndRepliesToUnhandledRequests()
     {
@@ -315,7 +336,10 @@ public sealed class AcpProviderTests : IDisposable
         File.WriteAllText(scriptPath, js);
         return scriptPath;
     }
-
+    /// <summary>
+    /// Performs the AcpUsageParser_MapsUsageUpdateFields operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     [Fact]
     public void AcpUsageParser_MapsUsageUpdateFields()
     {
@@ -332,7 +356,10 @@ public sealed class AcpProviderTests : IDisposable
         Assert.Equal("acp-model", usage.Model);
         Assert.Null(usage.CostUsd);
     }
-
+    /// <summary>
+    /// Performs the AcpUsageParser_IgnoresUnrelatedOrMalformedUpdates operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     [Fact]
     public void AcpUsageParser_IgnoresUnrelatedOrMalformedUpdates()
     {
@@ -344,8 +371,20 @@ public sealed class AcpProviderTests : IDisposable
 
     private sealed class CapturingSink : ITurnEventSink
     {
+        /// <summary>
+        /// Gets, sets, or exposes the get member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public List<RuntimeEvent> Events { get; } = [];
+        /// <summary>
+        /// Gets, sets, or exposes the e member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public string CombinedText => string.Concat(Events.OfType<TextDeltaEvent>().Select(e => e.Delta));
+        /// <summary>
+        /// Performs the Publish operation.
+        /// It exposes this behavior to callers of the containing type.
+        /// </summary>
         public void Publish(RuntimeEvent ev) => Events.Add(ev);
     }
 }

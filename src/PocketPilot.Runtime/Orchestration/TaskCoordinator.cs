@@ -9,6 +9,10 @@ namespace PocketPilot.Runtime.Orchestration;
 /// </summary>
 public sealed class TaskCoordinator(PocketPilotRuntime runtime, WorkspaceFileGitService fileGit)
 {
+    /// <summary>
+    /// Performs the StartCrossAgentReviewAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public async Task<CrossAgentReviewResultDto> StartCrossAgentReviewAsync(
         CrossAgentReviewRequest request,
         CancellationToken ct = default)
@@ -52,7 +56,10 @@ public sealed class TaskCoordinator(PocketPilotRuntime runtime, WorkspaceFileGit
 
         return new CrossAgentReviewResultDto(reviewer, turn, preview);
     }
-
+    /// <summary>
+    /// Performs the StartAgentTeamAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public async Task<AgentTeamRunDto> StartAgentTeamAsync(
         StartAgentTeamRequest request,
         CancellationToken ct = default)

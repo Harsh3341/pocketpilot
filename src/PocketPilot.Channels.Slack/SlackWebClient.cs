@@ -5,14 +5,19 @@ using PocketPilot.Core;
 
 namespace PocketPilot.Channels.Slack;
 
-/// <summary>Minimal Slack Web API client for Socket Mode connection opening and messaging.</summary>
+/// <summary>
+/// Minimal Slack Web API client for Socket Mode connection opening and messaging.
+/// </summary>
 public sealed class SlackWebClient : IDisposable
 {
     private const int MaxTextLength = 3500;
     private readonly HttpClient _botHttp;
     private readonly HttpClient _appHttp;
     private readonly string _apiBase;
-
+    /// <summary>
+    /// Gets, sets, or exposes the apiBase member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public SlackWebClient(string botToken, string appToken, string apiBase = "https://slack.com/api")
     {
         _apiBase = apiBase.TrimEnd('/');
@@ -24,7 +29,9 @@ public sealed class SlackWebClient : IDisposable
         _appHttp.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", appToken);
     }
 
-    /// <summary>Calls apps.connections.open with the app-level token (xapp-) to obtain a Socket Mode WSS URL.</summary>
+    /// <summary>
+    /// Calls apps.connections.open with the app-level token (xapp-) to obtain a Socket Mode WSS URL.
+    /// </summary>
     public async Task<string> OpenSocketConnectionAsync(CancellationToken ct = default)
     {
         using HttpRequestMessage req = new(HttpMethod.Post, $"{_apiBase}/apps.connections.open");
@@ -43,7 +50,10 @@ public sealed class SlackWebClient : IDisposable
         return root.GetProperty("url").GetString()
             ?? throw new InvalidOperationException("Slack apps.connections.open did not return a socket URL.");
     }
-
+    /// <summary>
+    /// Performs the PostMessageAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public async Task<string?> PostMessageAsync(
         string channelId,
         string text,
@@ -82,7 +92,10 @@ public sealed class SlackWebClient : IDisposable
 
         return lastTs;
     }
-
+    /// <summary>
+    /// Performs the UpdateMessageAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public async Task UpdateMessageAsync(
         string channelId,
         string ts,
@@ -108,7 +121,10 @@ public sealed class SlackWebClient : IDisposable
             Log.Debug($"Slack chat.update failed: {err}");
         }
     }
-
+    /// <summary>
+    /// Provides the documented public member of this PocketPilot type.
+    /// Callers use it as part of the application API.
+    /// </summary>
     public static object[] BuildApprovalBlocks(string markdownBody, string decisionId) =>
     [
         new
@@ -175,7 +191,10 @@ public sealed class SlackWebClient : IDisposable
         }
         return result;
     }
-
+    /// <summary>
+    /// Performs the Dispose operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public void Dispose()
     {
         _botHttp.Dispose();

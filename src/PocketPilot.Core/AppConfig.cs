@@ -1,13 +1,17 @@
 namespace PocketPilot.Core;
 
-/// <summary>Optional Telegram bot settings.</summary>
+/// <summary>
+/// Optional Telegram bot settings.
+/// </summary>
 public sealed record TelegramConfig(
     string BotToken,
     string AllowedChatId,
     string AllowedUserId,
     string ApiBase = "https://api.telegram.org");
 
-/// <summary>Optional Discord bot settings (outbound Gateway WebSocket + REST API).</summary>
+/// <summary>
+/// Optional Discord bot settings (outbound Gateway WebSocket + REST API).
+/// </summary>
 public sealed record DiscordConfig(
     string BotToken,
     string AllowedChannelId,
@@ -15,7 +19,9 @@ public sealed record DiscordConfig(
     string ApiBase = "https://discord.com/api/v10",
     string GatewayUrl = "wss://gateway.discord.gg/?v=10&encoding=json");
 
-/// <summary>Optional Slack app settings (outbound Socket Mode WebSocket + Web API).</summary>
+/// <summary>
+/// Optional Slack app settings (outbound Socket Mode WebSocket + Web API).
+/// </summary>
 public sealed record SlackConfig(
     string BotToken,
     string AppToken,
@@ -23,24 +29,55 @@ public sealed record SlackConfig(
     string AllowedUserId,
     string ApiBase = "https://slack.com/api");
 
-/// <summary>Optional ACP (Agent Client Protocol) external agent definition.</summary>
+/// <summary>
+/// Optional ACP (Agent Client Protocol) external agent definition.
+/// </summary>
 public sealed record AcpProviderConfig(
     string Name,
     string Command,
     IReadOnlyList<string> Args);
 
-/// <summary>Application settings loaded from environment variables and optional .env file.</summary>
+/// <summary>
+/// Application settings loaded from environment variables and optional .env file.
+/// </summary>
 public sealed class AppConfig
 {
     private readonly object _rootsLock = new();
     private List<string> _allowedRoots = new();
-
+    /// <summary>
+    /// Gets, sets, or exposes the init member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public TelegramConfig? Telegram { get; init; }
+    /// <summary>
+    /// Gets, sets, or exposes the init member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public DiscordConfig? Discord { get; init; }
+    /// <summary>
+    /// Gets, sets, or exposes the init member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public SlackConfig? Slack { get; init; }
+    /// <summary>
+    /// Gets, sets, or exposes the init member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public IReadOnlyList<AcpProviderConfig> AcpProviders { get; init; } = Array.Empty<AcpProviderConfig>();
+    /// <summary>
+    /// Gets, sets, or exposes the init member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public bool AwayModeDefault { get; init; }
+    /// <summary>
+    /// Gets, sets, or exposes the true member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public bool HasExplicitAllowedRoots { get; init; } = true;
+    /// <summary>
+    /// Provides the documented public member of this PocketPilot type.
+    /// Callers use it as part of the application API.
+    /// </summary>
     public required IReadOnlyList<string> AllowedRoots
     {
         get
@@ -60,18 +97,60 @@ public sealed class AppConfig
             }
         }
     }
+    /// <summary>
+    /// Gets, sets, or exposes the 8787 member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public int ApprovalPort { get; init; } = 8787;
+    /// <summary>
+    /// Gets, sets, or exposes the 1800 member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public int ApprovalTimeoutSec { get; init; } = 1800;
+    /// <summary>
+    /// Gets, sets, or exposes the init member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public string ClaudeBin { get; init; } = "claude";
+    /// <summary>
+    /// Gets, sets, or exposes the init member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public string CodexBin { get; init; } = "codex";
+    /// <summary>
+    /// Gets, sets, or exposes the init member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public string AntigravityBin { get; init; } = "agy";
+    /// <summary>
+    /// Gets, sets, or exposes the init member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public string? CodexModel { get; init; }
+    /// <summary>
+    /// Gets, sets, or exposes the init member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public string DataDir { get; init; } = ".data";
+    /// <summary>
+    /// Gets, sets, or exposes the init member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public string HandoffSeedMessage { get; init; } = "hi continuing from here";
+    /// <summary>
+    /// Gets, sets, or exposes the init member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public string IpcEndpoint { get; init; } = DefaultIpcEndpoint(".data");
+    /// <summary>
+    /// Gets, sets, or exposes the ApprovalHost member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public string ApprovalHost => $"http://127.0.0.1:{ApprovalPort}";
 
-    /// <summary>Loads configuration from environment variables, optional .env file, and OS credential store.</summary>
+    /// <summary>
+    /// Loads configuration from environment variables, optional .env file, and OS credential store.
+    /// </summary>
     public static AppConfig Load(string[] args, bool loadDotEnv = true, OsCredentialStore? credentialStore = null)
     {
         if (loadDotEnv) LoadDotEnv();
@@ -135,7 +214,9 @@ public sealed class AppConfig
         };
     }
 
-    /// <summary>Returns the default per-user IPC pipe name (Windows) or socket path (Unix).</summary>
+    /// <summary>
+    /// Returns the default per-user IPC pipe name (Windows) or socket path (Unix).
+    /// </summary>
     public static string DefaultIpcEndpoint(string dataDir)
     {
         if (OperatingSystem.IsWindows())
@@ -147,14 +228,18 @@ public sealed class AppConfig
         return Path.Combine(Path.GetFullPath(dataDir), "runtime.sock");
     }
 
-    /// <summary>Returns the bot token for the pairing helper.</summary>
+    /// <summary>
+    /// Returns the bot token for the pairing helper.
+    /// </summary>
     public static string? GetTelegramToken()
     {
         LoadDotEnv();
         return NullIfEmpty(Environment.GetEnvironmentVariable("TELEGRAM_BOT_TOKEN"));
     }
 
-    /// <summary>Validates a project path and returns its full path.</summary>
+    /// <summary>
+    /// Validates a project path and returns its full path.
+    /// </summary>
     public string ResolveProjectPath(string input)
     {
         if (string.IsNullOrWhiteSpace(input))
@@ -195,7 +280,9 @@ public sealed class AppConfig
         }
     }
 
-    /// <summary>Checks whether a path is inside one of the allowed roots.</summary>
+    /// <summary>
+    /// Checks whether a path is inside one of the allowed roots.
+    /// </summary>
     public bool IsPathAllowed(string path)
     {
         if (string.IsNullOrWhiteSpace(path)) return false;
@@ -392,5 +479,7 @@ public sealed class AppConfig
     }
 }
 
-/// <summary>Error thrown when configuration is missing or invalid.</summary>
+/// <summary>
+/// Error thrown when configuration is missing or invalid.
+/// </summary>
 public sealed class ConfigException(string message) : Exception(message);

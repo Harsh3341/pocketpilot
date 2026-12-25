@@ -14,9 +14,15 @@ namespace PocketPilot.Providers.Acp;
 public sealed class AcpProvider(AcpProviderConfig config, IApprovalService approvals) : IAgentProvider
 {
     private readonly ConcurrentDictionary<string, Process> _runningProcesses = new();
-
+    /// <summary>
+    /// Gets, sets, or exposes the Name member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public string Name => config.Name;
-
+    /// <summary>
+    /// Performs the RunTurnAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public async Task RunTurnAsync(ProviderTurnContext context, ITurnEventSink sink, CancellationToken ct)
     {
         ProcessStartInfo psi = new()
@@ -162,20 +168,32 @@ public sealed class AcpProvider(AcpProviderConfig config, IApprovalService appro
             TryKill(process);
         }
     }
-
+    /// <summary>
+    /// Performs the InterruptAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public Task InterruptAsync(SessionDto session, string? providerTurnId, CancellationToken ct = default)
     {
         if (_runningProcesses.TryGetValue(session.Id, out Process? proc))
             TryKill(proc);
         return Task.CompletedTask;
     }
-
+    /// <summary>
+    /// Gets, sets, or exposes the ct member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public Task<IReadOnlyList<SavedSessionInfoDto>> ListSavedSessionsAsync(int limit = 10, CancellationToken ct = default)
         => Task.FromResult<IReadOnlyList<SavedSessionInfoDto>>([]);
-
+    /// <summary>
+    /// Performs the FindSavedSessionAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public Task<SavedSessionInfoDto?> FindSavedSessionAsync(string engineSessionId, CancellationToken ct = default)
         => Task.FromResult<SavedSessionInfoDto?>(null);
-
+    /// <summary>
+    /// Performs the DisposeAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public ValueTask DisposeAsync()
     {
         foreach (Process proc in _runningProcesses.Values)

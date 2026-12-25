@@ -10,9 +10,16 @@ using PocketPilot.Runtime.Persistence;
 using Xunit;
 
 namespace PocketPilot.Runtime.Tests;
-
+/// <summary>
+/// Represents the NotificationAndChannelsTests type in PocketPilot.
+/// It groups related behavior and data used by the application.
+/// </summary>
 public sealed class NotificationAndChannelsTests
 {
+    /// <summary>
+    /// Performs the Config_ThrowsOnPartialDiscordOrSlackEnv_AndSucceedsWhenComplete operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     [Fact]
     public void Config_ThrowsOnPartialDiscordOrSlackEnv_AndSucceedsWhenComplete()
     {
@@ -67,7 +74,10 @@ public sealed class NotificationAndChannelsTests
                 Environment.SetEnvironmentVariable(k, v);
         }
     }
-
+    /// <summary>
+    /// Performs the NotificationRouter_CapturesWhileYouWereAway_AndRoutesOverIpc operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     [Fact]
     public async Task NotificationRouter_CapturesWhileYouWereAway_AndRoutesOverIpc()
     {

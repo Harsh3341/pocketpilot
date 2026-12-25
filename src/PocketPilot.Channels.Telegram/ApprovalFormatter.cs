@@ -3,11 +3,16 @@ using System.Text.Json;
 
 namespace PocketPilot.Channels.Telegram;
 
-/// <summary>Formats approval requests for Telegram HTML messages.</summary>
+/// <summary>
+/// Formats approval requests for Telegram HTML messages.
+/// </summary>
 public static class ApprovalFormatter
 {
     private const int MaxSummary = 2600;
-
+    /// <summary>
+    /// Performs the BuildHtml operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public static string BuildHtml(
         string source, string cwd, string toolName, JsonElement input, string? sessionLabel)
     {
@@ -28,10 +33,16 @@ public static class ApprovalFormatter
         };
         return string.Join('\n', lines);
     }
-
+    /// <summary>
+    /// Performs the WithDecision operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public static string WithDecision(string baseHtml, string statusHtml)
         => $"{baseHtml}\n\n{statusHtml}";
-
+    /// <summary>
+    /// Performs the Summary operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public static string Summary(string toolName, JsonElement input)
     {
         try

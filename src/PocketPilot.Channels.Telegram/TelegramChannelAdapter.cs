@@ -28,28 +28,88 @@ public sealed class TelegramChannelAdapter : IChannelAdapter
 
     private sealed class ApprovalMessageState
     {
+        /// <summary>
+        /// Gets, sets, or exposes the init member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public required string BaseHtml { get; init; }
+        /// <summary>
+        /// Gets, sets, or exposes the set member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public long? MessageId { get; set; }
+        /// <summary>
+        /// Gets, sets, or exposes the set member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public string? PendingFinalHtml { get; set; }
     }
 
     private sealed class QuestionSelection
     {
+        /// <summary>
+        /// Gets, sets, or exposes the get member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public SortedSet<int> Options { get; } = new();
+        /// <summary>
+        /// Gets, sets, or exposes the set member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public string? Custom { get; set; }
+        /// <summary>
+        /// Gets, sets, or exposes the set member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public bool Skipped { get; set; }
+        /// <summary>
+        /// Gets, sets, or exposes the HasAnswer member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public bool HasAnswer => Options.Count > 0 || !string.IsNullOrWhiteSpace(Custom);
     }
 
     private sealed class QuestionMessageState
     {
+        /// <summary>
+        /// Gets, sets, or exposes the init member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public required string DecisionId { get; init; }
+        /// <summary>
+        /// Gets, sets, or exposes the init member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public required string HeaderHtml { get; init; }
+        /// <summary>
+        /// Gets, sets, or exposes the init member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public required IReadOnlyList<QuestionItemDto> Questions { get; init; }
+        /// <summary>
+        /// Gets, sets, or exposes the init member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public required QuestionSelection[] Selections { get; init; }
+        /// <summary>
+        /// Gets, sets, or exposes the set member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public long? MessageId { get; set; }
+        /// <summary>
+        /// Gets, sets, or exposes the set member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public int Index { get; set; }
+        /// <summary>
+        /// Gets, sets, or exposes the set member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public bool Resolved { get; set; }
+        /// <summary>
+        /// Gets, sets, or exposes the set member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public string? PendingFinalHtml { get; set; }
     }
 
@@ -69,16 +129,25 @@ public sealed class TelegramChannelAdapter : IChannelAdapter
     private Task? _pollTask;
     private Task? _eventTask;
     private long _offset;
-
+    /// <summary>
+    /// Gets, sets, or exposes the ChannelType member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public string Name => ChannelType;
-
+    /// <summary>
+    /// Provides the documented public member of this PocketPilot type.
+    /// Callers use it as part of the application API.
+    /// </summary>
     public TelegramChannelAdapter(PocketPilotRuntime runtime, TelegramConfig tgConfig)
     {
         _runtime = runtime;
         _tgConfig = tgConfig;
         _telegram = new TelegramClient(tgConfig.BotToken, tgConfig.ApiBase);
     }
-
+    /// <summary>
+    /// Performs the StartAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public Task StartAsync(CancellationToken ct)
     {
         _cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -87,7 +156,10 @@ public sealed class TelegramChannelAdapter : IChannelAdapter
         _pollTask = Task.Run(() => PollLoopAsync(_cts.Token), CancellationToken.None);
         return Task.CompletedTask;
     }
-
+    /// <summary>
+    /// Performs the StopAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public async Task StopAsync(CancellationToken ct)
     {
         if (_cts is null) return;
@@ -103,7 +175,10 @@ public sealed class TelegramChannelAdapter : IChannelAdapter
         _cts.Dispose();
         _cts = null;
     }
-
+    /// <summary>
+    /// Performs the DisposeAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public async ValueTask DisposeAsync()
     {
         await StopAsync(CancellationToken.None);

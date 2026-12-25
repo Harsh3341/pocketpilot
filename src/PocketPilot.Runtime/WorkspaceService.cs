@@ -4,15 +4,30 @@ using PocketPilot.Runtime.Persistence;
 
 namespace PocketPilot.Runtime;
 
-/// <summary>Manages project root validation and SQLite workspace records.</summary>
+/// <summary>
+/// Manages project root validation and SQLite workspace records.
+/// </summary>
 public sealed class WorkspaceService(AppConfig config, SqliteSessionStore store) : IWorkspaceService
 {
+    /// <summary>
+    /// Gets, sets, or exposes the AllowedRoots member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public IReadOnlyList<string> AllowedRoots => config.AllowedRoots;
-
+    /// <summary>
+    /// Performs the ResolveProjectPath operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public string ResolveProjectPath(string input) => config.ResolveProjectPath(input);
-
+    /// <summary>
+    /// Performs the IsPathAllowed operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public bool IsPathAllowed(string path) => config.IsPathAllowed(path);
-
+    /// <summary>
+    /// Performs the DiscoverProjectDirectories operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public IReadOnlyList<string> DiscoverProjectDirectories(int max = 20)
     {
         List<string> list = new();
@@ -37,7 +52,10 @@ public sealed class WorkspaceService(AppConfig config, SqliteSessionStore store)
             list.AddRange(config.AllowedRoots.Where(Directory.Exists));
         return list;
     }
-
+    /// <summary>
+    /// Performs the EnsureWorkspaceAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public Task<WorkspaceDto> EnsureWorkspaceAsync(string path, CancellationToken ct = default)
     {
         if (!config.HasExplicitAllowedRoots)
@@ -46,7 +64,10 @@ public sealed class WorkspaceService(AppConfig config, SqliteSessionStore store)
         string resolved = config.ResolveProjectPath(path);
         return Task.FromResult(store.EnsureWorkspace(resolved));
     }
-
+    /// <summary>
+    /// Gets, sets, or exposes the ct member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public Task<IReadOnlyList<WorkspaceDto>> ListWorkspacesAsync(CancellationToken ct = default)
         => Task.FromResult(store.ListWorkspaces());
 }

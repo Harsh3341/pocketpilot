@@ -6,14 +6,19 @@ using PocketPilot.Core;
 
 namespace PocketPilot.Runtime;
 
-/// <summary>Safe workspace file explorer and native Git CLI service for IDE clients.</summary>
+/// <summary>
+/// Safe workspace file explorer and native Git CLI service for IDE clients.
+/// </summary>
 public sealed class WorkspaceFileGitService(AppConfig config)
 {
     private static readonly HashSet<string> IgnoredDirs = new(StringComparer.OrdinalIgnoreCase)
     {
         ".git", "node_modules", "bin", "obj", ".vs", ".idea", "dist", "out", "__pycache__", ".pocketpilot-worktrees",
     };
-
+    /// <summary>
+    /// Performs the ListDirectory operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public IReadOnlyList<FileEntryDto> ListDirectory(string cwd, string? relativePath = null)
     {
         string target = ResolveSafePath(cwd, relativePath);
@@ -42,7 +47,10 @@ public sealed class WorkspaceFileGitService(AppConfig config)
 
         return entries;
     }
-
+    /// <summary>
+    /// Provides the documented public member of this PocketPilot type.
+    /// Callers use it as part of the application API.
+    /// </summary>
     public FileContentDto ReadFile(string cwd, string relativePath)
     {
         string target = ResolveSafePath(cwd, relativePath);
@@ -56,7 +64,10 @@ public sealed class WorkspaceFileGitService(AppConfig config)
         string content = File.ReadAllText(target, Encoding.UTF8);
         return new FileContentDto(relativePath.Replace('\\', '/'), content);
     }
-
+    /// <summary>
+    /// Performs the WriteFile operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public void WriteFile(string cwd, string relativePath, string content)
     {
         string target = ResolveSafePath(cwd, relativePath);
@@ -64,7 +75,10 @@ public sealed class WorkspaceFileGitService(AppConfig config)
         if (!string.IsNullOrWhiteSpace(parent)) Directory.CreateDirectory(parent);
         File.WriteAllText(target, content, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
     }
-
+    /// <summary>
+    /// Performs the GetGitStatusAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public async Task<GitStatusDto> GetGitStatusAsync(string cwd, CancellationToken ct = default)
     {
         string root = config.ResolveProjectPath(cwd);
@@ -119,7 +133,10 @@ public sealed class WorkspaceFileGitService(AppConfig config)
 
         return new GitStatusDto(true, branch, totalAdd, totalDel, changes);
     }
-
+    /// <summary>
+    /// Performs the GetGitFileDiffAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public async Task<GitFileDiffDto> GetGitFileDiffAsync(
         string cwd,
         string relativePath,
@@ -148,7 +165,10 @@ public sealed class WorkspaceFileGitService(AppConfig config)
 
         return new GitFileDiffDto(normalizedRel, original, modified, resolvedBase, targetRef);
     }
-
+    /// <summary>
+    /// Provides the documented public member of this PocketPilot type.
+    /// Callers use it as part of the application API.
+    /// </summary>
     public async Task<IReadOnlyList<GitCommitSummaryDto>> ListRecentCommitsAsync(
         string cwd,
         int limit = 25,
@@ -175,7 +195,10 @@ public sealed class WorkspaceFileGitService(AppConfig config)
         }
         return commits;
     }
-
+    /// <summary>
+    /// Performs the GetGitCommitChangesAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public async Task<GitStatusDto> GetGitCommitChangesAsync(string cwd, string commitSha, CancellationToken ct = default)
     {
         string root = config.ResolveProjectPath(cwd);
@@ -210,7 +233,10 @@ public sealed class WorkspaceFileGitService(AppConfig config)
 
         return new GitStatusDto(true, sha[..Math.Min(7, sha.Length)], totalAdd, totalDel, changes);
     }
-
+    /// <summary>
+    /// Performs the StageFilesAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public async Task<GitStatusDto> StageFilesAsync(string cwd, IReadOnlyList<string>? paths = null, CancellationToken ct = default)
     {
         string root = config.ResolveProjectPath(cwd);
@@ -235,7 +261,10 @@ public sealed class WorkspaceFileGitService(AppConfig config)
 
         return await GetGitStatusAsync(root, ct);
     }
-
+    /// <summary>
+    /// Performs the UnstageFilesAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public async Task<GitStatusDto> UnstageFilesAsync(string cwd, IReadOnlyList<string>? paths = null, CancellationToken ct = default)
     {
         string root = config.ResolveProjectPath(cwd);
@@ -270,7 +299,10 @@ public sealed class WorkspaceFileGitService(AppConfig config)
 
         return await GetGitStatusAsync(root, ct);
     }
-
+    /// <summary>
+    /// Performs the CommitAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public async Task<GitCommitResultDto> CommitAsync(
         string cwd,
         string message,
@@ -299,7 +331,10 @@ public sealed class WorkspaceFileGitService(AppConfig config)
         string sha = shaOut.Trim();
         return new GitCommitResultDto(true, string.IsNullOrWhiteSpace(sha) ? null : sha, $"Committed {sha}".Trim());
     }
-
+    /// <summary>
+    /// Performs the PushAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public async Task<GitPushResultDto> PushAsync(string cwd, bool setUpstream = true, CancellationToken ct = default)
     {
         string root = config.ResolveProjectPath(cwd);
@@ -318,7 +353,10 @@ public sealed class WorkspaceFileGitService(AppConfig config)
         string msg = string.IsNullOrWhiteSpace(stderr) ? stdout.Trim() : stderr.Trim();
         return new GitPushResultDto(true, string.IsNullOrWhiteSpace(msg) ? "Pushed successfully." : msg);
     }
-
+    /// <summary>
+    /// Performs the GetPullRequestStatusAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public async Task<PullRequestInfoDto> GetPullRequestStatusAsync(string cwd, CancellationToken ct = default)
     {
         string root = config.ResolveProjectPath(cwd);
@@ -370,7 +408,10 @@ public sealed class WorkspaceFileGitService(AppConfig config)
             return new PullRequestInfoDto(false, null, null, null, null, [], $"Failed to parse gh pr view output: {ex.Message}");
         }
     }
-
+    /// <summary>
+    /// Performs the CreatePullRequestAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public async Task<PullRequestInfoDto> CreatePullRequestAsync(CreatePrRequest request, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(request.Title))
@@ -401,7 +442,10 @@ public sealed class WorkspaceFileGitService(AppConfig config)
             .LastOrDefault(l => l.StartsWith("http", StringComparison.OrdinalIgnoreCase));
         return new PullRequestInfoDto(true, null, request.Title.Trim(), createdUrl, "OPEN", []);
     }
-
+    /// <summary>
+    /// Performs the GetUnifiedDiffSummaryAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public async Task<string> GetUnifiedDiffSummaryAsync(string cwd, int maxChars = 24000, CancellationToken ct = default)
     {
         string root = config.ResolveProjectPath(cwd);
@@ -426,7 +470,10 @@ public sealed class WorkspaceFileGitService(AppConfig config)
         }
         return sb.ToString();
     }
-
+    /// <summary>
+    /// Gets, sets, or exposes the ct member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public async Task<IReadOnlyList<GitWorktreeDto>> ListWorktreesAsync(string repoPath, CancellationToken ct = default)
     {
         string root = config.ResolveProjectPath(repoPath);
@@ -474,7 +521,10 @@ public sealed class WorkspaceFileGitService(AppConfig config)
         Flush();
         return result;
     }
-
+    /// <summary>
+    /// Performs the CreateWorktreeAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public async Task<GitWorktreeDto> CreateWorktreeAsync(
         string repoPath,
         string branchName,
@@ -514,7 +564,10 @@ public sealed class WorkspaceFileGitService(AppConfig config)
         (_, string sha) = await RunGitAsync(targetPath, ["rev-parse", "HEAD"], ct);
         return new GitWorktreeDto(Path.GetFullPath(targetPath), cleanBranch, sha.Trim(), IsMain: false);
     }
-
+    /// <summary>
+    /// Performs the RemoveWorktreeAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public async Task RemoveWorktreeAsync(string repoPath, string worktreePath, bool force = false, CancellationToken ct = default)
     {
         string root = config.ResolveProjectPath(repoPath);

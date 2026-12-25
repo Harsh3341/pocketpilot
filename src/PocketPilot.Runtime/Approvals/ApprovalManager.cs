@@ -18,18 +18,54 @@ public sealed class ApprovalManager(
 {
     private sealed class PendingApproval
     {
+        /// <summary>
+        /// Gets, sets, or exposes the init member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public required PendingDecisionDto Decision { get; init; }
+        /// <summary>
+        /// Gets, sets, or exposes the init member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public required TaskCompletionSource<ApprovalDecision> Tcs { get; init; }
+        /// <summary>
+        /// Gets, sets, or exposes the get member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public CancellationTokenSource TimerCts { get; } = new();
+        /// <summary>
+        /// Gets, sets, or exposes the set member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public bool Resolved { get; set; }
     }
 
     private sealed class PendingQuestion
     {
+        /// <summary>
+        /// Gets, sets, or exposes the init member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public required PendingDecisionDto Decision { get; init; }
+        /// <summary>
+        /// Gets, sets, or exposes the init member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public required IReadOnlyList<QuestionItemDto> Questions { get; init; }
+        /// <summary>
+        /// Gets, sets, or exposes the init member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public required TaskCompletionSource<IReadOnlyList<QuestionAnswerDto>?> Tcs { get; init; }
+        /// <summary>
+        /// Gets, sets, or exposes the get member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public CancellationTokenSource TimerCts { get; } = new();
+        /// <summary>
+        /// Gets, sets, or exposes the set member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public bool Resolved { get; set; }
     }
 
@@ -44,7 +80,10 @@ public sealed class ApprovalManager(
     private readonly Dictionary<string, PendingApproval> _approvals = new();
     private readonly Dictionary<string, PendingQuestion> _questions = new();
     private readonly HashSet<string> _resolvedIds = new();
-
+    /// <summary>
+    /// Performs the RequestApprovalAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public async Task<ApprovalDecision> RequestApprovalAsync(
         ApprovalRequestContext request,
         CancellationToken ct = default)
@@ -109,7 +148,10 @@ public sealed class ApprovalManager(
 
         return await pending.Tcs.Task;
     }
-
+    /// <summary>
+    /// Provides the documented public member of this PocketPilot type.
+    /// Callers use it as part of the application API.
+    /// </summary>
     public async Task<IReadOnlyList<QuestionAnswerDto>?> AskQuestionsAsync(
         ApprovalRequestContext request,
         IReadOnlyList<QuestionItemDto> questions,
@@ -150,7 +192,10 @@ public sealed class ApprovalManager(
 
         return await pending.Tcs.Task;
     }
-
+    /// <summary>
+    /// Performs the ListPending operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public IReadOnlyList<PendingDecisionDto> ListPending()
     {
         lock (_lock)
@@ -161,7 +206,10 @@ public sealed class ApprovalManager(
                 .ToList();
         }
     }
-
+    /// <summary>
+    /// Provides the documented public member of this PocketPilot type.
+    /// Callers use it as part of the application API.
+    /// </summary>
     public DecisionResolutionResult ResolveApproval(
         string decisionId,
         ApprovalDecision decision,
@@ -204,10 +252,16 @@ public sealed class ApprovalManager(
             ? new DecisionResolutionResult(DecisionResolutionStatus.Resolved, statusText)
             : new DecisionResolutionResult(DecisionResolutionStatus.AlreadyResolved, "Approval was already handled.");
     }
-
+    /// <summary>
+    /// Performs the ListApprovalRules operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public IReadOnlyList<ApprovalRuleDto> ListApprovalRules(string? workspacePath = null)
         => store.ListApprovalRules(workspacePath);
-
+    /// <summary>
+    /// Performs the DeleteApprovalRule operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public bool DeleteApprovalRule(string ruleId)
         => store.DeleteApprovalRule(ruleId);
 
@@ -242,7 +296,10 @@ public sealed class ApprovalManager(
         string lower = toolName.Trim().ToLowerInvariant();
         return lower.Contains("edit") || lower.Contains("write_file") || lower.Contains("patch");
     }
-
+    /// <summary>
+    /// Provides the documented public member of this PocketPilot type.
+    /// Callers use it as part of the application API.
+    /// </summary>
     public DecisionResolutionResult ResolveQuestion(
         string decisionId,
         IReadOnlyList<QuestionAnswerDto>? answers,
@@ -278,7 +335,10 @@ public sealed class ApprovalManager(
             ? new DecisionResolutionResult(DecisionResolutionStatus.Resolved, statusText)
             : new DecisionResolutionResult(DecisionResolutionStatus.AlreadyResolved, "Question was already handled.");
     }
-
+    /// <summary>
+    /// Performs the CancelForSession operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public void CancelForSession(string sessionId, string reason)
     {
         List<PendingApproval> approvals;
@@ -298,7 +358,10 @@ public sealed class ApprovalManager(
         foreach (PendingQuestion q in questions)
             CompleteQuestion(q, null, "runtime", reason, "cancelled");
     }
-
+    /// <summary>
+    /// Performs the CancelAll operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public void CancelAll(string reason)
     {
         List<PendingApproval> approvals;

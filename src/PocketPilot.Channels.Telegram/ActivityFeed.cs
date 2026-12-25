@@ -3,7 +3,9 @@ using PocketPilot.Core;
 
 namespace PocketPilot.Channels.Telegram;
 
-/// <summary>One rolling terminal activity message per turn.</summary>
+/// <summary>
+/// One rolling terminal activity message per turn.
+/// </summary>
 public sealed class ActivityFeed(TelegramClient telegram, string chatId)
 {
     private const int MaxLength = 3600;
@@ -16,7 +18,10 @@ public sealed class ActivityFeed(TelegramClient telegram, string chatId)
     private bool _dirty;
     private bool _finished;
     private Task? _pump;
-
+    /// <summary>
+    /// Performs the Add operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public void Add(string line)
     {
         if (string.IsNullOrWhiteSpace(line)) return;
@@ -28,7 +33,10 @@ public sealed class ActivityFeed(TelegramClient telegram, string chatId)
         }
         StartPump();
     }
-
+    /// <summary>
+    /// Performs the SetLiveOutput operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public void SetLiveOutput(string text)
     {
         lock (_lock)
@@ -40,7 +48,10 @@ public sealed class ActivityFeed(TelegramClient telegram, string chatId)
         }
         StartPump();
     }
-
+    /// <summary>
+    /// Performs the ClearLiveOutput operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public void ClearLiveOutput()
     {
         lock (_lock)
@@ -50,7 +61,10 @@ public sealed class ActivityFeed(TelegramClient telegram, string chatId)
             _dirty = true;
         }
     }
-
+    /// <summary>
+    /// Performs the FinishAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public async Task FinishAsync()
     {
         lock (_lock) _finished = true;

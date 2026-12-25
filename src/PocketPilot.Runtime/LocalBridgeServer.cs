@@ -9,7 +9,9 @@ using PocketPilot.Core;
 
 namespace PocketPilot.Runtime;
 
-/// <summary>Request body sent by the Claude permission hook shim.</summary>
+/// <summary>
+/// Request body sent by the Claude permission hook shim.
+/// </summary>
 public sealed class ApprovalPayload
 {
     [JsonPropertyName("source")] public string Source { get; set; } = "claude";
@@ -20,9 +22,15 @@ public sealed class ApprovalPayload
     [JsonPropertyName("session_label")] public string? SessionLabel { get; set; }
 }
 
-/// <summary>Loopback HTTP bridge (127.0.0.1) for Claude permission hooks and PC handoffs.</summary>
+/// <summary>
+/// Loopback HTTP bridge (127.0.0.1) for Claude permission hooks and PC handoffs.
+/// </summary>
 public static class LocalBridgeServer
 {
+    /// <summary>
+    /// Performs the StartAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public static async Task<WebApplication> StartAsync(
         PocketPilotRuntime runtime,
         CancellationToken ct)

@@ -7,12 +7,18 @@ using PocketPilot.Runtime.Persistence;
 using Xunit;
 
 namespace PocketPilot.Runtime.Tests;
-
+/// <summary>
+/// Represents the ApprovalAndRuntimeTests type in PocketPilot.
+/// It groups related behavior and data used by the application.
+/// </summary>
 public sealed class ApprovalAndRuntimeTests : IDisposable
 {
     private readonly string _tempDir = Path.Combine(Path.GetTempPath(), "pp-rt-test-" + Guid.NewGuid().ToString("N"));
     private readonly string _projectDir;
-
+    /// <summary>
+    /// Provides the documented public member of this PocketPilot type.
+    /// Callers use it as part of the application API.
+    /// </summary>
     public ApprovalAndRuntimeTests()
     {
         Directory.CreateDirectory(_tempDir);
@@ -22,8 +28,15 @@ public sealed class ApprovalAndRuntimeTests : IDisposable
 
     private sealed class FakeAgentProvider : IAgentProvider
     {
+        /// <summary>
+        /// Gets, sets, or exposes the Name member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public string Name => "claude";
-
+        /// <summary>
+        /// Performs the RunTurnAsync operation.
+        /// It exposes this behavior to callers of the containing type.
+        /// </summary>
         public async Task RunTurnAsync(ProviderTurnContext context, ITurnEventSink sink, CancellationToken ct)
         {
             context.OnEngineSessionId("fake-engine-session-1");
@@ -33,19 +46,34 @@ public sealed class ApprovalAndRuntimeTests : IDisposable
             sink.Publish(new TextDeltaEvent(context.Session.Id, context.TurnId, "Hello ", DateTimeOffset.UtcNow));
             sink.Publish(new TextDeltaEvent(context.Session.Id, context.TurnId, "world!", DateTimeOffset.UtcNow));
         }
-
+        /// <summary>
+        /// Performs the InterruptAsync operation.
+        /// It exposes this behavior to callers of the containing type.
+        /// </summary>
         public Task InterruptAsync(SessionDto session, string? providerTurnId, CancellationToken ct = default)
             => Task.CompletedTask;
-
+        /// <summary>
+        /// Gets, sets, or exposes the ct member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public Task<IReadOnlyList<SavedSessionInfoDto>> ListSavedSessionsAsync(int limit = 10, CancellationToken ct = default)
             => Task.FromResult<IReadOnlyList<SavedSessionInfoDto>>([]);
-
+        /// <summary>
+        /// Performs the FindSavedSessionAsync operation.
+        /// It exposes this behavior to callers of the containing type.
+        /// </summary>
         public Task<SavedSessionInfoDto?> FindSavedSessionAsync(string engineSessionId, CancellationToken ct = default)
             => Task.FromResult<SavedSessionInfoDto?>(null);
-
+        /// <summary>
+        /// Performs the DisposeAsync operation.
+        /// It exposes this behavior to callers of the containing type.
+        /// </summary>
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
-
+    /// <summary>
+    /// Performs the ApprovalManager_AllowsOnlySingleResolutionAcrossConcurrentClients operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     [Fact]
     public async Task ApprovalManager_AllowsOnlySingleResolutionAcrossConcurrentClients()
     {
@@ -101,7 +129,10 @@ public sealed class ApprovalAndRuntimeTests : IDisposable
             Assert.Single(observed.OfType<ApprovalResolvedEvent>());
         }
     }
-
+    /// <summary>
+    /// Performs the PocketPilotRuntime_RunsTurnAndStreamsStructuredEventsToMultipleSubscribers operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     [Fact]
     public async Task PocketPilotRuntime_RunsTurnAndStreamsStructuredEventsToMultipleSubscribers()
     {
@@ -162,7 +193,10 @@ public sealed class ApprovalAndRuntimeTests : IDisposable
         Assert.Equal("fake-engine-session-1", updated.EngineSessionId);
         Assert.Equal(SessionStatus.Idle, updated.Status);
     }
-
+    /// <summary>
+    /// Performs the RuntimeEvents_SerializeUsageFieldsAndPolymorphicDiscriminator operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     [Fact]
     public void RuntimeEvents_SerializeUsageFieldsAndPolymorphicDiscriminator()
     {
@@ -182,8 +216,20 @@ public sealed class ApprovalAndRuntimeTests : IDisposable
 
     private sealed class UsageAgentProvider : IAgentProvider
     {
+        /// <summary>
+        /// Gets, sets, or exposes the Name member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public string Name => "claude";
+        /// <summary>
+        /// Gets, sets, or exposes the init member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public bool FailAfterUsage { get; init; }
+        /// <summary>
+        /// Performs the RunTurnAsync operation.
+        /// It exposes this behavior to callers of the containing type.
+        /// </summary>
         public async Task RunTurnAsync(ProviderTurnContext context, ITurnEventSink sink, CancellationToken ct)
         {
             sink.Publish(new TurnUsageEvent(context.Session.Id, context.TurnId,
@@ -194,14 +240,33 @@ public sealed class ApprovalAndRuntimeTests : IDisposable
             if (FailAfterUsage) throw new InvalidOperationException("provider exploded");
             sink.Publish(new TextDeltaEvent(context.Session.Id, context.TurnId, "ok", DateTimeOffset.UtcNow));
         }
+        /// <summary>
+        /// Performs the InterruptAsync operation.
+        /// It exposes this behavior to callers of the containing type.
+        /// </summary>
         public Task InterruptAsync(SessionDto session, string? providerTurnId, CancellationToken ct = default) => Task.CompletedTask;
+        /// <summary>
+        /// Gets, sets, or exposes the ct member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public Task<IReadOnlyList<SavedSessionInfoDto>> ListSavedSessionsAsync(int limit = 10, CancellationToken ct = default)
             => Task.FromResult<IReadOnlyList<SavedSessionInfoDto>>([]);
+        /// <summary>
+        /// Performs the FindSavedSessionAsync operation.
+        /// It exposes this behavior to callers of the containing type.
+        /// </summary>
         public Task<SavedSessionInfoDto?> FindSavedSessionAsync(string engineSessionId, CancellationToken ct = default)
             => Task.FromResult<SavedSessionInfoDto?>(null);
+        /// <summary>
+        /// Performs the DisposeAsync operation.
+        /// It exposes this behavior to callers of the containing type.
+        /// </summary>
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
-
+    /// <summary>
+    /// Performs the Runtime_PersistsLatestUsageAndIncludesItOnCompletedEvent operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     [Fact]
     public async Task Runtime_PersistsLatestUsageAndIncludesItOnCompletedEvent()
     {
@@ -238,7 +303,10 @@ public sealed class ApprovalAndRuntimeTests : IDisposable
         WorkspaceUsageDto? wsUsage = await runtime.GetWorkspaceUsageAsync(ws.Id);
         Assert.Equal(1, wsUsage!.Totals.TurnCount);
     }
-
+    /// <summary>
+    /// Performs the Runtime_PersistsUsageForFailedTurnAndCarriesItOnFailedEvent operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     [Fact]
     public async Task Runtime_PersistsUsageForFailedTurnAndCarriesItOnFailedEvent()
     {
@@ -268,7 +336,10 @@ public sealed class ApprovalAndRuntimeTests : IDisposable
         TurnDto stored = Assert.Single(await runtime.ListTurnsAsync(session.Id));
         Assert.Equal(20, stored.Usage!.InputTokens);
     }
-
+    /// <summary>
+    /// Performs the Dispose operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public void Dispose()
     {
         try { Directory.Delete(_tempDir, recursive: true); } catch { }

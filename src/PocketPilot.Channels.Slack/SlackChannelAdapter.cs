@@ -18,7 +18,15 @@ public sealed class SlackChannelAdapter : IChannelAdapter
 
     private sealed class ApprovalMessageRecord
     {
+        /// <summary>
+        /// Gets, sets, or exposes the init member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public required string BaseText { get; init; }
+        /// <summary>
+        /// Gets, sets, or exposes the set member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public string? Ts { get; set; }
     }
 
@@ -30,16 +38,25 @@ public sealed class SlackChannelAdapter : IChannelAdapter
     private CancellationTokenSource? _cts;
     private Task? _socketTask;
     private Task? _eventTask;
-
+    /// <summary>
+    /// Gets, sets, or exposes the ChannelType member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public string Name => ChannelType;
-
+    /// <summary>
+    /// Provides the documented public member of this PocketPilot type.
+    /// Callers use it as part of the application API.
+    /// </summary>
     public SlackChannelAdapter(PocketPilotRuntime runtime, SlackConfig config)
     {
         _runtime = runtime;
         _config = config;
         _slack = new SlackWebClient(config.BotToken, config.AppToken, config.ApiBase);
     }
-
+    /// <summary>
+    /// Performs the StartAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public Task StartAsync(CancellationToken ct)
     {
         _cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -49,7 +66,10 @@ public sealed class SlackChannelAdapter : IChannelAdapter
         Log.Info($"Slack Socket Mode adapter started (channel {_config.AllowedChannelId}).");
         return Task.CompletedTask;
     }
-
+    /// <summary>
+    /// Performs the StopAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public async Task StopAsync(CancellationToken ct)
     {
         if (_cts is null) return;
@@ -65,7 +85,10 @@ public sealed class SlackChannelAdapter : IChannelAdapter
         _cts.Dispose();
         _cts = null;
     }
-
+    /// <summary>
+    /// Performs the DisposeAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public async ValueTask DisposeAsync()
     {
         await StopAsync(CancellationToken.None);

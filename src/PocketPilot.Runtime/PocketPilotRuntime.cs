@@ -17,22 +17,62 @@ namespace PocketPilot.Runtime;
 /// </summary>
 public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
 {
+    /// <summary>
+    /// Gets, sets, or exposes the RuntimeVersion member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public const string RuntimeVersion = "0.2.0";
 
     private sealed class LiveTurn
     {
+        /// <summary>
+        /// Gets, sets, or exposes the set member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public required SessionDto Session { get; set; }
+        /// <summary>
+        /// Gets, sets, or exposes the init member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public required string TurnId { get; init; }
+        /// <summary>
+        /// Gets, sets, or exposes the init member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public required CancellationTokenSource Cts { get; init; }
+        /// <summary>
+        /// Gets, sets, or exposes the set member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public string? ProviderTurnId { get; set; }
+        /// <summary>
+        /// Gets, sets, or exposes the set member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public bool StopRequested { get; set; }
+        /// <summary>
+        /// Gets, sets, or exposes the get member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public StringBuilder AssistantText { get; } = new();
+        /// <summary>
+        /// Gets, sets, or exposes the set member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public TurnUsageDto? Usage { get; set; }
+        /// <summary>
+        /// Gets, sets, or exposes the get member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public TaskCompletionSource Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
     private sealed class TurnEventCollector(RuntimeEventBus bus, LiveTurn liveTurn) : ITurnEventSink
     {
+        /// <summary>
+        /// Performs the Publish operation.
+        /// It exposes this behavior to callers of the containing type.
+        /// </summary>
         public void Publish(RuntimeEvent runtimeEvent)
         {
             if (runtimeEvent is TextDeltaEvent delta)
@@ -69,14 +109,40 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, CancellationTokenSource> _workflowCancellations = new();
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _workflowSessions = new();
     private readonly DateTimeOffset _startedAt = DateTimeOffset.UtcNow;
-
+    /// <summary>
+    /// Gets, sets, or exposes the _config member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public AppConfig Config => _config;
+    /// <summary>
+    /// Gets, sets, or exposes the _store member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public SqliteSessionStore Store => _store;
+    /// <summary>
+    /// Gets, sets, or exposes the _workspaces member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public IWorkspaceService Workspaces => _workspaces;
+    /// <summary>
+    /// Gets, sets, or exposes the _eventBus member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public RuntimeEventBus EventBus => _eventBus;
+    /// <summary>
+    /// Gets, sets, or exposes the _approvals member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public IApprovalService Approvals => _approvals;
+    /// <summary>
+    /// Gets, sets, or exposes the _notifications member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public NotificationRouter Notifications => _notifications;
-
+    /// <summary>
+    /// Provides the documented public member of this PocketPilot type.
+    /// Callers use it as part of the application API.
+    /// </summary>
     public PocketPilotRuntime(
         AppConfig config,
         SqliteSessionStore store,
@@ -130,7 +196,10 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
             _workflowTasks[recovered.Id] = Task.Run(() => ExecuteWorkflowAsync(workflow, recovered, recoveredCts.Token));
         }
     }
-
+    /// <summary>
+    /// Performs the RegisterChannelName operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public void RegisterChannelName(string name)
     {
         lock (_channelNames)
@@ -139,7 +208,10 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
                 _channelNames.Add(name);
         }
     }
-
+    /// <summary>
+    /// Performs the GetStatusAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public Task<RuntimeStatusDto> GetStatusAsync(CancellationToken ct = default)
     {
         int activeCount;
@@ -161,52 +233,131 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
             _notifications.GetState().Enabled);
         return Task.FromResult(status);
     }
-
+    /// <summary>
+    /// Performs the GetAwayModeAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public Task<AwayModeStateDto> GetAwayModeAsync(CancellationToken ct = default)
         => Task.FromResult(_notifications.GetState());
-
+    /// <summary>
+    /// Performs the SetAwayModeAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public Task<AwayModeStateDto> SetAwayModeAsync(bool enabled, CancellationToken ct = default)
         => Task.FromResult(_notifications.SetAwayMode(enabled));
-
+    /// <summary>
+    /// Performs the GetAwaySummaryAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public Task<AwaySummaryDto> GetAwaySummaryAsync(bool clear = false, CancellationToken ct = default)
         => Task.FromResult(_notifications.GetAwaySummary(clear));
-
+    /// <summary>
+    /// Performs the StartCrossAgentReviewAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public Task<CrossAgentReviewResultDto> StartCrossAgentReviewAsync(CrossAgentReviewRequest request, CancellationToken ct = default)
         => _coordinator.StartCrossAgentReviewAsync(request, ct);
-
+    /// <summary>
+    /// Performs the StartAgentTeamAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public Task<AgentTeamRunDto> StartAgentTeamAsync(StartAgentTeamRequest request, CancellationToken ct = default)
         => _coordinator.StartAgentTeamAsync(request, ct);
-
+    /// <summary>
+    /// Performs the GetRegisteredProviders operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public IReadOnlyList<string> GetRegisteredProviders()
         => _providers.Keys.OrderBy(k => k, StringComparer.OrdinalIgnoreCase).ToList();
-
+    /// <summary>
+    /// Performs the GetVillageAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public Task<VillageStateDto> GetVillageAsync(string workspacePath, CancellationToken ct = default)
         => Task.FromResult(_village.GetVillage(workspacePath));
-
+    /// <summary>
+    /// Performs the UpsertVillageDistrictAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public Task<VillageDistrictDto> UpsertVillageDistrictAsync(UpsertVillageDistrictRequest request, CancellationToken ct = default)
         => Task.FromResult(_village.UpsertDistrict(request));
-
+    /// <summary>
+    /// Performs the DeleteVillageDistrictAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public Task<bool> DeleteVillageDistrictAsync(string districtId, CancellationToken ct = default)
         => Task.FromResult(_village.DeleteDistrict(districtId));
-
+    /// <summary>
+    /// Performs the RouteVillageTaskAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public Task<VillageRouteResultDto> RouteVillageTaskAsync(string workspacePath, string prompt, CancellationToken ct = default)
         => Task.FromResult(_village.RouteTask(workspacePath, prompt));
-
+    /// <summary>
+    /// Performs the DispatchVillageTaskAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public Task<VillageDispatchResultDto> DispatchVillageTaskAsync(VillageDispatchRequest request, CancellationToken ct = default)
         => _village.DispatchAsync(request, ct);
-
+    /// <summary>
+    /// Performs the ListAgentPlugins operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public IReadOnlyList<AgentPluginManifestDto> ListAgentPlugins() => _extensions.ListPlugins();
+    /// <summary>
+    /// Gets, sets, or exposes the ct member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public Task<IReadOnlyList<AgentPluginCatalogEntryDto>> GetAgentPluginCatalogAsync(string url, CancellationToken ct = default) => _extensions.GetPluginCatalogAsync(url, ct);
+    /// <summary>
+    /// Performs the InstallAgentPluginAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public Task<AgentPluginManifestDto> InstallAgentPluginAsync(InstallAgentPluginRequest request, CancellationToken ct = default) => _extensions.InstallPluginAsync(request, ct);
+    /// <summary>
+    /// Performs the SetAgentPluginEnabledAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public Task<AgentPluginManifestDto> SetAgentPluginEnabledAsync(string id, bool enabled, CancellationToken ct = default) => Task.FromResult(_extensions.SetPluginEnabled(id, enabled));
+    /// <summary>
+    /// Performs the UninstallAgentPluginAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public Task<bool> UninstallAgentPluginAsync(string id, CancellationToken ct = default) => Task.FromResult(_extensions.UninstallPlugin(id));
+    /// <summary>
+    /// Performs the ListAgentSkills operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public IReadOnlyList<AgentSkillDto> ListAgentSkills(string? workspacePath = null) => _extensions.ListSkills(workspacePath);
+    /// <summary>
+    /// Performs the SaveAgentSkill operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public IReadOnlyList<AgentSkillDto> SaveAgentSkill(SaveAgentSkillRequest request) => _extensions.SaveSkill(request);
+    /// <summary>
+    /// Performs the ListWorkflows operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public IReadOnlyList<WorkflowDefinitionDto> ListWorkflows(string? workspacePath = null) => _extensions.ListWorkflows(workspacePath);
+    /// <summary>
+    /// Provides the documented public member of this PocketPilot type.
+    /// Callers use it as part of the application API.
+    /// </summary>
     public WorkflowDefinitionDto SaveWorkflow(SaveWorkflowRequest request) => _extensions.SaveWorkflow(request);
+    /// <summary>
+    /// Performs the DeleteWorkflow operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public bool DeleteWorkflow(string id) => _extensions.DeleteWorkflow(id);
+    /// <summary>
+    /// Performs the ListWorkflowRuns operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public IReadOnlyList<WorkflowRunDto> ListWorkflowRuns(string? workflowId = null) => _extensions.ListWorkflowRuns(workflowId);
-
+    /// <summary>
+    /// Performs the StartWorkflowAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public Task<WorkflowRunDto> StartWorkflowAsync(string workflowId, CancellationToken ct = default)
     {
         WorkflowDefinitionDto workflow = _extensions.ListWorkflows().FirstOrDefault(item => item.Id == workflowId)
@@ -221,7 +372,10 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
         _workflowTasks[run.Id] = Task.Run(() => ExecuteWorkflowAsync(workflow, run, cts.Token), CancellationToken.None);
         return Task.FromResult(run);
     }
-
+    /// <summary>
+    /// Performs the ResumeWorkflowAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public Task<WorkflowRunDto> ResumeWorkflowAsync(string runId, CancellationToken ct = default)
     {
         WorkflowRunDto run = _extensions.ListWorkflowRuns().FirstOrDefault(item => item.Id == runId)
@@ -237,7 +391,10 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
         _workflowTasks[run.Id] = Task.Run(() => ExecuteWorkflowAsync(workflow, run, cts.Token), CancellationToken.None);
         return Task.FromResult(run);
     }
-
+    /// <summary>
+    /// Performs the CancelWorkflowAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public async Task<WorkflowRunDto> CancelWorkflowAsync(string runId, CancellationToken ct = default)
     {
         WorkflowRunDto run = _extensions.ListWorkflowRuns().FirstOrDefault(item => item.Id == runId)
@@ -326,35 +483,59 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
             if (_workflowCancellations.TryRemove(run.Id, out CancellationTokenSource? cts)) cts.Dispose();
         }
     }
-
+    /// <summary>
+    /// Performs the GetCredentialStatusAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public Task<CredentialStoreStatusDto> GetCredentialStatusAsync(CancellationToken ct = default)
         => Task.FromResult(new CredentialStoreStatusDto(_credentials.BackendName, _credentials.ListKeys()));
-
+    /// <summary>
+    /// Performs the SetCredentialAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public Task SetCredentialAsync(string key, string value, CancellationToken ct = default)
     {
         _credentials.Set(key, value);
         return Task.CompletedTask;
     }
-
+    /// <summary>
+    /// Performs the DeleteCredentialAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public Task<bool> DeleteCredentialAsync(string key, CancellationToken ct = default)
         => Task.FromResult(_credentials.Delete(key));
-
+    /// <summary>
+    /// Gets, sets, or exposes the ct member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public Task<IReadOnlyList<WorkspaceDto>> ListWorkspacesAsync(CancellationToken ct = default)
         => _workspaces.ListWorkspacesAsync(ct);
-
+    /// <summary>
+    /// Performs the EnsureWorkspaceAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public async Task<WorkspaceDto> EnsureWorkspaceAsync(string path, CancellationToken ct = default)
     {
         WorkspaceDto ws = await _workspaces.EnsureWorkspaceAsync(path, ct);
         _watcher.Watch(ws.RootPath);
         return ws;
     }
-
+    /// <summary>
+    /// Gets, sets, or exposes the ct member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public Task<IReadOnlyList<SessionDto>> ListSessionsAsync(string? workspaceId = null, CancellationToken ct = default)
         => Task.FromResult(_store.ListSessions(workspaceId));
-
+    /// <summary>
+    /// Performs the GetSessionAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public Task<SessionDto?> GetSessionAsync(string sessionId, CancellationToken ct = default)
         => Task.FromResult(_store.GetSession(sessionId));
-
+    /// <summary>
+    /// Performs the CreateSessionAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public Task<SessionDto> CreateSessionAsync(CreateSessionRequest request, CancellationToken ct = default)
     {
         string provider = request.Provider.Trim().ToLowerInvariant();
@@ -377,7 +558,10 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
         _eventBus.Publish(new SessionUpdatedEvent(session, DateTimeOffset.UtcNow));
         return Task.FromResult(session);
     }
-
+    /// <summary>
+    /// Performs the AttachSessionAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public async Task<SessionDto> AttachSessionAsync(AttachSessionRequest request, CancellationToken ct = default)
     {
         string engineSessionId = request.EngineSessionId.Trim().TrimStart('#');
@@ -433,7 +617,10 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
 
         return session;
     }
-
+    /// <summary>
+    /// Provides the documented public member of this PocketPilot type.
+    /// Callers use it as part of the application API.
+    /// </summary>
     public async Task<IReadOnlyList<SavedSessionInfoDto>> ListSavedSessionsAsync(
         string? provider = null,
         int limit = 10,
@@ -459,7 +646,10 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
 
         return results;
     }
-
+    /// <summary>
+    /// Performs the DeleteSessionAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public async Task<bool> DeleteSessionAsync(string sessionId, CancellationToken ct = default)
     {
         SessionDto? session = _store.GetSession(sessionId);
@@ -467,7 +657,10 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
         await StopTurnAsync(session.Id, ct);
         return _store.DeleteSession(session.Id);
     }
-
+    /// <summary>
+    /// Performs the UpdateSessionAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public Task<SessionDto> UpdateSessionAsync(string sessionId, string? title, string? provider, CancellationToken ct = default)
     {
         SessionDto current = _store.GetSession(sessionId)
@@ -487,7 +680,10 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
         _eventBus.Publish(new SessionUpdatedEvent(updated, DateTimeOffset.UtcNow));
         return Task.FromResult(updated);
     }
-
+    /// <summary>
+    /// Performs the StartTurnAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public Task<TurnDto> StartTurnAsync(StartTurnRequest request, CancellationToken ct = default)
     {
         SessionDto session = _store.GetSession(request.SessionId)
@@ -553,18 +749,27 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
         }
         return transcript.ToString();
     }
-
+    /// <summary>
+    /// Gets, sets, or exposes the ct member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public Task<IReadOnlyList<TurnDto>> ListTurnsAsync(string sessionId, int limit = 50, CancellationToken ct = default)
     {
         SessionDto? session = _store.GetSession(sessionId);
         return Task.FromResult<IReadOnlyList<TurnDto>>(session is null ? [] : _store.ListTurns(session.Id, limit));
     }
-
+    /// <summary>
+    /// Gets, sets, or exposes the ct member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public Task<IReadOnlyList<ProviderModelDto>> ListProviderModelsAsync(string provider, CancellationToken ct = default)
         => _providers.GetValueOrDefault(provider) is IAgentModelCatalog catalog
             ? catalog.ListModelsAsync(ct)
             : Task.FromResult<IReadOnlyList<ProviderModelDto>>([]);
-
+    /// <summary>
+    /// Gets, sets, or exposes the ct member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public async Task<IReadOnlyList<ProviderLimitsDto>> GetProviderUsageLimitsAsync(CancellationToken ct = default)
     {
         List<ProviderLimitsDto> results = [];
@@ -605,31 +810,52 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
     private static bool IsValidModelOption(string? value)
         => value is null || (value.Length is > 0 and <= 512 && value[0] != '-' &&
             !value.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)));
-
+    /// <summary>
+    /// Performs the GetSessionUsageAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public Task<SessionUsageDto?> GetSessionUsageAsync(string sessionId, CancellationToken ct = default)
         => Task.FromResult(_store.GetSessionUsage(sessionId));
-
+    /// <summary>
+    /// Performs the GetWorkspaceUsageAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public Task<WorkspaceUsageDto?> GetWorkspaceUsageAsync(string workspaceId, int days = 14, CancellationToken ct = default)
         => Task.FromResult(_store.GetWorkspaceUsage(workspaceId, days));
-
+    /// <summary>
+    /// Gets, sets, or exposes the ct member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public Task<IReadOnlyList<FileEntryDto>> ListFilesAsync(string cwd, string? relativePath = null, CancellationToken ct = default)
         => Task.FromResult(_fileGit.ListDirectory(cwd, relativePath));
-
+    /// <summary>
+    /// Performs the ReadFileAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public Task<FileContentDto> ReadFileAsync(string cwd, string relativePath, CancellationToken ct = default)
         => Task.FromResult(_fileGit.ReadFile(cwd, relativePath));
-
+    /// <summary>
+    /// Performs the WriteFileAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public Task WriteFileAsync(string cwd, string relativePath, string content, CancellationToken ct = default)
     {
         _fileGit.WriteFile(cwd, relativePath, content);
         return Task.CompletedTask;
     }
-
+    /// <summary>
+    /// Performs the GetGitStatusAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public Task<GitStatusDto> GetGitStatusAsync(string cwd, CancellationToken ct = default)
     {
         _watcher.Watch(cwd);
         return _fileGit.GetGitStatusAsync(cwd, ct);
     }
-
+    /// <summary>
+    /// Performs the GetGitFileDiffAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public Task<GitFileDiffDto> GetGitFileDiffAsync(
         string cwd,
         string relativePath,
@@ -640,27 +866,42 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
         _watcher.Watch(cwd);
         return _fileGit.GetGitFileDiffAsync(cwd, relativePath, baseRef, targetRef, ct);
     }
-
+    /// <summary>
+    /// Gets, sets, or exposes the ct member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public Task<IReadOnlyList<GitCommitSummaryDto>> ListGitCommitsAsync(string cwd, int limit = 25, CancellationToken ct = default)
         => _fileGit.ListRecentCommitsAsync(cwd, limit, ct);
-
+    /// <summary>
+    /// Performs the GetGitCommitChangesAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public Task<GitStatusDto> GetGitCommitChangesAsync(string cwd, string commitSha, CancellationToken ct = default)
         => _fileGit.GetGitCommitChangesAsync(cwd, commitSha, ct);
-
+    /// <summary>
+    /// Performs the StageGitFilesAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public async Task<GitStatusDto> StageGitFilesAsync(string cwd, IReadOnlyList<string>? paths = null, CancellationToken ct = default)
     {
         GitStatusDto status = await _fileGit.StageFilesAsync(cwd, paths, ct);
         _eventBus.Publish(new GitStatusChangedEvent(_config.ResolveProjectPath(cwd), status, DateTimeOffset.UtcNow));
         return status;
     }
-
+    /// <summary>
+    /// Performs the UnstageGitFilesAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public async Task<GitStatusDto> UnstageGitFilesAsync(string cwd, IReadOnlyList<string>? paths = null, CancellationToken ct = default)
     {
         GitStatusDto status = await _fileGit.UnstageFilesAsync(cwd, paths, ct);
         _eventBus.Publish(new GitStatusChangedEvent(_config.ResolveProjectPath(cwd), status, DateTimeOffset.UtcNow));
         return status;
     }
-
+    /// <summary>
+    /// Performs the CommitGitAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public async Task<GitCommitResultDto> CommitGitAsync(string cwd, string message, bool stageAll = false, CancellationToken ct = default)
     {
         GitCommitResultDto result = await _fileGit.CommitAsync(cwd, message, stageAll, ct);
@@ -671,25 +912,46 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
         }
         return result;
     }
-
+    /// <summary>
+    /// Performs the PushGitAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public Task<GitPushResultDto> PushGitAsync(string cwd, bool setUpstream = true, CancellationToken ct = default)
         => _fileGit.PushAsync(cwd, setUpstream, ct);
-
+    /// <summary>
+    /// Performs the CreatePullRequestAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public Task<PullRequestInfoDto> CreatePullRequestAsync(CreatePrRequest request, CancellationToken ct = default)
         => _fileGit.CreatePullRequestAsync(request, ct);
-
+    /// <summary>
+    /// Performs the GetPullRequestStatusAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public Task<PullRequestInfoDto> GetPullRequestStatusAsync(string cwd, CancellationToken ct = default)
         => _fileGit.GetPullRequestStatusAsync(cwd, ct);
-
+    /// <summary>
+    /// Gets, sets, or exposes the ct member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public Task<IReadOnlyList<GitWorktreeDto>> ListWorktreesAsync(string repoPath, CancellationToken ct = default)
         => _fileGit.ListWorktreesAsync(repoPath, ct);
-
+    /// <summary>
+    /// Performs the CreateWorktreeAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public Task<GitWorktreeDto> CreateWorktreeAsync(CreateWorktreeRequest request, CancellationToken ct = default)
         => _fileGit.CreateWorktreeAsync(request.RepoPath, request.BranchName, request.BaseRef, ct);
-
+    /// <summary>
+    /// Performs the RemoveWorktreeAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public Task RemoveWorktreeAsync(string repoPath, string worktreePath, bool force = false, CancellationToken ct = default)
         => _fileGit.RemoveWorktreeAsync(repoPath, worktreePath, force, ct);
-
+    /// <summary>
+    /// Performs the StopTurnAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public async Task StopTurnAsync(string sessionId, CancellationToken ct = default)
     {
         SessionDto? session = _store.GetSession(sessionId);
@@ -728,14 +990,19 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
             // Best-effort wait
         }
     }
-
+    /// <summary>
+    /// Performs the IsSessionBusy operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public bool IsSessionBusy(string sessionId)
     {
         lock (_turnsLock)
             return _activeTurns.ContainsKey(sessionId);
     }
 
-    /// <summary>Correlates an external approval request (e.g. Claude hook) to an active session and turn.</summary>
+    /// <summary>
+    /// Correlates an external approval request (e.g. Claude hook) to an active session and turn.
+    /// </summary>
     public (string? SessionId, string? TurnId, string? SessionLabel) CorrelateApproval(string? engineSessionId, string cwd)
     {
         lock (_turnsLock)
@@ -768,7 +1035,10 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
 
         return (null, null, null);
     }
-
+    /// <summary>
+    /// Performs the SetSessionPermissionModeAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public Task<SessionDto> SetSessionPermissionModeAsync(
         string sessionId,
         PermissionMode mode,
@@ -779,7 +1049,10 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
         _eventBus.Publish(new SessionUpdatedEvent(updated, DateTimeOffset.UtcNow));
         return Task.FromResult(updated);
     }
-
+    /// <summary>
+    /// Performs the ForkSessionAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public Task<SessionDto> ForkSessionAsync(
         string sessionId,
         string? title = null,
@@ -800,7 +1073,10 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
         _eventBus.Publish(new SessionUpdatedEvent(forked, DateTimeOffset.UtcNow));
         return Task.FromResult(forked);
     }
-
+    /// <summary>
+    /// Performs the ClearSessionContextAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public Task<SessionDto> ClearSessionContextAsync(
         string sessionId,
         CancellationToken ct = default)
@@ -811,7 +1087,10 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
         _eventBus.Publish(new SessionUpdatedEvent(updated, DateTimeOffset.UtcNow));
         return Task.FromResult(updated);
     }
-
+    /// <summary>
+    /// Performs the EnqueueTurnAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public async Task<QueuedTurnDto?> EnqueueTurnAsync(
         string sessionId,
         string prompt,
@@ -862,7 +1141,10 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
         _eventBus.Publish(new TurnQueueUpdatedEvent(session.Id, snapshot, DateTimeOffset.UtcNow));
         return queued;
     }
-
+    /// <summary>
+    /// Gets, sets, or exposes the ct member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public Task<IReadOnlyList<QueuedTurnDto>> ListQueuedTurnsAsync(string sessionId, CancellationToken ct = default)
     {
         SessionDto? session = _store.GetSession(sessionId);
@@ -874,7 +1156,10 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
             return Task.FromResult<IReadOnlyList<QueuedTurnDto>>([]);
         }
     }
-
+    /// <summary>
+    /// Performs the CancelQueuedTurnAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public Task<bool> CancelQueuedTurnAsync(string sessionId, string queuedTurnId, CancellationToken ct = default)
     {
         SessionDto? session = _store.GetSession(sessionId);
@@ -900,17 +1185,26 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
 
         return Task.FromResult(removed);
     }
-
+    /// <summary>
+    /// Gets, sets, or exposes the ct member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public Task<IReadOnlyList<PendingDecisionDto>> ListPendingDecisionsAsync(CancellationToken ct = default)
         => Task.FromResult(_approvals.ListPending());
-
+    /// <summary>
+    /// Performs the ResolveApprovalAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public Task<DecisionResolutionResult> ResolveApprovalAsync(
         string decisionId,
         ApprovalDecision decision,
         string resolvedBy,
         CancellationToken ct = default)
         => Task.FromResult(_approvals.ResolveApproval(decisionId, decision, resolvedBy, alwaysAllowInProject: false));
-
+    /// <summary>
+    /// Performs the ResolveApprovalAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public Task<DecisionResolutionResult> ResolveApprovalAsync(
         string decisionId,
         ApprovalDecision decision,
@@ -918,24 +1212,38 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
         bool alwaysAllowInProject,
         CancellationToken ct = default)
         => Task.FromResult(_approvals.ResolveApproval(decisionId, decision, resolvedBy, alwaysAllowInProject));
-
+    /// <summary>
+    /// Gets, sets, or exposes the ct member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public Task<IReadOnlyList<ApprovalRuleDto>> ListApprovalRulesAsync(string? workspacePath = null, CancellationToken ct = default)
         => Task.FromResult(_approvals.ListApprovalRules(workspacePath));
-
+    /// <summary>
+    /// Performs the DeleteApprovalRuleAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public Task<bool> DeleteApprovalRuleAsync(string ruleId, CancellationToken ct = default)
         => Task.FromResult(_approvals.DeleteApprovalRule(ruleId));
-
+    /// <summary>
+    /// Performs the ResolveQuestionAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public Task<DecisionResolutionResult> ResolveQuestionAsync(
         string decisionId,
         IReadOnlyList<QuestionAnswerDto>? answers,
         string resolvedBy,
         CancellationToken ct = default)
         => Task.FromResult(_approvals.ResolveQuestion(decisionId, answers, resolvedBy));
-
+    /// <summary>
+    /// Gets, sets, or exposes the ct member value.
+    /// Callers use this member to access the containing type state.
+    /// </summary>
     public IAsyncEnumerable<RuntimeEvent> SubscribeEventsAsync(string? sessionId = null, CancellationToken ct = default)
         => _eventBus.SubscribeAsync(sessionId, ct);
 
-    /// <summary>Stops an active session and resumes it in a local PC terminal.</summary>
+    /// <summary>
+    /// Stops an active session and resumes it in a local PC terminal.
+    /// </summary>
     public async Task<(bool Ok, string Message)> MoveSessionToPcAsync(
         string sessionId,
         string? unbindChannelType = null,
@@ -970,7 +1278,9 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
             "To bring it back, use /attach " + engineSessionId);
     }
 
-    /// <summary>Accepts a PC Claude or Codex session handoff and resumes it in the runtime.</summary>
+    /// <summary>
+    /// Accepts a PC Claude or Codex session handoff and resumes it in the runtime.
+    /// </summary>
     public async Task<HandoffResultDto> AcceptPcHandoffAsync(HandoffRequestDto request, CancellationToken ct = default)
     {
         string sessionId = request.SessionId.Trim();
@@ -1164,7 +1474,10 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
             return false;
         }
     }
-
+    /// <summary>
+    /// Performs the DisposeAsync operation.
+    /// It exposes this behavior to callers of the containing type.
+    /// </summary>
     public async ValueTask DisposeAsync()
     {
         _watcher.Dispose();

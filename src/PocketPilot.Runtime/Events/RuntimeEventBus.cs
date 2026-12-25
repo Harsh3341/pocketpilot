@@ -5,23 +5,41 @@ using PocketPilot.Core;
 
 namespace PocketPilot.Runtime.Events;
 
-/// <summary>Fan-out pub/sub bus for runtime events.</summary>
+/// <summary>
+/// Fan-out pub/sub bus for runtime events.
+/// </summary>
 public sealed class RuntimeEventBus : ITurnEventSink
 {
     private sealed class Subscription
     {
+        /// <summary>
+        /// Gets, sets, or exposes the init member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public required Guid Id { get; init; }
+        /// <summary>
+        /// Gets, sets, or exposes the init member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public required string? SessionFilter { get; init; }
+        /// <summary>
+        /// Gets, sets, or exposes the init member value.
+        /// Callers use this member to access the containing type state.
+        /// </summary>
         public required Channel<RuntimeEvent> Channel { get; init; }
     }
 
     private readonly object _lock = new();
     private readonly Dictionary<Guid, Subscription> _subscribers = new();
 
-    /// <summary>Synchronous observer hook fired whenever an event is published.</summary>
+    /// <summary>
+    /// Synchronous observer hook fired whenever an event is published.
+    /// </summary>
     public event Action<RuntimeEvent>? Published;
 
-    /// <summary>Publishes an event to all matching subscribers without blocking.</summary>
+    /// <summary>
+    /// Publishes an event to all matching subscribers without blocking.
+    /// </summary>
     public void Publish(RuntimeEvent runtimeEvent)
     {
         Published?.Invoke(runtimeEvent);
@@ -45,7 +63,9 @@ public sealed class RuntimeEventBus : ITurnEventSink
         }
     }
 
-    /// <summary>Subscribes to runtime events until cancellation.</summary>
+    /// <summary>
+    /// Subscribes to runtime events until cancellation.
+    /// </summary>
     public async IAsyncEnumerable<RuntimeEvent> SubscribeAsync(
         string? sessionId = null,
         [EnumeratorCancellation] CancellationToken ct = default)
@@ -78,7 +98,9 @@ public sealed class RuntimeEventBus : ITurnEventSink
         }
     }
 
-    /// <summary>Completes all active subscriptions during shutdown.</summary>
+    /// <summary>
+    /// Completes all active subscriptions during shutdown.
+    /// </summary>
     public void CompleteAll()
     {
         List<Subscription> all;
