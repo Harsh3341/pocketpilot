@@ -217,6 +217,9 @@ public static class IpcJson
     /// Callers use this member to access the containing type state.
     /// </summary>
     public const string WorktreesRemove = "worktrees.remove";
+    public const string CheckpointsCreate = "checkpoints.create";
+    public const string CheckpointsList = "checkpoints.list";
+    public const string CheckpointsRestore = "checkpoints.restore";
     /// <summary>
     /// Gets, sets, or exposes the DecisionsList member value.
     /// Callers use this member to access the containing type state.

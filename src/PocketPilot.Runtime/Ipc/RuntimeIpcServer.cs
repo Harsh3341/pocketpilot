@@ -474,6 +474,24 @@ public sealed class RuntimeIpcServer(PocketPilotRuntime runtime, string endpoint
                 return new { ok = true };
             }
 
+            case IpcJson.CheckpointsCreate:
+            {
+                CreateWorkspaceCheckpointRequest req = p.Deserialize<CreateWorkspaceCheckpointRequest>(IpcJson.Options)
+                    ?? throw new InvalidOperationException("Invalid checkpoint request.");
+                return await runtime.CreateWorkspaceCheckpointAsync(req, ct);
+            }
+
+            case IpcJson.CheckpointsList:
+                return await runtime.ListWorkspaceCheckpointsAsync(RequireString(p, "repoPath"), ct);
+
+            case IpcJson.CheckpointsRestore:
+            {
+                RestoreWorkspaceCheckpointRequest req = p.Deserialize<RestoreWorkspaceCheckpointRequest>(IpcJson.Options)
+                    ?? throw new InvalidOperationException("Invalid checkpoint restore request.");
+                await runtime.RestoreWorkspaceCheckpointFilesAsync(req, ct);
+                return new { ok = true };
+            }
+
             case IpcJson.DecisionsList:
                 return await runtime.ListPendingDecisionsAsync(ct);
 

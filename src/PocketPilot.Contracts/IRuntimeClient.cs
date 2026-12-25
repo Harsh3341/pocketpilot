@@ -50,6 +50,9 @@ public interface IRuntimeClient
     Task<IReadOnlyList<GitWorktreeDto>> ListWorktreesAsync(string repoPath, CancellationToken ct = default);
     Task<GitWorktreeDto> CreateWorktreeAsync(CreateWorktreeRequest request, CancellationToken ct = default);
     Task RemoveWorktreeAsync(string repoPath, string worktreePath, bool force = false, CancellationToken ct = default);
+    Task<WorkspaceCheckpointDto> CreateWorkspaceCheckpointAsync(CreateWorkspaceCheckpointRequest request, CancellationToken ct = default);
+    Task<IReadOnlyList<WorkspaceCheckpointDto>> ListWorkspaceCheckpointsAsync(string repoPath, CancellationToken ct = default);
+    Task RestoreWorkspaceCheckpointFilesAsync(RestoreWorkspaceCheckpointRequest request, CancellationToken ct = default);
 
     Task<IReadOnlyList<PendingDecisionDto>> ListPendingDecisionsAsync(CancellationToken ct = default);
     Task<DecisionResolutionResult> ResolveApprovalAsync(string decisionId, ApprovalDecision decision, string resolvedBy, CancellationToken ct = default);

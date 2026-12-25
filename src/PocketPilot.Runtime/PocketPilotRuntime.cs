@@ -92,6 +92,7 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
     private readonly SqliteSessionStore _store;
     private readonly WorkspaceService _workspaces;
     private readonly WorkspaceFileGitService _fileGit;
+    private readonly WorkspaceCheckpointService _checkpoints;
     private readonly WorkspaceWatcher _watcher;
     private readonly RuntimeEventBus _eventBus;
     private readonly ApprovalManager _approvals;
@@ -157,6 +158,7 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
         _approvals = approvals;
         _workspaces = new WorkspaceService(config, store);
         _fileGit = new WorkspaceFileGitService(config);
+        _checkpoints = new WorkspaceCheckpointService(config, store);
         _watcher = new WorkspaceWatcher(_fileGit, eventBus);
         _notifications = new NotificationRouter(
             eventBus,
@@ -953,6 +955,12 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
     /// </summary>
     public Task RemoveWorktreeAsync(string repoPath, string worktreePath, bool force = false, CancellationToken ct = default)
         => _fileGit.RemoveWorktreeAsync(repoPath, worktreePath, force, ct);
+    public Task<WorkspaceCheckpointDto> CreateWorkspaceCheckpointAsync(CreateWorkspaceCheckpointRequest request, CancellationToken ct = default)
+        => _checkpoints.CreateAsync(request.RepoPath, request.Label, ct);
+    public Task<IReadOnlyList<WorkspaceCheckpointDto>> ListWorkspaceCheckpointsAsync(string repoPath, CancellationToken ct = default)
+        => _checkpoints.ListAsync(repoPath, ct);
+    public Task RestoreWorkspaceCheckpointFilesAsync(RestoreWorkspaceCheckpointRequest request, CancellationToken ct = default)
+        => _checkpoints.RestoreFilesAsync(request.RepoPath, request.CheckpointId, request.Files, ct);
     /// <summary>
     /// Performs the StopTurnAsync operation.
     /// It exposes this behavior to callers of the containing type.

@@ -307,6 +307,12 @@ public sealed class RuntimeIpcClient(string endpoint) : IRuntimeClient, IAsyncDi
     /// </summary>
     public async Task RemoveWorktreeAsync(string repoPath, string worktreePath, bool force = false, CancellationToken ct = default)
         => await CallAsync<JsonElement>(IpcJson.WorktreesRemove, new { repoPath, worktreePath, force }, ct);
+    public Task<WorkspaceCheckpointDto> CreateWorkspaceCheckpointAsync(CreateWorkspaceCheckpointRequest request, CancellationToken ct = default)
+        => CallAsync<WorkspaceCheckpointDto>(IpcJson.CheckpointsCreate, request, ct);
+    public Task<IReadOnlyList<WorkspaceCheckpointDto>> ListWorkspaceCheckpointsAsync(string repoPath, CancellationToken ct = default)
+        => CallAsync<IReadOnlyList<WorkspaceCheckpointDto>>(IpcJson.CheckpointsList, new { repoPath }, ct);
+    public async Task RestoreWorkspaceCheckpointFilesAsync(RestoreWorkspaceCheckpointRequest request, CancellationToken ct = default)
+        => await CallAsync<JsonElement>(IpcJson.CheckpointsRestore, request, ct);
     /// <summary>
     /// Gets, sets, or exposes the ct member value.
     /// Callers use this member to access the containing type state.

@@ -120,6 +120,17 @@ public sealed class SqliteSessionStore : IDisposable
                     updated_at TEXT NOT NULL
                 );
 
+                CREATE TABLE IF NOT EXISTS workspace_checkpoints (
+                    id TEXT PRIMARY KEY,
+                    repo_path TEXT NOT NULL,
+                    label TEXT NOT NULL,
+                    branch TEXT NOT NULL,
+                    tree_sha TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_workspace_checkpoints_repo ON workspace_checkpoints(repo_path, created_at DESC);
+
                 CREATE TABLE IF NOT EXISTS decisions (
                     id TEXT PRIMARY KEY,
                     session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
@@ -474,6 +485,55 @@ public sealed class SqliteSessionStore : IDisposable
             cmd.ExecuteNonQuery();
         }
         return new TaskPlanDto(sessionId, items, updatedAt);
+    }
+
+    public void InsertWorkspaceCheckpoint(string id, string repoPath, string label, string branch, string treeSha, DateTimeOffset createdAt)
+    {
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            using SqliteCommand cmd = conn.CreateCommand();
+            cmd.CommandText = "INSERT INTO workspace_checkpoints (id, repo_path, label, branch, tree_sha, created_at) VALUES ($id, $repoPath, $label, $branch, $treeSha, $createdAt);";
+            cmd.Parameters.AddWithValue("$id", id);
+            cmd.Parameters.AddWithValue("$repoPath", repoPath);
+            cmd.Parameters.AddWithValue("$label", label);
+            cmd.Parameters.AddWithValue("$branch", branch);
+            cmd.Parameters.AddWithValue("$treeSha", treeSha);
+            cmd.Parameters.AddWithValue("$createdAt", createdAt.ToString("O"));
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    public IReadOnlyList<(string Id, string RepoPath, string Label, string Branch, string TreeSha, DateTimeOffset CreatedAt)> ListWorkspaceCheckpoints(string repoPath)
+    {
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            using SqliteCommand cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT id, repo_path, label, branch, tree_sha, created_at FROM workspace_checkpoints WHERE repo_path = $repoPath ORDER BY created_at DESC;";
+            cmd.Parameters.AddWithValue("$repoPath", repoPath);
+            using SqliteDataReader reader = cmd.ExecuteReader();
+            List<(string, string, string, string, string, DateTimeOffset)> checkpoints = [];
+            while (reader.Read())
+            {
+                checkpoints.Add((reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetString(3),
+                    reader.GetString(4), DateTimeOffset.Parse(reader.GetString(5))));
+            }
+            return checkpoints;
+        }
+    }
+
+    public (string RepoPath, string TreeSha)? GetWorkspaceCheckpoint(string id)
+    {
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            using SqliteCommand cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT repo_path, tree_sha FROM workspace_checkpoints WHERE id = $id LIMIT 1;";
+            cmd.Parameters.AddWithValue("$id", id);
+            using SqliteDataReader reader = cmd.ExecuteReader();
+            return reader.Read() ? (reader.GetString(0), reader.GetString(1)) : null;
+        }
     }
     /// <summary>
     /// Gets, sets, or exposes the contextHandoff member value.
