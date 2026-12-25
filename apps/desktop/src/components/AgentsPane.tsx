@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Bot, GitBranch, Play, Plus, RefreshCw, ShieldCheck, Trash2, Users } from 'lucide-react';
+import { Archive, Bot, GitBranch, Play, Plus, RefreshCw, RotateCcw, ShieldCheck, Trash2, Users } from 'lucide-react';
 import { useRuntimeStore } from '../store/useRuntimeStore';
-import type { AgentTeamRunDto, CrossAgentReviewResultDto, GitWorktreeDto } from '../types';
+import type { AgentTeamRunDto, CrossAgentReviewResultDto, GitWorktreeDto, WorkspaceCheckpointDto } from '../types';
 
 export function AgentsPane() {
   const { status, workspaces, sessions, activeSessionId, refreshAll, selectSession } = useRuntimeStore();
@@ -27,6 +27,11 @@ export function AgentsPane() {
   const [worktrees, setWorktrees] = useState<GitWorktreeDto[]>([]);
   const [newBranch, setNewBranch] = useState('');
   const [wtBusy, setWtBusy] = useState(false);
+  const [checkpoints, setCheckpoints] = useState<WorkspaceCheckpointDto[]>([]);
+  const [checkpointLabel, setCheckpointLabel] = useState('Before changes');
+  const [checkpointBusy, setCheckpointBusy] = useState(false);
+  const [selectedCheckpointId, setSelectedCheckpointId] = useState('');
+  const [selectedCheckpointFiles, setSelectedCheckpointFiles] = useState<string[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
@@ -48,9 +53,28 @@ export function AgentsPane() {
     }
   };
 
+  const loadCheckpoints = async () => {
+    if (!activeWorkspacePath || !window.pocketpilot) return;
+    try {
+      const list = await window.pocketpilot.call<WorkspaceCheckpointDto[]>('checkpoints.list', {
+        repoPath: activeWorkspacePath,
+      });
+      setCheckpoints(list);
+      if (!list.some((item) => item.id === selectedCheckpointId)) setSelectedCheckpointId(list[0]?.id ?? '');
+    } catch {
+      setCheckpoints([]);
+      setSelectedCheckpointId('');
+    }
+  };
+
   useEffect(() => {
     void loadWorktrees();
+    void loadCheckpoints();
   }, [activeWorkspacePath]);
+
+  useEffect(() => {
+    setSelectedCheckpointFiles([]);
+  }, [selectedCheckpointId, checkpoints]);
 
   const handleLaunchReview = async () => {
     if (!reviewSourceId || !window.pocketpilot) return;
@@ -152,6 +176,49 @@ export function AgentsPane() {
         : message);
     } finally {
       setWtBusy(false);
+    }
+  };
+
+  const handleCreateCheckpoint = async () => {
+    if (!activeWorkspacePath || !checkpointLabel.trim() || !window.pocketpilot) return;
+    setCheckpointBusy(true);
+    setNotice(null);
+    try {
+      const checkpoint = await window.pocketpilot.call<WorkspaceCheckpointDto>('checkpoints.create', {
+        repoPath: activeWorkspacePath,
+        label: checkpointLabel.trim(),
+      });
+      setCheckpoints((current) => [checkpoint, ...current]);
+      setSelectedCheckpointId(checkpoint.id);
+      setNotice(`Checkpoint “${checkpoint.label}” saved with ${checkpoint.files.length} file${checkpoint.files.length === 1 ? '' : 's'}.`);
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : String(err));
+    } finally {
+      setCheckpointBusy(false);
+    }
+  };
+
+  const handleRestoreCheckpointFiles = async () => {
+    const checkpoint = checkpoints.find((item) => item.id === selectedCheckpointId);
+    if (!checkpoint || selectedCheckpointFiles.length === 0 || !window.pocketpilot) return;
+    const confirmed = window.confirm(
+      `Restore ${selectedCheckpointFiles.length} selected file${selectedCheckpointFiles.length === 1 ? '' : 's'} from “${checkpoint.label}”?\n\nCurrent contents of those files will be replaced.`
+    );
+    if (!confirmed) return;
+
+    setCheckpointBusy(true);
+    setNotice(null);
+    try {
+      await window.pocketpilot.call('checkpoints.restore', {
+        repoPath: activeWorkspacePath,
+        checkpointId: checkpoint.id,
+        files: selectedCheckpointFiles,
+      });
+      setNotice(`Restored ${selectedCheckpointFiles.length} selected file${selectedCheckpointFiles.length === 1 ? '' : 's'} from “${checkpoint.label}”.`);
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : String(err));
+    } finally {
+      setCheckpointBusy(false);
     }
   };
 
@@ -273,6 +340,88 @@ export function AgentsPane() {
             <Bot className="h-3.5 w-3.5" />
             {teamBusy ? 'Launching Team…' : 'Launch Agent Team'}
           </button>
+        </section>
+
+        {/* Workspace Checkpoints */}
+        <section className="rounded-xl border border-zinc-800 bg-zinc-900/50 p-4 space-y-3">
+          <div className="flex items-center gap-2 text-sm font-medium text-zinc-100">
+            <Archive className="h-4 w-4 text-amber-400" />
+            Workspace Checkpoints
+          </div>
+          <p className="text-xs text-zinc-400">
+            Save a durable snapshot of tracked and non-ignored files, then restore selected files later. Creating a checkpoint leaves your working tree and Git index untouched.
+          </p>
+          <div className="flex gap-2">
+            <input
+              type="text"
+              value={checkpointLabel}
+              onChange={(event) => setCheckpointLabel(event.target.value)}
+              placeholder="Checkpoint name"
+              className="flex-1 rounded-md border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-500"
+            />
+            <button
+              onClick={() => void handleCreateCheckpoint()}
+              disabled={!activeWorkspacePath || !checkpointLabel.trim() || checkpointBusy}
+              className="inline-flex items-center gap-1 rounded-md bg-amber-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-500 disabled:opacity-40"
+            >
+              <Archive className="h-3.5 w-3.5" />
+              {checkpointBusy ? 'Saving…' : 'Save Checkpoint'}
+            </button>
+          </div>
+
+          {checkpoints.length === 0 ? (
+            <div className="text-xs text-zinc-500">No checkpoints saved for this Git repository.</div>
+          ) : (
+            <>
+              <select
+                value={selectedCheckpointId}
+                onChange={(event) => setSelectedCheckpointId(event.target.value)}
+                className="w-full rounded-md border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100"
+              >
+                {checkpoints.map((checkpoint) => (
+                  <option key={checkpoint.id} value={checkpoint.id}>
+                    {checkpoint.label} · {new Date(checkpoint.createdAt).toLocaleString()} · {checkpoint.branch}
+                  </option>
+                ))}
+              </select>
+              <div className="flex items-center justify-between text-[11px] text-zinc-400">
+                <span>{selectedCheckpointFiles.length} of {checkpoints.find((item) => item.id === selectedCheckpointId)?.files.length ?? 0} files selected · up to 500 per restore</span>
+                <button
+                  onClick={() => {
+                    const checkpoint = checkpoints.find((item) => item.id === selectedCheckpointId);
+                    setSelectedCheckpointFiles((current) => current.length === checkpoint?.files.length ? [] : checkpoint?.files ?? []);
+                  }}
+                  className="rounded px-2 py-1 hover:bg-zinc-800 hover:text-zinc-100"
+                >
+                  {selectedCheckpointFiles.length === (checkpoints.find((item) => item.id === selectedCheckpointId)?.files.length ?? 0) ? 'Clear selection' : 'Select all'}
+                </button>
+              </div>
+              <div className="max-h-56 space-y-1 overflow-y-auto rounded-lg border border-zinc-800 bg-zinc-950/70 p-2">
+                {(checkpoints.find((item) => item.id === selectedCheckpointId)?.files ?? []).map((file) => (
+                  <label key={file} className="flex items-center gap-2 rounded px-1.5 py-1 text-xs text-zinc-300 hover:bg-zinc-900">
+                    <input
+                      type="checkbox"
+                      checked={selectedCheckpointFiles.includes(file)}
+                      disabled={!selectedCheckpointFiles.includes(file) && selectedCheckpointFiles.length >= 500}
+                      onChange={(event) => setSelectedCheckpointFiles((current) => event.target.checked
+                        ? [...current, file]
+                        : current.filter((item) => item !== file))}
+                      className="rounded border-zinc-700"
+                    />
+                    <span className="truncate font-mono">{file}</span>
+                  </label>
+                ))}
+              </div>
+              <button
+                onClick={() => void handleRestoreCheckpointFiles()}
+                disabled={!selectedCheckpointFiles.length || checkpointBusy}
+                className="inline-flex items-center gap-1.5 rounded-md bg-zinc-800 px-3 py-1.5 text-xs font-medium text-zinc-100 hover:bg-zinc-700 disabled:opacity-40"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Restore selected files
+              </button>
+            </>
+          )}
         </section>
 
         {/* Git Worktrees */}

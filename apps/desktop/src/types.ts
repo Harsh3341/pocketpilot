@@ -393,6 +393,15 @@ export interface GitWorktreeDto {
   isMain: boolean;
 }
 
+export interface WorkspaceCheckpointDto {
+  id: string;
+  repoPath: string;
+  label: string;
+  branch: string;
+  createdAt: string;
+  files: string[];
+}
+
 export interface CrossAgentReviewResultDto {
   reviewerSession: SessionDto;
   reviewTurn: TurnDto;

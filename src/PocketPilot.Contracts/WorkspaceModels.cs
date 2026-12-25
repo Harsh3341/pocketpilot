@@ -130,6 +130,23 @@ public sealed record GitWorktreeDto(
     string? Branch,
     string? HeadSha,
     bool IsMain);
+
+/// <summary>One durable snapshot of a workspace Git tree.</summary>
+public sealed record WorkspaceCheckpointDto(
+    string Id,
+    string RepoPath,
+    string Label,
+    string Branch,
+    DateTimeOffset CreatedAt,
+    IReadOnlyList<string> Files);
+
+public sealed record CreateWorkspaceCheckpointRequest(string RepoPath, string Label);
+
+public sealed record RestoreWorkspaceCheckpointRequest(
+    string RepoPath,
+    string CheckpointId,
+    IReadOnlyList<string> Files);
+
 /// <summary>
 /// Carries CreateWorktreeRequest data between PocketPilot components.
 /// Its members form a serialized or in-process contract for callers.
