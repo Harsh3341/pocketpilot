@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { FolderOpen, Search, X } from 'lucide-react';
 import { useRuntimeStore } from '../store/useRuntimeStore';
 import { formatProviderName } from '../utils/providers';
@@ -10,15 +10,21 @@ export function NewTaskModal() {
     status,
     workspaces,
     createSession,
+    newTaskWorkspacePath,
   } = useRuntimeStore();
 
   const availableProviders = status?.providers?.length
     ? status.providers
     : ['claude', 'codex', 'antigravity'];
-  const [provider, setProvider] = useState<string>(availableProviders[0] ?? 'claude');
+  const defaultProvider = availableProviders.find((p) => p === 'claude') ?? availableProviders.find((p) => p === 'codex') ?? availableProviders[0] ?? 'claude';
+  const [provider, setProvider] = useState<string>(defaultProvider);
   const [cwd, setCwd] = useState(workspaces[0]?.rootPath ?? '');
   const [title, setTitle] = useState('');
   const [creating, setCreating] = useState(false);
+
+  useEffect(() => {
+    if (showNewTaskModal) setCwd(newTaskWorkspacePath ?? workspaces[0]?.rootPath ?? '');
+  }, [showNewTaskModal, newTaskWorkspacePath, workspaces]);
 
   if (!showNewTaskModal) return null;
 

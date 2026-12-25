@@ -318,6 +318,26 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
         return _store.DeleteSession(session.Id);
     }
 
+    public Task<SessionDto> UpdateSessionAsync(string sessionId, string? title, string? provider, CancellationToken ct = default)
+    {
+        SessionDto current = _store.GetSession(sessionId)
+            ?? throw new InvalidOperationException($"Session '{sessionId}' not found.");
+        lock (_turnsLock)
+        {
+            if (_activeTurns.ContainsKey(sessionId))
+                throw new InvalidOperationException("Stop the running turn before renaming the chat or changing its provider.");
+        }
+        if (!string.IsNullOrWhiteSpace(provider) && !_providers.ContainsKey(provider.Trim().ToLowerInvariant()))
+            throw new InvalidOperationException($"Provider '{provider}' is not registered.");
+        bool switchingProvider = !string.IsNullOrWhiteSpace(provider) &&
+            !string.Equals(current.Provider, provider.Trim(), StringComparison.OrdinalIgnoreCase);
+        string? handoff = switchingProvider ? BuildSessionContextHandoff(sessionId) : null;
+        SessionDto updated = _store.UpdateSessionDetails(sessionId, title, provider, handoff)
+            ?? throw new InvalidOperationException($"Session '{sessionId}' not found.");
+        _eventBus.Publish(new SessionUpdatedEvent(updated, DateTimeOffset.UtcNow));
+        return Task.FromResult(updated);
+    }
+
     public Task<TurnDto> StartTurnAsync(StartTurnRequest request, CancellationToken ct = default)
     {
         SessionDto session = _store.GetSession(request.SessionId)
@@ -347,6 +367,10 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
 
         SessionDto runningSession = _store.UpdateSessionStatus(session.Id, SessionStatus.Running) ?? session with { Status = SessionStatus.Running };
         liveTurn.Session = runningSession;
+        string? handoff = _store.ConsumeSessionContextHandoff(session.Id);
+        StartTurnRequest providerRequest = handoff is null
+            ? request
+            : request with { Prompt = $"{handoff}\n\n## Current user message\n{request.Prompt}" };
         _eventBus.Publish(new SessionUpdatedEvent(runningSession, DateTimeOffset.UtcNow));
         _eventBus.Publish(new TurnStartedEvent(
             session.Id,
@@ -356,8 +380,28 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
             request.Attachment,
             DateTimeOffset.UtcNow));
 
-        _ = Task.Run(() => ExecuteTurnAsync(provider, liveTurn, request));
+        _ = Task.Run(() => ExecuteTurnAsync(provider, liveTurn, providerRequest));
         return Task.FromResult(turn);
+    }
+
+    private string BuildSessionContextHandoff(string sessionId)
+    {
+        IReadOnlyList<TurnDto> turns = _store.ListTurns(sessionId, int.MaxValue);
+        System.Text.StringBuilder transcript = new();
+        transcript.AppendLine("## Conversation context from this agent chat");
+        transcript.AppendLine("Continue this same task using the prior conversation below. Preserve the decisions and constraints in this history.");
+        foreach (TurnDto turn in turns)
+        {
+            transcript.AppendLine();
+            transcript.AppendLine("### User");
+            transcript.AppendLine(turn.Prompt);
+            if (!string.IsNullOrWhiteSpace(turn.AssistantText))
+            {
+                transcript.AppendLine("### Assistant");
+                transcript.AppendLine(turn.AssistantText);
+            }
+        }
+        return transcript.ToString();
     }
 
     public Task<IReadOnlyList<TurnDto>> ListTurnsAsync(string sessionId, int limit = 50, CancellationToken ct = default)
@@ -613,6 +657,7 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
     {
         SessionDto updated = _store.UpdateSessionEngineId(sessionId, null)
             ?? throw new InvalidOperationException($"Session '{sessionId}' not found.");
+        _store.ClearSessionContextHandoff(sessionId);
         _eventBus.Publish(new SessionUpdatedEvent(updated, DateTimeOffset.UtcNow));
         return Task.FromResult(updated);
     }

@@ -261,6 +261,10 @@ public sealed class RuntimeIpcServer(PocketPilotRuntime runtime, string endpoint
             case IpcJson.SessionsDelete:
                 return await runtime.DeleteSessionAsync(RequireString(p, "sessionId"), ct);
 
+            case IpcJson.SessionsUpdate:
+                return await runtime.UpdateSessionAsync(
+                    RequireString(p, "sessionId"), OptionalString(p, "title"), OptionalString(p, "provider"), ct);
+
             case IpcJson.SessionsSetPermissionMode:
             {
                 string sessionId = RequireString(p, "sessionId");

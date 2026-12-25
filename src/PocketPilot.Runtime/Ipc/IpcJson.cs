@@ -22,6 +22,7 @@ public static class IpcJson
     public const string SessionsAttach = "sessions.attach";
     public const string SessionsSaved = "sessions.saved";
     public const string SessionsDelete = "sessions.delete";
+    public const string SessionsUpdate = "sessions.update";
     public const string SessionsSetPermissionMode = "sessions.setPermissionMode";
     public const string SessionsFork = "sessions.fork";
     public const string SessionsClear = "sessions.clear";

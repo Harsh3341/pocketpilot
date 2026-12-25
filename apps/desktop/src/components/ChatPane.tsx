@@ -66,6 +66,8 @@ export function ChatPane() {
     setShowNewTaskModal,
     selectSession,
     refreshAll,
+    status,
+    updateSession,
   } = useRuntimeStore();
 
   const [prompt, setPrompt] = useState('');
@@ -330,9 +332,18 @@ export function ChatPane() {
             <h2 className="text-sm font-semibold text-zinc-100">
               {session.title}
             </h2>
-            <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] font-medium uppercase text-zinc-300">
-              {formatProviderName(session.provider)}
-            </span>
+            <select
+              aria-label="Chat provider"
+              title="Change provider (starts a fresh provider context)"
+              value={session.provider}
+              onChange={(e) => void updateSession(session.id, { provider: e.target.value })}
+              disabled={isRunning}
+              className="rounded border border-zinc-800 bg-zinc-900 px-1.5 py-0.5 text-[10px] font-medium text-zinc-300 focus:border-indigo-500 focus:outline-none disabled:opacity-50"
+            >
+              {(status?.providers?.length ? status.providers : ['claude', 'codex', 'antigravity']).map((provider) => (
+                <option key={provider} value={provider}>{formatProviderName(provider)}</option>
+              ))}
+            </select>
             <span className="text-[11px] text-zinc-500">#{session.shortId}</span>
           </div>
           <p className="text-[11px] text-zinc-500">{session.cwd}</p>
