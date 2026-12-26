@@ -13,7 +13,7 @@ namespace PocketPilot.Runtime.Tests;
 /// </summary>
 public sealed class ExtensionManagementTests : IDisposable
 {
-    private sealed class PromptRecordingProvider : IAgentProvider
+    private sealed class PromptRecordingProvider(bool fail) : IAgentProvider
     {
         /// <summary>
         /// Gets, sets, or exposes the Name member value.
@@ -32,6 +32,7 @@ public sealed class ExtensionManagementTests : IDisposable
         public Task RunTurnAsync(ProviderTurnContext context, ITurnEventSink sink, CancellationToken ct)
         {
             Prompts.Add(context.Prompt);
+            if (fail) throw new InvalidOperationException("Provider failed.");
             sink.Publish(new TextDeltaEvent(context.Session.Id, context.TurnId, $"Output for {Prompts.Count}", DateTimeOffset.UtcNow));
             return Task.CompletedTask;
         }
@@ -180,17 +181,15 @@ public sealed class ExtensionManagementTests : IDisposable
         Assert.False(plugin.Enabled);
         Assert.Single(plugin.Skills);
     }
-    /// <summary>
-    /// Performs the WorkflowRunner_PassesPriorStepResultsAndPersistsCompletion operation.
-    /// It exposes this behavior to callers of the containing type.
-    /// </summary>
-    [Fact]
-    public async Task WorkflowRunner_PassesPriorStepResultsAndPersistsCompletion()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WorkflowRunner_PersistsResultsAndStopsOnFailure(bool fail)
     {
         RuntimeEventBus bus = new();
         AppConfig runConfig = new() { AllowedRoots = [_root], DataDir = Path.Combine(_root, "runner-data") };
         SqliteSessionStore store = new(runConfig.DataDir);
-        PromptRecordingProvider provider = new();
+        PromptRecordingProvider provider = new(fail);
         await using PocketPilotRuntime runtime = new(runConfig, store, bus, new ApprovalManager(store, bus, timeoutSec: 30), [provider]);
         WorkflowDefinitionDto workflow = runtime.SaveWorkflow(new SaveWorkflowRequest(null, "Two step run", "", _root,
         [
@@ -206,6 +205,15 @@ public sealed class ExtensionManagementTests : IDisposable
             await Task.Delay(100);
             run = Assert.Single(runtime.ListWorkflowRuns(workflow.Id));
         } while (run.Status == "Running" && DateTimeOffset.UtcNow < deadline);
+
+        if (fail)
+        {
+            Assert.Equal("Failed", run.Status);
+            Assert.Equal("Failed", run.StepStatuses[0]);
+            Assert.Equal("Provider failed.", run.Error);
+            Assert.Single(provider.Prompts);
+            return;
+        }
 
         Assert.Equal("Completed", run.Status);
         Assert.Equal(2, provider.Prompts.Count);
