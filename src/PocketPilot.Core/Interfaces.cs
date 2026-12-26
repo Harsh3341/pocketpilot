@@ -17,43 +17,51 @@ public interface ITurnEventSink
 public sealed class ProviderTurnContext
 {
     /// <summary>
-    /// Gets, sets, or exposes the init member value.
-    /// Callers use this member to access the containing type state.
+    /// Session whose provider work is being executed.
+    /// Its identifiers and working directory scope emitted events and process startup.
+    /// The provider must not substitute another runtime session.
     /// </summary>
     public required SessionDto Session { get; init; }
     /// <summary>
-    /// Gets, sets, or exposes the init member value.
-    /// Callers use this member to access the containing type state.
+    /// PocketPilot turn identifier attached to events emitted during this run.
+    /// It distinguishes this turn from other turns in the same session.
+    /// Providers should pass it through unchanged when publishing turn events.
     /// </summary>
     public required string TurnId { get; init; }
     /// <summary>
-    /// Gets, sets, or exposes the init member value.
-    /// Callers use this member to access the containing type state.
+    /// User prompt sent to the provider for this turn.
+    /// Attachment content, when present, is supplied separately in <see cref="Attachment"/>.
+    /// Provider adapters should preserve the prompt text supplied by the runtime.
     /// </summary>
     public required string Prompt { get; init; }
     /// <summary>
-    /// Gets, sets, or exposes the init member value.
-    /// Callers use this member to access the containing type state.
+    /// Optional image or file input associated with the prompt.
+    /// A missing value means the turn contains text input only.
+    /// Adapters translate this contract into the provider's native attachment format.
     /// </summary>
     public AttachmentDto? Attachment { get; init; }
     /// <summary>
-    /// Gets, sets, or exposes the init member value.
-    /// Callers use this member to access the containing type state.
+    /// Optional per-turn model and reasoning overrides selected by the caller.
+    /// A missing value leaves provider configuration in control of those choices.
+    /// Adapters may apply only options supported by their backend.
     /// </summary>
     public TurnModelOptionsDto? ModelOptions { get; init; }
     /// <summary>
-    /// Gets, sets, or exposes the init member value.
-    /// Callers use this member to access the containing type state.
+    /// Callback used to report the provider's resumable engine session identifier.
+    /// The runtime persists it to resume later turns with the same backend session.
+    /// Providers call it when the identifier is first created or becomes available.
     /// </summary>
     public required Action<string> OnEngineSessionId { get; init; }
     /// <summary>
-    /// Gets, sets, or exposes the init member value.
-    /// Callers use this member to access the containing type state.
+    /// Callback used to publish the backend's active turn identifier.
+    /// The runtime uses this value when requesting interruption of provider work.
+    /// Passing <see langword="null"/> clears a previously reported identifier.
     /// </summary>
     public required Action<string?> OnProviderTurnId { get; init; }
     /// <summary>
-    /// Gets, sets, or exposes the init member value.
-    /// Callers use this member to access the containing type state.
+    /// Reports whether the runtime has requested that this turn stop.
+    /// Providers should check it while processing long-running work or streamed output.
+    /// The supplied cancellation token remains the primary asynchronous cancellation signal.
     /// </summary>
     public required Func<bool> IsStopRequested { get; init; }
 }
@@ -71,8 +79,7 @@ public interface IAgentProvider : IAsyncDisposable
     Task<SavedSessionInfoDto?> FindSavedSessionAsync(string engineSessionId, CancellationToken ct = default);
 }
 /// <summary>
-/// Defines the IAgentModelCatalog contract for PocketPilot components.
-/// Implementations provide the behavior required by its callers.
+/// Optional provider capability for listing supported model choices and reasoning efforts.
 /// </summary>
 public interface IAgentModelCatalog
 {

@@ -9,15 +9,16 @@ using Xunit;
 
 namespace PocketPilot.Runtime.Tests;
 /// <summary>
-/// Represents the AcpProviderTests type in PocketPilot.
-/// It groups related behavior and data used by the application.
+/// Exercises ACP session lifecycle and request handling against a protocol test double.
+/// Cases cover optional load-session support, stale session fallback, tool updates, permission responses, and malformed usage reports.
+/// These checks protect compatibility with agents that implement different subsets of ACP.
 /// </summary>
 public sealed class AcpProviderTests : IDisposable
 {
     private readonly string _tempDir;
     /// <summary>
-    /// Provides the documented public member of this PocketPilot type.
-    /// Callers use it as part of the application API.
+    /// Creates an isolated temporary directory for ACP provider protocol tests.
+    /// Test teardown removes the directory so fake agent state cannot leak between cases.
     /// </summary>
     public AcpProviderTests()
     {
@@ -25,16 +26,14 @@ public sealed class AcpProviderTests : IDisposable
         Directory.CreateDirectory(_tempDir);
     }
     /// <summary>
-    /// Performs the Dispose operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Releases the temporary files and resources owned by this test fixture.
     /// </summary>
     public void Dispose()
     {
         try { Directory.Delete(_tempDir, recursive: true); } catch { }
     }
     /// <summary>
-    /// Performs the RunTurn_WhenAgentDoesNotSupportLoadSession_CreatesNewSessionInsteadOfSessionNotFound operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Verifies RunTurn WhenAgentDoesNotSupportLoadSession CreatesNewSessionInsteadOfSessionNotFound.
     /// </summary>
     [Fact]
     public async Task RunTurn_WhenAgentDoesNotSupportLoadSession_CreatesNewSessionInsteadOfSessionNotFound()
@@ -74,8 +73,7 @@ public sealed class AcpProviderTests : IDisposable
         Assert.Equal("reply:new-session-42:hello turn 2", sink.CombinedText);
     }
     /// <summary>
-    /// Performs the RunTurn_WhenAgentSupportsLoadSession_LoadsExistingSessionAndSuppressesReplay operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Verifies RunTurn WhenAgentSupportsLoadSession LoadsExistingSessionAndSuppressesReplay.
     /// </summary>
     [Fact]
     public async Task RunTurn_WhenAgentSupportsLoadSession_LoadsExistingSessionAndSuppressesReplay()
@@ -115,8 +113,7 @@ public sealed class AcpProviderTests : IDisposable
         Assert.Equal("reply:existing-session-99:continue work", sink.CombinedText);
     }
     /// <summary>
-    /// Performs the RunTurn_WhenLoadSessionReturnsNotFound_FallsBackToSessionNew operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Verifies RunTurn WhenLoadSessionReturnsNotFound FallsBackToSessionNew.
     /// </summary>
     [Fact]
     public async Task RunTurn_WhenLoadSessionReturnsNotFound_FallsBackToSessionNew()
@@ -156,8 +153,7 @@ public sealed class AcpProviderTests : IDisposable
         Assert.Equal("reply:new-session-42:recover", sink.CombinedText);
     }
     /// <summary>
-    /// Performs the RunTurn_DeduplicatesToolUpdates_ResolvesPermissionOptionId_AndRepliesToUnhandledRequests operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Verifies RunTurn DeduplicatesToolUpdates ResolvesPermissionOptionId AndRepliesToUnhandledRequests.
     /// </summary>
     [Fact]
     public async Task RunTurn_DeduplicatesToolUpdates_ResolvesPermissionOptionId_AndRepliesToUnhandledRequests()
@@ -337,8 +333,7 @@ public sealed class AcpProviderTests : IDisposable
         return scriptPath;
     }
     /// <summary>
-    /// Performs the AcpUsageParser_MapsUsageUpdateFields operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Exercises AcpUsageParser MapsUsageUpdateFields through the test fixture's observable contract.
     /// </summary>
     [Fact]
     public void AcpUsageParser_MapsUsageUpdateFields()
@@ -357,8 +352,10 @@ public sealed class AcpProviderTests : IDisposable
         Assert.Null(usage.CostUsd);
     }
     /// <summary>
-    /// Performs the AcpUsageParser_IgnoresUnrelatedOrMalformedUpdates operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Exercises AcpUsageParser IgnoresUnrelatedOrMalformedUpdates through the test fixture's observable contract.
+    /// </summary>
+    /// <summary>
+    /// Provides the Events fixture behavior required by the surrounding tests.
     /// </summary>
     [Fact]
     public void AcpUsageParser_IgnoresUnrelatedOrMalformedUpdates()
@@ -371,20 +368,14 @@ public sealed class AcpProviderTests : IDisposable
 
     private sealed class CapturingSink : ITurnEventSink
     {
+    /// <summary>
+    /// Joins recorded text deltas so tests can assert the provider output.
+    /// </summary>
         /// <summary>
-        /// Gets, sets, or exposes the get member value.
-        /// Callers use this member to access the containing type state.
+        /// Exercises Publish through the test fixture's observable contract.
         /// </summary>
         public List<RuntimeEvent> Events { get; } = [];
-        /// <summary>
-        /// Gets, sets, or exposes the e member value.
-        /// Callers use this member to access the containing type state.
-        /// </summary>
         public string CombinedText => string.Concat(Events.OfType<TextDeltaEvent>().Select(e => e.Delta));
-        /// <summary>
-        /// Performs the Publish operation.
-        /// It exposes this behavior to callers of the containing type.
-        /// </summary>
         public void Publish(RuntimeEvent ev) => Events.Add(ev);
     }
 }

@@ -11,14 +11,14 @@ using Xunit;
 
 namespace PocketPilot.Runtime.Tests;
 /// <summary>
-/// Represents the NotificationAndChannelsTests type in PocketPilot.
-/// It groups related behavior and data used by the application.
+/// Checks optional channel configuration and Away Mode notification routing.
+/// The suite rejects partial Discord or Slack credentials and verifies away notifications can be captured and queried over IPC.
+/// This preserves startup validation and reliable retrieval of missed activity.
 /// </summary>
 public sealed class NotificationAndChannelsTests
 {
     /// <summary>
-    /// Performs the Config_ThrowsOnPartialDiscordOrSlackEnv_AndSucceedsWhenComplete operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Verifies Config ThrowsOnPartialDiscordOrSlackEnv AndSucceedsWhenComplete.
     /// </summary>
     [Fact]
     public void Config_ThrowsOnPartialDiscordOrSlackEnv_AndSucceedsWhenComplete()
@@ -75,8 +75,7 @@ public sealed class NotificationAndChannelsTests
         }
     }
     /// <summary>
-    /// Performs the NotificationRouter_CapturesWhileYouWereAway_AndRoutesOverIpc operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Exercises NotificationRouter CapturesWhileYouWereAway AndRoutesOverIpc through the test fixture's observable contract.
     /// </summary>
     [Fact]
     public async Task NotificationRouter_CapturesWhileYouWereAway_AndRoutesOverIpc()

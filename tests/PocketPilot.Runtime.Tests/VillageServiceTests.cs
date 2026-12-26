@@ -7,16 +7,17 @@ using Xunit;
 
 namespace PocketPilot.Runtime.Tests;
 /// <summary>
-/// Represents the VillageServiceTests type in PocketPilot.
-/// It groups related behavior and data used by the application.
+/// Covers default village creation, task routing, and district persistence.
+/// The suite verifies specialist selection and the invariant that custom districts cannot replace or delete the town hall.
+/// These checks protect persisted structure used by village orchestration.
 /// </summary>
 public sealed class VillageServiceTests : IDisposable
 {
     private readonly string _tempDir;
     private readonly PocketPilotRuntime _runtime;
     /// <summary>
-    /// Provides the documented public member of this PocketPilot type.
-    /// Callers use it as part of the application API.
+    /// Initializes the temporary store and runtime used by village service tests.
+    /// Persisted village setup is confined to this test instance's data directory.
     /// </summary>
     public VillageServiceTests()
     {
@@ -34,8 +35,7 @@ public sealed class VillageServiceTests : IDisposable
         _runtime = new PocketPilotRuntime(config, store, bus, approvals, []);
     }
     /// <summary>
-    /// Performs the GetVillage_SeedsTownHallAndSixSpecialistDistricts operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Verifies GetVillage SeedsTownHallAndSixSpecialistDistricts.
     /// </summary>
     [Fact]
     public async Task GetVillage_SeedsTownHallAndSixSpecialistDistricts()
@@ -52,8 +52,7 @@ public sealed class VillageServiceTests : IDisposable
         Assert.Contains(state.Districts, d => d.Slug == "workshop");
     }
     /// <summary>
-    /// Performs the RouteVillageTask_SelectsMatchingSpecialistDistrict operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Verifies RouteVillageTask SelectsMatchingSpecialistDistrict.
     /// </summary>
     [Fact]
     public async Task RouteVillageTask_SelectsMatchingSpecialistDistrict()
@@ -74,8 +73,7 @@ public sealed class VillageServiceTests : IDisposable
         Assert.True(fallback.Primary.IsTownHall);
     }
     /// <summary>
-    /// Performs the UpsertAndDeleteDistrict_PersistsCustomBuildingAndProtectsTownHall operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Verifies UpsertAndDeleteDistrict PersistsCustomBuildingAndProtectsTownHall.
     /// </summary>
     [Fact]
     public async Task UpsertAndDeleteDistrict_PersistsCustomBuildingAndProtectsTownHall()
@@ -88,6 +86,9 @@ public sealed class VillageServiceTests : IDisposable
             Category: "custom",
             Provider: "antigravity",
             SystemPrompt: "Handle ML tasks.",
+            /// <summary>
+            /// Releases the temporary files and resources owned by this test fixture.
+            /// </summary>
             Keywords: ["embedding", "vector", "llm"],
             GridX: 1,
             GridY: 2));
@@ -98,10 +99,6 @@ public sealed class VillageServiceTests : IDisposable
         Assert.True(await _runtime.DeleteVillageDistrictAsync(custom.Id));
         Assert.False(await _runtime.DeleteVillageDistrictAsync("district-townhall"));
     }
-    /// <summary>
-    /// Performs the Dispose operation.
-    /// It exposes this behavior to callers of the containing type.
-    /// </summary>
     public void Dispose()
     {
         _runtime.DisposeAsync().AsTask().GetAwaiter().GetResult();

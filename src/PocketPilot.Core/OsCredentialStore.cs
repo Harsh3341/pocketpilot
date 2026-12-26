@@ -15,8 +15,7 @@ namespace PocketPilot.Core;
 public sealed class OsCredentialStore
 {
     /// <summary>
-    /// Gets, sets, or exposes the KnownKeys member value.
-    /// Callers use this member to access the containing type state.
+    /// Environment-variable names accepted by the optional messaging adapters.
     /// </summary>
     public static readonly IReadOnlyList<string> KnownKeys =
     [
@@ -36,8 +35,7 @@ public sealed class OsCredentialStore
     private readonly string _filePath;
     private readonly object _lock = new();
     /// <summary>
-    /// Gets, sets, or exposes the BackendName member value.
-    /// Callers use this member to access the containing type state.
+    /// Describes the platform backend without exposing credential values.
     /// </summary>
     public string BackendName => OperatingSystem.IsWindows()
         ? "Windows DPAPI (CurrentUser)"
@@ -45,16 +43,14 @@ public sealed class OsCredentialStore
             ? "macOS Keychain"
             : "Linux Private Store (0600)";
     /// <summary>
-    /// Gets, sets, or exposes the customFilePath member value.
-    /// Callers use this member to access the containing type state.
+    /// Creates a credential store, optionally using a private file path for local/testing use.
     /// </summary>
     public OsCredentialStore(string? customFilePath = null)
     {
         _filePath = customFilePath ?? DefaultStorePath();
     }
     /// <summary>
-    /// Performs the DefaultStorePath operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Returns the platform-specific path used for the encrypted or private-file fallback.
     /// </summary>
     public static string DefaultStorePath()
     {
@@ -68,9 +64,10 @@ public sealed class OsCredentialStore
         return Path.Combine(home, ".config", "pocketpilot", "credentials.json");
     }
     /// <summary>
-    /// Provides the documented public member of this PocketPilot type.
-    /// Callers use it as part of the application API.
+    /// Reads a credential from the OS backend or private fallback store.
     /// </summary>
+    /// <remarks>Unknown keys are rejected by normalization. Missing or unreadable values return <see langword="null"/>.</remarks>
+    /// <param name="key">A supported environment-variable key.</param>
     public string? Get(string key)
     {
         string normalized = NormalizeKey(key);
@@ -89,9 +86,10 @@ public sealed class OsCredentialStore
         }
     }
     /// <summary>
-    /// Performs the Set operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Stores a non-empty credential, trimming surrounding whitespace before persistence.
     /// </summary>
+    /// <param name="key">A supported environment-variable key.</param>
+    /// <param name="value">The secret value to persist.</param>
     public void Set(string key, string value)
     {
         string normalized = NormalizeKey(key);
@@ -112,9 +110,9 @@ public sealed class OsCredentialStore
         }
     }
     /// <summary>
-    /// Performs the Delete operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Removes a credential and reports whether the fallback store contained it.
     /// </summary>
+    /// <param name="key">A supported environment-variable key.</param>
     public bool Delete(string key)
     {
         string normalized = NormalizeKey(key);
@@ -133,8 +131,7 @@ public sealed class OsCredentialStore
         }
     }
     /// <summary>
-    /// Performs the ListKeys operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Lists configured key names only, never secret values.
     /// </summary>
     public IReadOnlyList<string> ListKeys()
     {
@@ -179,22 +176,43 @@ public sealed class OsCredentialStore
 
     private void SaveAllUnlocked(Dictionary<string, string> map)
     {
-        string? dir = Path.GetDirectoryName(_filePath);
+        string targetPath = OperatingSystem.IsWindows() ? _filePath : Path.GetFullPath(_filePath);
+        string? dir = Path.GetDirectoryName(targetPath);
         if (!string.IsNullOrWhiteSpace(dir))
+        {
+            bool directoryExisted = Directory.Exists(dir);
             Directory.CreateDirectory(dir);
+            if (!OperatingSystem.IsWindows() && !directoryExisted)
+                File.SetUnixFileMode(dir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+        else if (!OperatingSystem.IsWindows())
+        {
+            throw new InvalidOperationException("Credential store directory could not be determined.");
+        }
 
         byte[] plain = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(map));
         byte[] toWrite = OperatingSystem.IsWindows() ? WindowsDpapi.Protect(plain) : plain;
-        File.WriteAllBytes(_filePath, toWrite);
 
-        if (!OperatingSystem.IsWindows())
+        if (OperatingSystem.IsWindows())
         {
-            try
-            {
-                File.SetUnixFileMode(_filePath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-            }
-            catch { }
+            File.WriteAllBytes(targetPath, toWrite);
+            return;
         }
+
+        if (File.Exists(targetPath))
+            File.SetUnixFileMode(targetPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+
+        FileStreamOptions options = new()
+        {
+            Mode = FileMode.OpenOrCreate,
+            Access = FileAccess.Write,
+            Share = FileShare.None,
+            UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite,
+        };
+        using FileStream stream = new(targetPath, options);
+        File.SetUnixFileMode(targetPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        stream.SetLength(0);
+        stream.Write(toWrite);
     }
 
     private static string NormalizeKey(string key)
@@ -236,9 +254,39 @@ public sealed class OsCredentialStore
             foreach (string a in args) psi.ArgumentList.Add(a);
             using Process? p = Process.Start(psi);
             if (p is null) return (-1, "");
-            string stdout = p.StandardOutput.ReadToEnd();
-            p.WaitForExit(3000);
-            return (p.ExitCode, stdout);
+
+            Task<string> stdoutTask = p.StandardOutput.ReadToEndAsync();
+            Task<string> stderrTask = p.StandardError.ReadToEndAsync();
+            try
+            {
+                Task.WhenAll(p.WaitForExitAsync(), stdoutTask, stderrTask)
+                    .WaitAsync(TimeSpan.FromSeconds(3))
+                    .GetAwaiter()
+                    .GetResult();
+                return (p.ExitCode, stdoutTask.GetAwaiter().GetResult());
+            }
+            catch (TimeoutException)
+            {
+                try
+                {
+                    if (!p.HasExited) p.Kill(entireProcessTree: true);
+                }
+                catch { }
+
+                try { p.WaitForExit(1000); }
+                catch { }
+
+                try
+                {
+                    Task.WhenAll(stdoutTask, stderrTask)
+                        .WaitAsync(TimeSpan.FromSeconds(1))
+                        .GetAwaiter()
+                        .GetResult();
+                }
+                catch { }
+
+                return (-1, "");
+            }
         }
         catch
         {
@@ -253,13 +301,11 @@ public sealed class OsCredentialStore
         private struct DataBlob
         {
             /// <summary>
-            /// Gets, sets, or exposes the cbData member value.
-            /// Callers use this member to access the containing type state.
+            /// Number of bytes held in the unmanaged DPAPI buffer.
             /// </summary>
             public int cbData;
             /// <summary>
-            /// Gets, sets, or exposes the pbData member value.
-            /// Callers use this member to access the containing type state.
+            /// Pointer to the unmanaged DPAPI input or output buffer.
             /// </summary>
             public nint pbData;
         }
@@ -287,8 +333,7 @@ public sealed class OsCredentialStore
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern nint LocalFree(nint hMem);
         /// <summary>
-        /// Provides the documented public member of this PocketPilot type.
-        /// Callers use it as part of the application API.
+        /// Protects bytes with current-user Windows DPAPI.
         /// </summary>
         public static byte[] Protect(byte[] plain)
         {
@@ -306,8 +351,7 @@ public sealed class OsCredentialStore
             }
         }
         /// <summary>
-        /// Provides the documented public member of this PocketPilot type.
-        /// Callers use it as part of the application API.
+        /// Decrypts bytes previously protected with current-user Windows DPAPI.
         /// </summary>
         public static byte[] Unprotect(byte[] cipher)
         {

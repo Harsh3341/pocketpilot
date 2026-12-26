@@ -9,8 +9,7 @@ namespace PocketPilot.Providers.Claude;
 public static class ClaudeSettings
 {
     /// <summary>
-    /// Performs the Write operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Writes Claude hook settings into the PocketPilot data directory and returns the file path.
     /// </summary>
     public static string Write(AppConfig config, string dataDir)
     {

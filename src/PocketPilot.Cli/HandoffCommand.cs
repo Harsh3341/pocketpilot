@@ -12,8 +12,9 @@ namespace PocketPilot.Cli;
 public static class HandoffCommand
 {
     /// <summary>
-    /// Performs the RunAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Sends the active Claude Code or Codex session to PocketPilot's loopback handoff endpoint.
+    /// The command resolves session and process identity from arguments or local session metadata.
+    /// Returns a nonzero exit code when identity is missing or the runtime rejects the request.
     /// </summary>
     public static async Task<int> RunAsync(string[] args)
     {

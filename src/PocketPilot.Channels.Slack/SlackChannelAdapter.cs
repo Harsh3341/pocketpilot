@@ -9,8 +9,9 @@ using PocketPilot.Runtime;
 namespace PocketPilot.Channels.Slack;
 
 /// <summary>
-/// Outbound Slack Socket Mode WebSocket channel adapter.
-/// Connects outbound using Slack Socket Mode (xapp- + xoxb- tokens) so no public webhook or port is needed.
+/// Routes Slack Socket Mode events and actions into the local runtime.
+/// Uses outbound WebSocket and Web API connections without an inbound listener.
+/// Approval actions resolve through the runtime's shared approval manager.
 /// </summary>
 public sealed class SlackChannelAdapter : IChannelAdapter
 {
@@ -19,13 +20,11 @@ public sealed class SlackChannelAdapter : IChannelAdapter
     private sealed class ApprovalMessageRecord
     {
         /// <summary>
-        /// Gets, sets, or exposes the init member value.
-        /// Callers use this member to access the containing type state.
+        /// Original approval text retained for the final decision update.
         /// </summary>
         public required string BaseText { get; init; }
         /// <summary>
-        /// Gets, sets, or exposes the set member value.
-        /// Callers use this member to access the containing type state.
+        /// Slack timestamp identifying the message to update.
         /// </summary>
         public string? Ts { get; set; }
     }
@@ -39,13 +38,13 @@ public sealed class SlackChannelAdapter : IChannelAdapter
     private Task? _socketTask;
     private Task? _eventTask;
     /// <summary>
-    /// Gets, sets, or exposes the ChannelType member value.
-    /// Callers use this member to access the containing type state.
+    /// Returns the channel key used by runtime configuration and session bindings.
+    /// This value is the constant <c>slack</c>, independent of app settings.
     /// </summary>
     public string Name => ChannelType;
     /// <summary>
-    /// Provides the documented public member of this PocketPilot type.
-    /// Callers use it as part of the application API.
+    /// Creates an adapter for the configured Slack app and allowed conversation.
+    /// The runtime coordinates shared approvals and session resolution.
     /// </summary>
     public SlackChannelAdapter(PocketPilotRuntime runtime, SlackConfig config)
     {
@@ -54,8 +53,8 @@ public sealed class SlackChannelAdapter : IChannelAdapter
         _slack = new SlackWebClient(config.BotToken, config.AppToken, config.ApiBase);
     }
     /// <summary>
-    /// Performs the StartAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Starts the Socket Mode and event-processing loops under the supplied lifetime token.
+    /// Returns after background tasks launch, before the socket necessarily connects.
     /// </summary>
     public Task StartAsync(CancellationToken ct)
     {
@@ -67,8 +66,8 @@ public sealed class SlackChannelAdapter : IChannelAdapter
         return Task.CompletedTask;
     }
     /// <summary>
-    /// Performs the StopAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Cancels the adapter loops and waits for them to finish.
+    /// Calling stop before start or after a previous stop is safe.
     /// </summary>
     public async Task StopAsync(CancellationToken ct)
     {
@@ -86,8 +85,8 @@ public sealed class SlackChannelAdapter : IChannelAdapter
         _cts = null;
     }
     /// <summary>
-    /// Performs the DisposeAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Stops the loops and releases adapter-owned resources.
+    /// Safe to call after an explicit stop.
     /// </summary>
     public async ValueTask DisposeAsync()
     {

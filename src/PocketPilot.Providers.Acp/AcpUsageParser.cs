@@ -9,9 +9,9 @@ namespace PocketPilot.Providers.Acp;
 public static class AcpUsageParser
 {
     /// <summary>
-    /// Provides the documented public member of this PocketPilot type.
-    /// Callers use it as part of the application API.
+    /// Parses supported numeric usage fields from an ACP usage update.
     /// </summary>
+    /// <returns>A normalized usage snapshot, or <see langword="null"/> when no usage data is present.</returns>
     public static TurnUsageDto? TryParse(JsonElement update)
     {
         if (update.ValueKind != JsonValueKind.Object) return null;

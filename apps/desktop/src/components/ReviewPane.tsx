@@ -55,30 +55,38 @@ export function ReviewPane() {
   const sendComments = async () => {
     if (reviewComments.length === 0) return;
     setFeedbackSending(true);
-    await setSessionTaskMode(session.id, 'Build');
-    const feedback = reviewComments.map((comment) =>
-      `- ${comment.filePath}:L${comment.startLine}${comment.endLine > comment.startLine ? `-${comment.endLine}` : ''}: ${comment.comment}` +
-      (comment.snippet.trim() ? `\n  \`${comment.snippet.trim().replace(/\r?\n/g, '\n  ')}\`` : ''),
-    ).join('\n');
-    await enqueueTurn(session.id, `Please address these review comments against the current changes:\n\n${feedback}`);
-    clearReviewComments();
-    setActiveTab('chat');
-    setFeedbackSending(false);
+    try {
+      await setSessionTaskMode(session.id, 'Build');
+      const feedback = reviewComments.map((comment) =>
+        `- ${comment.filePath}:L${comment.startLine}${comment.endLine > comment.startLine ? `-${comment.endLine}` : ''}: ${comment.comment}` +
+        (comment.snippet.trim() ? `\n  \`${comment.snippet.trim().replace(/\r?\n/g, '\n  ')}\`` : ''),
+      ).join('\n');
+      if (await enqueueTurn(session.id, `Please address these review comments against the current changes:\n\n${feedback}`)) {
+        clearReviewComments();
+        setActiveTab('chat');
+      }
+    } finally {
+      setFeedbackSending(false);
+    }
   };
 
   const sendPullRequestFeedback = async () => {
     const selected = feedback?.items.filter((item) => selectedFeedback.has(item.id)) ?? [];
     if (selected.length === 0) return;
     setFeedbackSending(true);
-    await setSessionTaskMode(session.id, 'Build');
-    const notes = selected.map((item) => {
-      const location = item.path ? ` (${item.path}${item.line ? `:L${item.line}` : ''})` : '';
-      const link = item.url ? `\n  ${item.url}` : '';
-      return `- ${item.kind} by ${item.author}${location}:\n  ${item.body.replace(/\r?\n/g, '\n  ')}${link}`;
-    }).join('\n');
-    await enqueueTurn(session.id, `Please address the selected pull request feedback for PR #${feedback?.number ?? ''}. Inspect the current code, fix the root causes, and verify the changes.\n\n${notes}`);
-    setActiveTab('chat');
-    setFeedbackSending(false);
+    try {
+      await setSessionTaskMode(session.id, 'Build');
+      const notes = selected.map((item) => {
+        const location = item.path ? ` (${item.path}${item.line ? `:L${item.line}` : ''})` : '';
+        const link = item.url ? `\n  ${item.url}` : '';
+        return `- ${item.kind} by ${item.author}${location}:\n  ${item.body.replace(/\r?\n/g, '\n  ')}${link}`;
+      }).join('\n');
+      if (await enqueueTurn(session.id, `Please address the selected pull request feedback for PR #${feedback?.number ?? ''}. Inspect the current code, fix the root causes, and verify the changes.\n\n${notes}`)) {
+        setActiveTab('chat');
+      }
+    } finally {
+      setFeedbackSending(false);
+    }
   };
 
   return (
@@ -146,7 +154,7 @@ export function ReviewPane() {
               </div>
             ))}
             {reviewComments.length > 0 && (
-              <button type="button" onClick={() => void sendComments()} className="mt-1 inline-flex w-full items-center justify-center gap-1.5 rounded-md bg-indigo-600 px-3 py-2 text-xs font-medium text-white hover:bg-indigo-500">
+              <button type="button" onClick={() => void sendComments()} disabled={feedbackSending} className="mt-1 inline-flex w-full items-center justify-center gap-1.5 rounded-md bg-indigo-600 px-3 py-2 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-40">
                 <Send className="h-3.5 w-3.5" /> Send feedback to agent
               </button>
             )}

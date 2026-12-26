@@ -19,8 +19,9 @@ public sealed class ActivityFeed(TelegramClient telegram, string chatId)
     private bool _finished;
     private Task? _pump;
     /// <summary>
-    /// Performs the Add operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Appends a completed activity line to the persistent portion of the message.
+    /// Repeated appends are coalesced by the background pump.
+    /// Adds are ignored after the feed has finished.
     /// </summary>
     public void Add(string line)
     {
@@ -34,8 +35,9 @@ public sealed class ActivityFeed(TelegramClient telegram, string chatId)
         StartPump();
     }
     /// <summary>
-    /// Performs the SetLiveOutput operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Replaces the transient output shown beneath the accumulated activity log.
+    /// This value is not appended to the completed activity history.
+    /// Updates are coalesced before the next Telegram edit.
     /// </summary>
     public void SetLiveOutput(string text)
     {
@@ -49,8 +51,9 @@ public sealed class ActivityFeed(TelegramClient telegram, string chatId)
         StartPump();
     }
     /// <summary>
-    /// Performs the ClearLiveOutput operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Removes transient output while retaining completed activity lines.
+    /// An empty live buffer causes no message update.
+    /// The next pump flush reflects the cleared live section.
     /// </summary>
     public void ClearLiveOutput()
     {
@@ -62,8 +65,9 @@ public sealed class ActivityFeed(TelegramClient telegram, string chatId)
         }
     }
     /// <summary>
-    /// Performs the FinishAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Stops accepting updates and drains the background pump.
+    /// Any dirty rendered state is flushed before completion.
+    /// Telegram failures are logged and do not escape this finalization method.
     /// </summary>
     public async Task FinishAsync()
     {

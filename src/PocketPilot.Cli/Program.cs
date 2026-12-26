@@ -23,8 +23,8 @@ namespace PocketPilot.Cli;
 public static class Program
 {
     /// <summary>
-    /// Performs the Main operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Dispatches CLI subcommands or starts the local runtime when no command is supplied.
+    /// Configuration errors use exit code 2, while other unhandled errors use exit code 1.
     /// </summary>
     public static async Task<int> Main(string[] args)
     {

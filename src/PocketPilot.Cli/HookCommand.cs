@@ -11,8 +11,9 @@ namespace PocketPilot.Cli;
 public static class HookCommand
 {
     /// <summary>
-    /// Performs the RunAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Reads a Claude hook request from standard input and asks the local bridge for its decision.
+    /// Question hooks can return answers through the bridge, while other hooks return approval status.
+    /// The command emits the hook response on standard output for Claude Code to consume.
     /// </summary>
     public static async Task<int> RunAsync()
     {

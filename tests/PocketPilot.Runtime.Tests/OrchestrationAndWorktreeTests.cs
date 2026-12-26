@@ -11,26 +11,24 @@ using Xunit;
 
 namespace PocketPilot.Runtime.Tests;
 /// <summary>
-/// Represents the OrchestrationAndWorktreeTests type in PocketPilot.
-/// It groups related behavior and data used by the application.
+/// Exercises ACP configuration and multi-agent worktree orchestration.
+/// The integration case routes review and team activity through the runtime IPC boundary while using isolated Git worktrees.
+/// These checks protect coordination across providers, sessions, and repositories.
 /// </summary>
 public sealed class OrchestrationAndWorktreeTests
 {
     private sealed class RecordingProvider(string name) : IAgentProvider
     {
         /// <summary>
-        /// Gets, sets, or exposes the name member value.
-        /// Callers use this member to access the containing type state.
+        /// Returns the provider identifier used by the runtime when routing this fixture.
         /// </summary>
         public string Name => name;
         /// <summary>
-        /// Gets, sets, or exposes the get member value.
-        /// Callers use this member to access the containing type state.
+        /// Provides the ReceivedPrompts fixture behavior required by the surrounding tests.
         /// </summary>
         public ConcurrentBag<(string SessionId, string Cwd, string Prompt)> ReceivedPrompts { get; } = new();
         /// <summary>
-        /// Performs the RunTurnAsync operation.
-        /// It exposes this behavior to callers of the containing type.
+        /// Verifies RunTurnAsync.
         /// </summary>
         public Task RunTurnAsync(ProviderTurnContext context, ITurnEventSink sink, CancellationToken ct)
         {
@@ -39,32 +37,27 @@ public sealed class OrchestrationAndWorktreeTests
             return Task.CompletedTask;
         }
         /// <summary>
-        /// Performs the InterruptAsync operation.
-        /// It exposes this behavior to callers of the containing type.
+        /// Exercises InterruptAsync through the test fixture's observable contract.
         /// </summary>
         public Task InterruptAsync(SessionDto session, string? providerTurnId, CancellationToken ct = default)
             => Task.CompletedTask;
         /// <summary>
-        /// Gets, sets, or exposes the ct member value.
-        /// Callers use this member to access the containing type state.
+        /// Provides the ListSavedSessionsAsync fixture behavior required by the surrounding tests.
         /// </summary>
         public Task<IReadOnlyList<SavedSessionInfoDto>> ListSavedSessionsAsync(int limit = 10, CancellationToken ct = default)
             => Task.FromResult<IReadOnlyList<SavedSessionInfoDto>>([]);
         /// <summary>
-        /// Performs the FindSavedSessionAsync operation.
-        /// It exposes this behavior to callers of the containing type.
+        /// Provides the FindSavedSessionAsync fixture behavior required by the surrounding tests.
         /// </summary>
         public Task<SavedSessionInfoDto?> FindSavedSessionAsync(string engineSessionId, CancellationToken ct = default)
             => Task.FromResult<SavedSessionInfoDto?>(null);
         /// <summary>
-        /// Performs the DisposeAsync operation.
-        /// It exposes this behavior to callers of the containing type.
+        /// Provides the DisposeAsync fixture value used by the surrounding integration test.
         /// </summary>
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
     /// <summary>
-    /// Performs the Config_ParsesAcpProviders operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Verifies Config ParsesAcpProviders.
     /// </summary>
     [Fact]
     public void Config_ParsesAcpProviders()
@@ -91,8 +84,7 @@ public sealed class OrchestrationAndWorktreeTests
         }
     }
     /// <summary>
-    /// Performs the Worktrees_CrossAgentReview_And_AgentTeam_WorkOverIpc operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Exercises Worktrees CrossAgentReview And AgentTeam WorkOverIpc through the test fixture's observable contract.
     /// </summary>
     [Fact]
     public async Task Worktrees_CrossAgentReview_And_AgentTeam_WorkOverIpc()

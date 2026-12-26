@@ -3,8 +3,8 @@ using System.Text.Json.Serialization;
 
 namespace PocketPilot.Contracts;
 /// <summary>
-/// Lists the supported SessionStatus values.
-/// Members identify states or choices used by PocketPilot.
+/// Identifies whether a session has no active turn or is currently executing one.
+/// The string enum values are part of the JSON contract.
 /// </summary>
 [JsonConverter(typeof(JsonStringEnumConverter))]
 public enum SessionStatus
@@ -13,8 +13,8 @@ public enum SessionStatus
     Running,
 }
 /// <summary>
-/// Lists the supported TurnStatus values.
-/// Members identify states or choices used by PocketPilot.
+/// Describes a turn's lifecycle from execution through completion, failure, or interruption.
+/// The string enum values are part of the JSON contract.
 /// </summary>
 [JsonConverter(typeof(JsonStringEnumConverter))]
 public enum TurnStatus
@@ -25,8 +25,8 @@ public enum TurnStatus
     Interrupted,
 }
 /// <summary>
-/// Lists the supported DecisionKind values.
-/// Members identify states or choices used by PocketPilot.
+/// Distinguishes approval requests from structured user questions.
+/// The string enum values are part of the JSON contract.
 /// </summary>
 [JsonConverter(typeof(JsonStringEnumConverter))]
 public enum DecisionKind
@@ -35,8 +35,8 @@ public enum DecisionKind
     Question,
 }
 /// <summary>
-/// Lists the supported ApprovalDecision values.
-/// Members identify states or choices used by PocketPilot.
+/// Records the allow or deny outcome for a pending approval.
+/// The string enum values are part of the JSON contract.
 /// </summary>
 [JsonConverter(typeof(JsonStringEnumConverter))]
 public enum ApprovalDecision
@@ -45,8 +45,8 @@ public enum ApprovalDecision
     Deny,
 }
 /// <summary>
-/// Lists the supported PermissionMode values.
-/// Members identify states or choices used by PocketPilot.
+/// Selects how much tool execution requires user approval for a session.
+/// The string enum values are part of the JSON contract.
 /// </summary>
 [JsonConverter(typeof(JsonStringEnumConverter))]
 public enum PermissionMode
@@ -88,8 +88,8 @@ public sealed record TaskPlanDto(string SessionId, IReadOnlyList<TaskPlanItemDto
 /// </summary>
 public sealed record SaveTaskPlanRequest(string SessionId, IReadOnlyList<TaskPlanItemDto> Items);
 /// <summary>
-/// Lists the supported FollowUpMode values.
-/// Members identify states or choices used by PocketPilot.
+/// Controls whether a follow-up turn waits in a queue or steers the active turn.
+/// The string enum values are part of the JSON contract.
 /// </summary>
 [JsonConverter(typeof(JsonStringEnumConverter))]
 public enum FollowUpMode
@@ -98,8 +98,7 @@ public enum FollowUpMode
     Steer,
 }
 /// <summary>
-/// Carries QueuedTurnDto data between PocketPilot components.
-/// Its members form a serialized or in-process contract for callers.
+/// Describes a turn waiting to run for a session, including its prompt and optional model settings.
 /// </summary>
 public sealed record QueuedTurnDto(
     string Id,
@@ -108,13 +107,11 @@ public sealed record QueuedTurnDto(
     DateTimeOffset QueuedAt,
     TurnModelOptionsDto? ModelOptions = null);
 /// <summary>
-/// Carries TurnModelOptionsDto data between PocketPilot components.
-/// Its members form a serialized or in-process contract for callers.
+/// Holds optional model and reasoning-effort overrides for one turn.
 /// </summary>
 public sealed record TurnModelOptionsDto(string? Model = null, string? Effort = null);
 /// <summary>
-/// Carries ProviderModelDto data between PocketPilot components.
-/// Its members form a serialized or in-process contract for callers.
+/// Describes a provider model and the reasoning efforts it supports.
 /// </summary>
 public sealed record ProviderModelDto(
     string Id,
@@ -122,8 +119,7 @@ public sealed record ProviderModelDto(
     IReadOnlyList<string> Efforts,
     string? DefaultEffort = null);
 /// <summary>
-/// Carries ProviderLimitWindowDto data between PocketPilot components.
-/// Its members form a serialized or in-process contract for callers.
+/// Reports usage and reset timing for one provider quota window.
 /// </summary>
 public sealed record ProviderLimitWindowDto(
     string Name,
@@ -131,8 +127,7 @@ public sealed record ProviderLimitWindowDto(
     DateTimeOffset? ResetsAt,
     int? WindowDurationMinutes = null);
 /// <summary>
-/// Carries ProviderLimitsDto data between PocketPilot components.
-/// Its members form a serialized or in-process contract for callers.
+/// Groups a provider's quota windows with retrieval time and optional availability status.
 /// </summary>
 public sealed record ProviderLimitsDto(
     string Provider,
@@ -140,8 +135,7 @@ public sealed record ProviderLimitsDto(
     DateTimeOffset RetrievedAt,
     string? Status = null);
 /// <summary>
-/// Carries ApprovalRuleDto data between PocketPilot components.
-/// Its members form a serialized or in-process contract for callers.
+/// Stores a workspace-scoped approval rule for a tool and optional input pattern.
 /// </summary>
 public sealed record ApprovalRuleDto(
     string Id,
@@ -150,8 +144,8 @@ public sealed record ApprovalRuleDto(
     string? Pattern,
     DateTimeOffset CreatedAt);
 /// <summary>
-/// Lists the supported DecisionResolutionStatus values.
-/// Members identify states or choices used by PocketPilot.
+/// Reports whether resolving a decision succeeded, was repeated, missed, or arrived after expiry.
+/// The string enum values are part of the JSON contract.
 /// </summary>
 [JsonConverter(typeof(JsonStringEnumConverter))]
 public enum DecisionResolutionStatus
@@ -162,8 +156,7 @@ public enum DecisionResolutionStatus
     Expired,
 }
 /// <summary>
-/// Carries WorkspaceDto data between PocketPilot components.
-/// Its members form a serialized or in-process contract for callers.
+/// Identifies a persisted workspace and its allowed root directory.
 /// </summary>
 public sealed record WorkspaceDto(
     string Id,
@@ -171,8 +164,7 @@ public sealed record WorkspaceDto(
     string RootPath,
     DateTimeOffset CreatedAt);
 /// <summary>
-/// Carries SessionDto data between PocketPilot components.
-/// Its members form a serialized or in-process contract for callers.
+/// Describes a provider session, its workspace, engine identity, state, and interaction modes.
 /// </summary>
 public sealed record SessionDto(
     string Id,
@@ -189,8 +181,7 @@ public sealed record SessionDto(
     AgentTaskMode TaskMode = AgentTaskMode.Build)
 {
     /// <summary>
-    /// Provides the documented public member of this PocketPilot type.
-    /// Callers use it as part of the application API.
+    /// Builds a display label from provider, workspace folder, and short session ID.
     /// </summary>
     public string Label
     {
@@ -202,8 +193,7 @@ public sealed record SessionDto(
     }
 }
 /// <summary>
-/// Carries TurnDto data between PocketPilot components.
-/// Its members form a serialized or in-process contract for callers.
+/// Describes one prompt execution and its final text, error, timing, and usage when available.
 /// </summary>
 public sealed record TurnDto(
     string Id,
@@ -216,8 +206,7 @@ public sealed record TurnDto(
     DateTimeOffset? CompletedAt,
     TurnUsageDto? Usage = null);
 /// <summary>
-/// Carries ModelUsageDto data between PocketPilot components.
-/// Its members form a serialized or in-process contract for callers.
+/// Reports token and cost totals attributed to one model within a turn.
 /// </summary>
 public sealed record ModelUsageDto(
     string Model,
@@ -228,8 +217,7 @@ public sealed record ModelUsageDto(
     decimal? CostUsd,
     long? ContextWindowTokens);
 /// <summary>
-/// Carries TurnUsageDto data between PocketPilot components.
-/// Its members form a serialized or in-process contract for callers.
+/// Normalizes token, cost, model, and context usage for one turn.
 /// </summary>
 public sealed record TurnUsageDto(
     long InputTokens,
@@ -242,8 +230,7 @@ public sealed record TurnUsageDto(
     long? ContextWindowTokens,
     IReadOnlyList<ModelUsageDto>? Models = null);
 /// <summary>
-/// Carries UsageTotalsDto data between PocketPilot components.
-/// Its members form a serialized or in-process contract for callers.
+/// Aggregates token usage, optional cost, and turn count over a reporting scope.
 /// </summary>
 public sealed record UsageTotalsDto(
     long InputTokens,
@@ -253,8 +240,7 @@ public sealed record UsageTotalsDto(
     decimal? CostUsd,
     int TurnCount);
 /// <summary>
-/// Carries SessionUsageDto data between PocketPilot components.
-/// Its members form a serialized or in-process contract for callers.
+/// Associates aggregate usage and context information with one session.
 /// </summary>
 public sealed record SessionUsageDto(
     string SessionId,
@@ -266,23 +252,20 @@ public sealed record SessionUsageDto(
     long? ContextWindowTokens,
     string? Model);
 /// <summary>
-/// Carries ModelUsageTotalsDto data between PocketPilot components.
-/// Its members form a serialized or in-process contract for callers.
+/// Associates aggregate usage with a model and its provider.
 /// </summary>
 public sealed record ModelUsageTotalsDto(
     string Model,
     string Provider,
     UsageTotalsDto Totals);
 /// <summary>
-/// Carries DailyUsageDto data between PocketPilot components.
-/// Its members form a serialized or in-process contract for callers.
+/// Reports aggregate usage for one calendar date.
 /// </summary>
 public sealed record DailyUsageDto(
     string Date,
     UsageTotalsDto Totals);
 /// <summary>
-/// Carries WorkspaceUsageDto data between PocketPilot components.
-/// Its members form a serialized or in-process contract for callers.
+/// Summarizes workspace usage with per-session, per-model, and daily breakdowns.
 /// </summary>
 public sealed record WorkspaceUsageDto(
     string WorkspaceId,
@@ -293,13 +276,11 @@ public sealed record WorkspaceUsageDto(
     IReadOnlyList<ModelUsageTotalsDto> Models,
     IReadOnlyList<DailyUsageDto> Daily);
 /// <summary>
-/// Carries QuestionOptionDto data between PocketPilot components.
-/// Its members form a serialized or in-process contract for callers.
+/// Represents one selectable response and its supporting description.
 /// </summary>
 public sealed record QuestionOptionDto(string Label, string Description);
 /// <summary>
-/// Carries QuestionItemDto data between PocketPilot components.
-/// Its members form a serialized or in-process contract for callers.
+/// Defines a provider question, its options, selection mode, and secret-field flag.
 /// </summary>
 public sealed record QuestionItemDto(
     string Question,
@@ -308,13 +289,11 @@ public sealed record QuestionItemDto(
     IReadOnlyList<QuestionOptionDto> Options,
     bool IsSecret = false);
 /// <summary>
-/// Carries QuestionAnswerDto data between PocketPilot components.
-/// Its members form a serialized or in-process contract for callers.
+/// Associates a submitted answer with the question text it resolves.
 /// </summary>
 public sealed record QuestionAnswerDto(string Question, string Answer);
 /// <summary>
-/// Carries PendingDecisionDto data between PocketPilot components.
-/// Its members form a serialized or in-process contract for callers.
+/// Exposes a pending approval or question to local and remote decision surfaces.
 /// </summary>
 public sealed record PendingDecisionDto(
     string Id,
@@ -329,15 +308,13 @@ public sealed record PendingDecisionDto(
     bool HasSecretFields,
     DateTimeOffset CreatedAt);
 /// <summary>
-/// Carries DecisionResolutionResult data between PocketPilot components.
-/// Its members form a serialized or in-process contract for callers.
+/// Returns the outcome and optional explanation from a decision-resolution attempt.
 /// </summary>
 public sealed record DecisionResolutionResult(
     DecisionResolutionStatus Status,
     string? Message = null);
 /// <summary>
-/// Carries AttachmentDto data between PocketPilot components.
-/// Its members form a serialized or in-process contract for callers.
+/// Describes a local file attached to a turn, including its media type and byte size.
 /// </summary>
 public sealed record AttachmentDto(
     string Path,
@@ -346,14 +323,17 @@ public sealed record AttachmentDto(
     long Size)
 {
     /// <summary>
-    /// Gets, sets, or exposes the SizeLabel member value.
-    /// Callers use this member to access the containing type state.
+    /// Returns the attachment size in a compact human-readable form.
+    /// Values below 1 KiB are displayed in bytes, while larger values use binary-scaled units.
+    /// The value is derived from <see cref="Size"/> and is not serialized separately.
     /// </summary>
     public string SizeLabel => FormatSize(Size);
     /// <summary>
-    /// Performs the FormatSize operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Formats a byte count using B, KB, or MB units.
+    /// Binary scaling is used, so each unit after bytes represents 1024 of the prior unit.
+    /// Values in KB and MB are rounded to one decimal place when needed.
     /// </summary>
+    /// <param name="bytes">The non-negative byte count to display.</param>
     public static string FormatSize(long bytes)
     {
         if (bytes < 1024) return $"{bytes} B";
@@ -362,8 +342,7 @@ public sealed record AttachmentDto(
     }
 }
 /// <summary>
-/// Carries SavedSessionInfoDto data between PocketPilot components.
-/// Its members form a serialized or in-process contract for callers.
+/// Provides the provider session identifier, working directory, and preview needed to resume a saved session.
 /// </summary>
 public sealed record SavedSessionInfoDto(
     string Provider,
@@ -372,8 +351,7 @@ public sealed record SavedSessionInfoDto(
     string Preview,
     DateTimeOffset UpdatedAt);
 /// <summary>
-/// Carries RuntimeStatusDto data between PocketPilot components.
-/// Its members form a serialized or in-process contract for callers.
+/// Summarizes the running local runtime and the providers, channels, and work it currently tracks.
 /// </summary>
 public sealed record RuntimeStatusDto(
     string Version,
@@ -387,16 +365,14 @@ public sealed record RuntimeStatusDto(
     IReadOnlyList<string> Channels,
     bool AwayModeEnabled = false);
 /// <summary>
-/// Carries AwayModeStateDto data between PocketPilot components.
-/// Its members form a serialized or in-process contract for callers.
+/// Reports whether Away Mode is enabled and how many summary items are waiting.
 /// </summary>
 public sealed record AwayModeStateDto(
     bool Enabled,
     DateTimeOffset? EnabledAt,
     int QueuedSummaryCount);
 /// <summary>
-/// Carries AwaySummaryItemDto data between PocketPilot components.
-/// Its members form a serialized or in-process contract for callers.
+/// Represents one event retained for the user's While You Were Away summary.
 /// </summary>
 public sealed record AwaySummaryItemDto(
     string Id,
@@ -406,23 +382,20 @@ public sealed record AwaySummaryItemDto(
     string Summary,
     DateTimeOffset Timestamp);
 /// <summary>
-/// Carries AwaySummaryDto data between PocketPilot components.
-/// Its members form a serialized or in-process contract for callers.
+/// Returns Away Mode state and the events accumulated since it was enabled.
 /// </summary>
 public sealed record AwaySummaryDto(
     bool AwayModeEnabled,
     DateTimeOffset? Since,
     IReadOnlyList<AwaySummaryItemDto> Items);
 /// <summary>
-/// Carries CredentialStoreStatusDto data between PocketPilot components.
-/// Its members form a serialized or in-process contract for callers.
+/// Reports credential backend and configured key names without returning secret values.
 /// </summary>
 public sealed record CredentialStoreStatusDto(
     string Backend,
     IReadOnlyList<string> ConfiguredKeys);
 /// <summary>
-/// Carries CreateSessionRequest data between PocketPilot components.
-/// Its members form a serialized or in-process contract for callers.
+/// Requests a new provider session in an allowed working directory.
 /// </summary>
 public sealed record CreateSessionRequest(
     string Provider,
@@ -433,8 +406,7 @@ public sealed record CreateSessionRequest(
     string? ChannelPeerId = null,
     PermissionMode? PermissionMode = null);
 /// <summary>
-/// Carries AttachSessionRequest data between PocketPilot components.
-/// Its members form a serialized or in-process contract for callers.
+/// Requests attaching a PocketPilot session to an existing provider session.
 /// </summary>
 public sealed record AttachSessionRequest(
     string? Provider,
@@ -442,8 +414,7 @@ public sealed record AttachSessionRequest(
     string? ChannelType = null,
     string? ChannelPeerId = null);
 /// <summary>
-/// Carries StartTurnRequest data between PocketPilot components.
-/// Its members form a serialized or in-process contract for callers.
+/// Requests a new turn with optional file input and model overrides.
 /// </summary>
 public sealed record StartTurnRequest(
     string SessionId,
@@ -452,8 +423,7 @@ public sealed record StartTurnRequest(
     AttachmentDto? Attachment = null,
     TurnModelOptionsDto? ModelOptions = null);
 /// <summary>
-/// Carries HandoffRequestDto data between PocketPilot components.
-/// Its members form a serialized or in-process contract for callers.
+/// Describes a local process and workspace to hand off into an agent session.
 /// </summary>
 public sealed record HandoffRequestDto(
     string SessionId,
@@ -461,8 +431,7 @@ public sealed record HandoffRequestDto(
     int Pid,
     string? Engine = null);
 /// <summary>
-/// Carries HandoffResultDto data between PocketPilot components.
-/// Its members form a serialized or in-process contract for callers.
+/// Reports whether a process handoff succeeded and includes the created session when available.
 /// </summary>
 public sealed record HandoffResultDto(
     bool Ok,

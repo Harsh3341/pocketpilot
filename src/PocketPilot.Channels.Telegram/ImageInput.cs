@@ -14,13 +14,11 @@ public sealed record ImageSource(string FileId, string FileName, string MediaTyp
 public static class ImageInput
 {
     /// <summary>
-    /// Gets, sets, or exposes the 1024 member value.
-    /// Callers use this member to access the containing type state.
+    /// Maximum accepted attachment size for metadata checks and downloads, set to 10 MiB.
     /// </summary>
     public const long MaxImageBytes = 10 * 1024 * 1024;
     /// <summary>
-    /// Gets, sets, or exposes the DefaultPrompt member value.
-    /// Callers use this member to access the containing type state.
+    /// Default prompt used when an image arrives without a caption.
     /// </summary>
     public const string DefaultPrompt = "Look at this image.";
 
@@ -34,9 +32,11 @@ public static class ImageInput
             ["image/webp"] = ".webp",
         };
     /// <summary>
-    /// Provides the documented public member of this PocketPilot type.
-    /// Callers use it as part of the application API.
+    /// Selects the largest photo variant or validates an image document by MIME type and declared size.
+    /// Returns null source and null error when the message contains no image.
+    /// Unsupported or oversized attachments return a user-facing error without downloading.
     /// </summary>
+    /// <returns>The file metadata, a validation error, or two nulls when no image is present.</returns>
     public static (ImageSource? Source, string? Error) Describe(TelegramMessage message)
     {
         TelegramPhotoSize? photo = PickLargestPhoto(message.Photo);
@@ -63,8 +63,9 @@ public static class ImageInput
         return (new ImageSource(document.FileId, name, mime, document.FileSize), null);
     }
     /// <summary>
-    /// Performs the DownloadAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Downloads a previously described image into the local attachments directory.
+    /// Checks Telegram's reported size and applies the streaming limit during transfer.
+    /// Deletes the uniquely named partial file if transfer or validation fails.
     /// </summary>
     public static async Task<AttachmentDto> DownloadAsync(
         TelegramClient telegram, ImageSource source, string dataDir, CancellationToken ct = default)

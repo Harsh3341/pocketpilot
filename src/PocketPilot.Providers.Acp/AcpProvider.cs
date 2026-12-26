@@ -15,13 +15,11 @@ public sealed class AcpProvider(AcpProviderConfig config, IApprovalService appro
 {
     private readonly ConcurrentDictionary<string, Process> _runningProcesses = new();
     /// <summary>
-    /// Gets, sets, or exposes the Name member value.
-    /// Callers use this member to access the containing type state.
+    /// ACP provider name used to identify emitted runtime events.
     /// </summary>
     public string Name => config.Name;
     /// <summary>
-    /// Performs the RunTurnAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Starts one ACP subprocess, restores or creates its session, and streams protocol updates.
     /// </summary>
     public async Task RunTurnAsync(ProviderTurnContext context, ITurnEventSink sink, CancellationToken ct)
     {
@@ -169,8 +167,7 @@ public sealed class AcpProvider(AcpProviderConfig config, IApprovalService appro
         }
     }
     /// <summary>
-    /// Performs the InterruptAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Stops the ACP subprocess currently serving the requested session.
     /// </summary>
     public Task InterruptAsync(SessionDto session, string? providerTurnId, CancellationToken ct = default)
     {
@@ -179,20 +176,17 @@ public sealed class AcpProvider(AcpProviderConfig config, IApprovalService appro
         return Task.CompletedTask;
     }
     /// <summary>
-    /// Gets, sets, or exposes the ct member value.
-    /// Callers use this member to access the containing type state.
+    /// ACP does not expose saved sessions through this adapter.
     /// </summary>
     public Task<IReadOnlyList<SavedSessionInfoDto>> ListSavedSessionsAsync(int limit = 10, CancellationToken ct = default)
         => Task.FromResult<IReadOnlyList<SavedSessionInfoDto>>([]);
     /// <summary>
-    /// Performs the FindSavedSessionAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// ACP does not expose transcript lookup through this adapter.
     /// </summary>
     public Task<SavedSessionInfoDto?> FindSavedSessionAsync(string engineSessionId, CancellationToken ct = default)
         => Task.FromResult<SavedSessionInfoDto?>(null);
     /// <summary>
-    /// Performs the DisposeAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Terminates all active ACP child processes owned by this provider.
     /// </summary>
     public ValueTask DisposeAsync()
     {

@@ -14,6 +14,7 @@ dotnet publish (Join-Path $RepoRoot "src\PocketPilot.Cli\PocketPilot.Cli.csproj"
     -c Release -r $RuntimeIdentifier --self-contained true `
     -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
     -o $RuntimeOut
+if ($LASTEXITCODE -ne 0) { throw "Runtime publish failed." }
 
 Write-Host "2. Building PocketPilot Desktop IDE (Electron + Vite)..." -ForegroundColor Cyan
 Push-Location $DesktopDir

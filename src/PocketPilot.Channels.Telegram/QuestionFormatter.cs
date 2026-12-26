@@ -10,8 +10,9 @@ namespace PocketPilot.Channels.Telegram;
 public static class QuestionFormatter
 {
     /// <summary>
-    /// Performs the BuildHeader operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Creates the heading shared by Telegram question messages.
+    /// Source and project labels are HTML-escaped before rendering.
+    /// Includes the session label only when one is available.
     /// </summary>
     public static string BuildHeader(string source, string cwd, string? sessionLabel)
     {
@@ -26,8 +27,9 @@ public static class QuestionFormatter
         return $"<b>Question from {Html(sourceName)}</b>\n{projectLine}";
     }
     /// <summary>
-    /// Performs the RenderPrompt operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Renders one question, its options, and current multi-select choices.
+    /// Question labels, text, and option descriptions are escaped for Telegram HTML.
+    /// Choice markers are shown only for selected options in a multi-select question.
     /// </summary>
     public static string RenderPrompt(
         string headerHtml, QuestionItemDto question, int index, int total, IReadOnlyCollection<int> picked)
@@ -58,8 +60,9 @@ public static class QuestionFormatter
         return sb.ToString().TrimEnd();
     }
     /// <summary>
-    /// Performs the RenderFinal operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Renders submitted answers and resolution status as a final message.
+    /// Missing or blank answers display an em dash.
+    /// Question headings, answer text, and status are expected to be formatted as supplied except question data is escaped.
     /// </summary>
     public static string RenderFinal(
         string headerHtml,

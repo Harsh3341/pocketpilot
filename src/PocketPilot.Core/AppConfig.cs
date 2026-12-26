@@ -45,39 +45,33 @@ public sealed class AppConfig
     private readonly object _rootsLock = new();
     private List<string> _allowedRoots = new();
     /// <summary>
-    /// Gets, sets, or exposes the init member value.
-    /// Callers use this member to access the containing type state.
+    /// Complete Telegram settings, or null when that adapter is disabled.
     /// </summary>
     public TelegramConfig? Telegram { get; init; }
     /// <summary>
-    /// Gets, sets, or exposes the init member value.
-    /// Callers use this member to access the containing type state.
+    /// Complete Discord settings, or null when that adapter is disabled.
     /// </summary>
     public DiscordConfig? Discord { get; init; }
     /// <summary>
-    /// Gets, sets, or exposes the init member value.
-    /// Callers use this member to access the containing type state.
+    /// Complete Slack Socket Mode settings, or null when that adapter is disabled.
     /// </summary>
     public SlackConfig? Slack { get; init; }
     /// <summary>
-    /// Gets, sets, or exposes the init member value.
-    /// Callers use this member to access the containing type state.
+    /// Configured local ACP subprocesses read from <c>POCKETPILOT_ACP_PROVIDERS</c>.
     /// </summary>
     public IReadOnlyList<AcpProviderConfig> AcpProviders { get; init; } = Array.Empty<AcpProviderConfig>();
     /// <summary>
-    /// Gets, sets, or exposes the init member value.
-    /// Callers use this member to access the containing type state.
+    /// Initial Away Mode state loaded from <c>POCKETPILOT_AWAY_MODE</c>.
     /// </summary>
     public bool AwayModeDefault { get; init; }
     /// <summary>
-    /// Gets, sets, or exposes the true member value.
-    /// Callers use this member to access the containing type state.
+    /// True when roots came from explicit <c>ALLOWED_ROOTS</c> configuration.
     /// </summary>
     public bool HasExplicitAllowedRoots { get; init; } = true;
     /// <summary>
-    /// Provides the documented public member of this PocketPilot type.
-    /// Callers use it as part of the application API.
+    /// Configured workspace roots, expanded and normalized to absolute paths.
     /// </summary>
+    /// <remarks>The getter returns a snapshot. Roots added at runtime are also protected by the same lock.</remarks>
     public required IReadOnlyList<string> AllowedRoots
     {
         get
@@ -98,53 +92,43 @@ public sealed class AppConfig
         }
     }
     /// <summary>
-    /// Gets, sets, or exposes the 8787 member value.
-    /// Callers use this member to access the containing type state.
+    /// Loopback port used by the local approval bridge.
     /// </summary>
     public int ApprovalPort { get; init; } = 8787;
     /// <summary>
-    /// Gets, sets, or exposes the 1800 member value.
-    /// Callers use this member to access the containing type state.
+    /// Maximum wait for an unanswered approval before the runtime denies it.
     /// </summary>
     public int ApprovalTimeoutSec { get; init; } = 1800;
     /// <summary>
-    /// Gets, sets, or exposes the init member value.
-    /// Callers use this member to access the containing type state.
+    /// Executable name or path used to launch Claude Code.
     /// </summary>
     public string ClaudeBin { get; init; } = "claude";
     /// <summary>
-    /// Gets, sets, or exposes the init member value.
-    /// Callers use this member to access the containing type state.
+    /// Executable name or path used to launch Codex.
     /// </summary>
     public string CodexBin { get; init; } = "codex";
     /// <summary>
-    /// Gets, sets, or exposes the init member value.
-    /// Callers use this member to access the containing type state.
+    /// Executable name or path used to launch Antigravity.
     /// </summary>
     public string AntigravityBin { get; init; } = "agy";
     /// <summary>
-    /// Gets, sets, or exposes the init member value.
-    /// Callers use this member to access the containing type state.
+    /// Optional default Codex model passed to newly started turns.
     /// </summary>
     public string? CodexModel { get; init; }
     /// <summary>
-    /// Gets, sets, or exposes the init member value.
-    /// Callers use this member to access the containing type state.
+    /// Absolute directory for runtime state and the default Unix IPC socket.
     /// </summary>
     public string DataDir { get; init; } = ".data";
     /// <summary>
-    /// Gets, sets, or exposes the init member value.
-    /// Callers use this member to access the containing type state.
+    /// Prompt used when continuing a provider session through the handoff flow.
     /// </summary>
     public string HandoffSeedMessage { get; init; } = "hi continuing from here";
     /// <summary>
-    /// Gets, sets, or exposes the init member value.
-    /// Callers use this member to access the containing type state.
+    /// Named-pipe name on Windows or socket path on Unix used by local IPC clients.
     /// </summary>
     public string IpcEndpoint { get; init; } = DefaultIpcEndpoint(".data");
     /// <summary>
-    /// Gets, sets, or exposes the ApprovalHost member value.
-    /// Callers use this member to access the containing type state.
+    /// Loopback URL used by the approval bridge, derived from <see cref="ApprovalPort"/>.
     /// </summary>
     public string ApprovalHost => $"http://127.0.0.1:{ApprovalPort}";
 

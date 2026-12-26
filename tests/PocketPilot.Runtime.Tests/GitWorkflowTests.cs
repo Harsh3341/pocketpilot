@@ -6,8 +6,9 @@ using Xunit;
 
 namespace PocketPilot.Runtime.Tests;
 /// <summary>
-/// Represents the GitWorkflowTests type in PocketPilot.
-/// It groups related behavior and data used by the application.
+/// Exercises workspace Git staging, commit, and status against temporary repositories.
+/// The cases include staged-state transitions and branch/file metadata for clean, untracked, and detached states.
+/// This protects the repository explorer's view of Git state across common conditions.
 /// </summary>
 public sealed class GitWorkflowTests : IDisposable
 {
@@ -15,8 +16,8 @@ public sealed class GitWorkflowTests : IDisposable
     private readonly AppConfig _config;
     private readonly WorkspaceFileGitService _service;
     /// <summary>
-    /// Provides the documented public member of this PocketPilot type.
-    /// Callers use it as part of the application API.
+    /// Creates an isolated repository root and configures the workspace Git service.
+    /// Git mutations in these tests therefore cannot affect the user's repository.
     /// </summary>
     public GitWorkflowTests()
     {
@@ -30,8 +31,7 @@ public sealed class GitWorkflowTests : IDisposable
         _service = new WorkspaceFileGitService(_config);
     }
     /// <summary>
-    /// Performs the StageUnstageAndCommit_UpdatesIsStagedAndCreatesCommit operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Verifies StageUnstageAndCommit UpdatesIsStagedAndCreatesCommit.
     /// </summary>
     [Fact]
     public async Task StageUnstageAndCommit_UpdatesIsStagedAndCreatesCommit()
@@ -109,6 +109,9 @@ public sealed class GitWorkflowTests : IDisposable
         Assert.Equal(1, detached.Changes.Single(change => change.Path == "tracked.txt").Additions);
     }
 
+    /// <summary>
+    /// Releases the temporary files and resources owned by this test fixture.
+    /// </summary>
     private static void RunGit(string cwd, params string[] args)
     {
         ProcessStartInfo psi = new()
@@ -126,10 +129,6 @@ public sealed class GitWorkflowTests : IDisposable
         if (p.ExitCode != 0)
             throw new InvalidOperationException($"git {string.Join(' ', args)} failed: {p.StandardError.ReadToEnd()}");
     }
-    /// <summary>
-    /// Performs the Dispose operation.
-    /// It exposes this behavior to callers of the containing type.
-    /// </summary>
     public void Dispose()
     {
         try

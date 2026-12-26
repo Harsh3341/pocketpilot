@@ -13,18 +13,15 @@ public sealed class RuntimeEventBus : ITurnEventSink
     private sealed class Subscription
     {
         /// <summary>
-        /// Gets, sets, or exposes the init member value.
-        /// Callers use this member to access the containing type state.
+        /// Unique dictionary key used to remove this subscriber on iterator completion.
         /// </summary>
         public required Guid Id { get; init; }
         /// <summary>
-        /// Gets, sets, or exposes the init member value.
-        /// Callers use this member to access the containing type state.
+        /// Optional session ID used to filter events before they enter the subscriber channel.
         /// </summary>
         public required string? SessionFilter { get; init; }
         /// <summary>
-        /// Gets, sets, or exposes the init member value.
-        /// Callers use this member to access the containing type state.
+        /// Bounded event queue with drop-oldest behavior for slow consumers.
         /// </summary>
         public required Channel<RuntimeEvent> Channel { get; init; }
     }

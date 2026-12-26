@@ -6,7 +6,9 @@ using PocketPilot.Core;
 namespace PocketPilot.Channels.Discord;
 
 /// <summary>
-/// Minimal Discord REST API v10 client for sending/editing messages and responding to interactions.
+/// Calls Discord REST API v10 for outbound messages and interaction acknowledgements.
+/// The configured bot token is sent using Discord's Bot authorization scheme.
+/// Message content is split to stay within the per-message text limit.
 /// </summary>
 public sealed class DiscordRestClient : IDisposable
 {
@@ -14,8 +16,8 @@ public sealed class DiscordRestClient : IDisposable
     private readonly HttpClient _http;
     private readonly string _apiBase;
     /// <summary>
-    /// Gets, sets, or exposes the apiBase member value.
-    /// Callers use this member to access the containing type state.
+    /// Creates an HTTP client for the configured bot and REST API base.
+    /// The token is stored in the client's authorization header for requests.
     /// </summary>
     public DiscordRestClient(string botToken, string apiBase = "https://discord.com/api/v10")
     {
@@ -25,8 +27,8 @@ public sealed class DiscordRestClient : IDisposable
         _http.DefaultRequestHeaders.UserAgent.ParseAdd("PocketPilot/0.3 (+https://github.com/pocketpilot)");
     }
     /// <summary>
-    /// Performs the SendMessageAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Sends message chunks and returns the last created message identifier.
+    /// Optional components are attached only to the final chunk.
     /// </summary>
     public async Task<string?> SendMessageAsync(
         string channelId,
@@ -65,8 +67,8 @@ public sealed class DiscordRestClient : IDisposable
         return lastMessageId;
     }
     /// <summary>
-    /// Performs the EditMessageAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Edits a previously sent Discord message with bounded content.
+    /// Request failures are logged so the channel event loop can continue.
     /// </summary>
     public async Task EditMessageAsync(
         string channelId,
@@ -97,8 +99,8 @@ public sealed class DiscordRestClient : IDisposable
         }
     }
     /// <summary>
-    /// Performs the RespondInteractionUpdateAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Acknowledges a Discord interaction with an updated message payload.
+    /// It uses the short-lived interaction token supplied by Discord.
     /// </summary>
     public async Task RespondInteractionUpdateAsync(
         string interactionId,
@@ -128,8 +130,9 @@ public sealed class DiscordRestClient : IDisposable
         }
     }
     /// <summary>
-    /// Provides the documented public member of this PocketPilot type.
-    /// Callers use it as part of the application API.
+    /// Builds approve and deny controls associated with a pending decision.
+    /// Each button carries the decision identifier in its custom ID.
+    /// The adapter routes the resulting interaction to runtime approval resolution.
     /// </summary>
     public static object[] BuildApprovalButtons(string decisionId) =>
     [
@@ -191,8 +194,8 @@ public sealed class DiscordRestClient : IDisposable
         return result;
     }
     /// <summary>
-    /// Performs the Dispose operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Disposes the HTTP client and its connection pool.
+    /// This client cannot be used after disposal.
     /// </summary>
     public void Dispose() => _http.Dispose();
 }

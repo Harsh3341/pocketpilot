@@ -9,14 +9,16 @@ using Xunit;
 
 namespace PocketPilot.Runtime.Tests;
 /// <summary>
-/// Represents the CredentialStoreTests type in PocketPilot.
-/// It groups related behavior and data used by the application.
+/// Exercises credential persistence and its IPC management surface.
+/// The tests verify protected storage, restrictive Unix permissions, configuration fallback, and status responses that reveal key names without secret values.
+/// These checks protect credentials on disk and across the local runtime boundary.
 /// </summary>
 public sealed class CredentialStoreTests
 {
     /// <summary>
-    /// Performs the OsCredentialStore_EncryptsRoundTrip_AndConfigFallsBackToStore operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Verifies channel credentials round-trip through the platform store and AppConfig fallback.
+    /// Windows storage must not contain the plaintext token, while Unix storage is restricted to the owner.
+    /// The test restores environment variables after checking that key names and values remain distinct.
     /// </summary>
     [Fact]
     public void OsCredentialStore_EncryptsRoundTrip_AndConfigFallsBackToStore()
@@ -24,6 +26,9 @@ public sealed class CredentialStoreTests
         string tempDir = Path.Combine(Path.GetTempPath(), $"pp-cred-{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempDir);
         string storeFile = Path.Combine(tempDir, "credentials.dat");
+        UnixFileMode existingDirectoryMode = UnixFileMode.UserRead | UnixFileMode.UserWrite |
+            UnixFileMode.UserExecute | UnixFileMode.GroupRead | UnixFileMode.GroupExecute;
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(tempDir, existingDirectoryMode);
 
         Dictionary<string, string?> saved = new();
         string[] keys =
@@ -47,6 +52,13 @@ public sealed class CredentialStoreTests
             store.Set("DISCORD_BOT_TOKEN", "secret-discord-token");
             store.Set("DISCORD_ALLOWED_CHANNEL_ID", "chan-99");
             store.Set("DISCORD_ALLOWED_USER_ID", "user-42");
+
+            if (!OperatingSystem.IsWindows())
+            {
+                UnixFileMode ownerOnlyFile = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+                Assert.Equal(ownerOnlyFile, File.GetUnixFileMode(storeFile));
+                Assert.Equal(existingDirectoryMode, File.GetUnixFileMode(tempDir));
+            }
 
             // On Windows, verify the file on disk does NOT contain plaintext secret
             if (OperatingSystem.IsWindows())
@@ -75,9 +87,37 @@ public sealed class CredentialStoreTests
             try { Directory.Delete(tempDir, recursive: true); } catch { }
         }
     }
+
     /// <summary>
-    /// Performs the CredentialsIpc_SetsListsAndDeletes_WithoutLeakingValues operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Confirms a new Unix credential directory is created with owner-only access.
+    /// The test uses a fresh nested path so it does not change permissions on a shared temporary directory.
+    /// Windows skips the filesystem-mode assertion because its credential backend uses DPAPI.
+    /// </summary>
+    [Fact]
+    public void OsCredentialStore_CreatesPrivateDirectoryForNewStorePath()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        string root = Path.Combine(Path.GetTempPath(), "pp-credential-dir-test-" + Guid.NewGuid().ToString("N"));
+        string privateDir = Path.Combine(root, "credentials");
+        try
+        {
+            OsCredentialStore store = new(Path.Combine(privateDir, "credentials.json"));
+            store.Set("TELEGRAM_BOT_TOKEN", "secret");
+
+            UnixFileMode ownerOnlyDirectory = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+            Assert.Equal(ownerOnlyDirectory, File.GetUnixFileMode(privateDir));
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch { }
+        }
+    }
+
+    /// <summary>
+    /// Verifies credentials can be set, listed, and deleted through the local IPC surface.
+    /// The returned status may expose configured key names but must never include credential values.
+    /// A temporary runtime endpoint and data directory isolate this round trip from other tests.
     /// </summary>
     [Fact]
     public async Task CredentialsIpc_SetsListsAndDeletes_WithoutLeakingValues()

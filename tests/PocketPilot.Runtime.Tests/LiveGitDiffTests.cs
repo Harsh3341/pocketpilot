@@ -6,15 +6,16 @@ using Xunit;
 
 namespace PocketPilot.Runtime.Tests;
 /// <summary>
-/// Represents the LiveGitDiffTests type in PocketPilot.
-/// It groups related behavior and data used by the application.
+/// Covers live Git status notifications and commit history inspection.
+/// The tests verify a file edit reaches the workspace watcher and that recent commits and diffs are available from a temporary repository.
+/// These checks connect filesystem changes to the Git views exposed by the runtime.
 /// </summary>
 public sealed class LiveGitDiffTests : IDisposable
 {
     private readonly string _repoDir;
     /// <summary>
-    /// Provides the documented public member of this PocketPilot type.
-    /// Callers use it as part of the application API.
+    /// Creates the temporary repository watched by the live Git diff tests.
+    /// The watcher and commit queries operate only on this fixture repository.
     /// </summary>
     public LiveGitDiffTests()
     {
@@ -22,16 +23,14 @@ public sealed class LiveGitDiffTests : IDisposable
         Directory.CreateDirectory(_repoDir);
     }
     /// <summary>
-    /// Performs the Dispose operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Releases the temporary files and resources owned by this test fixture.
     /// </summary>
     public void Dispose()
     {
         try { Directory.Delete(_repoDir, recursive: true); } catch { }
     }
     /// <summary>
-    /// Performs the WorkspaceWatcher_EmitsGitStatusChanged_WhenFileModified operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Verifies WorkspaceWatcher EmitsGitStatusChanged WhenFileModified.
     /// </summary>
     [Fact]
     public async Task WorkspaceWatcher_EmitsGitStatusChanged_WhenFileModified()
@@ -70,8 +69,7 @@ public sealed class LiveGitDiffTests : IDisposable
         Assert.Contains(received.Status.Changes, c => c.Path == "hello.txt");
     }
     /// <summary>
-    /// Performs the ListRecentCommits_AndCommitDiff_WorkInGitRepo operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Verifies ListRecentCommits AndCommitDiff WorkInGitRepo.
     /// </summary>
     [Fact]
     public async Task ListRecentCommits_AndCommitDiff_WorkInGitRepo()

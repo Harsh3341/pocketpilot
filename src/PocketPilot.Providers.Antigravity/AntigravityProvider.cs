@@ -17,19 +17,18 @@ public sealed class AntigravityProvider : IAgentProvider, IAgentUsageLimits
     private ProviderLimitsDto? _cachedLimits;
     private DateTimeOffset _cachedAt;
     /// <summary>
-    /// Gets, sets, or exposes the Name member value.
-    /// Callers use this member to access the containing type state.
+    /// Stable provider identifier used in session records.
     /// </summary>
     public string Name => "antigravity";
     /// <summary>
-    /// Gets, sets, or exposes the get member value.
-    /// Callers use this member to access the containing type state.
+    /// Resolved executable path selected during provider construction.
     /// </summary>
     public string ResolvedCommand { get; }
     /// <summary>
-    /// Provides the documented public member of this PocketPilot type.
-    /// Callers use it as part of the application API.
+    /// Resolves the Antigravity CLI and configures its ACP adapter.
     /// </summary>
+    /// <param name="config">Application settings, including the CLI override and workspace roots.</param>
+    /// <param name="approvals">Runtime approval service used for ACP permission requests.</param>
     public AntigravityProvider(AppConfig config, IApprovalService approvals)
     {
         ResolvedCommand = ResolveCliPath(config.AntigravityBin);
@@ -38,32 +37,27 @@ public sealed class AntigravityProvider : IAgentProvider, IAgentUsageLimits
             approvals);
     }
     /// <summary>
-    /// Performs the RunTurnAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Delegates turn execution to the configured Antigravity ACP subprocess.
     /// </summary>
     public Task RunTurnAsync(ProviderTurnContext context, ITurnEventSink sink, CancellationToken ct)
         => _acp.RunTurnAsync(context, sink, ct);
     /// <summary>
-    /// Performs the InterruptAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Delegates interruption to the ACP subprocess for the specified session.
     /// </summary>
     public Task InterruptAsync(SessionDto session, string? providerTurnId, CancellationToken ct = default)
         => _acp.InterruptAsync(session, providerTurnId, ct);
     /// <summary>
-    /// Gets, sets, or exposes the ct member value.
-    /// Callers use this member to access the containing type state.
+    /// Antigravity ACP does not expose saved-session discovery.
     /// </summary>
     public Task<IReadOnlyList<SavedSessionInfoDto>> ListSavedSessionsAsync(int limit = 10, CancellationToken ct = default)
         => _acp.ListSavedSessionsAsync(limit, ct);
     /// <summary>
-    /// Performs the FindSavedSessionAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Antigravity ACP does not expose saved-session lookup.
     /// </summary>
     public Task<SavedSessionInfoDto?> FindSavedSessionAsync(string engineSessionId, CancellationToken ct = default)
         => _acp.FindSavedSessionAsync(engineSessionId, ct);
     /// <summary>
-    /// Performs the GetUsageLimitsAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Returns cached Antigravity quota data, refreshing it at most once per minute.
     /// </summary>
     public async Task<ProviderLimitsDto?> GetUsageLimitsAsync(CancellationToken ct = default)
     {
@@ -193,8 +187,7 @@ public sealed class AntigravityProvider : IAgentProvider, IAgentUsageLimits
     private static string? ReadString(JsonElement element, string name)
         => element.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
     /// <summary>
-    /// Performs the DisposeAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Disposes the delegated ACP adapter and any active child process.
     /// </summary>
     public async ValueTask DisposeAsync()
     {

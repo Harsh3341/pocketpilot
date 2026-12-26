@@ -77,7 +77,7 @@ interface RuntimeState {
   deleteSession: (sessionId: string) => Promise<boolean>;
   updateSession: (sessionId: string, changes: { title?: string; provider?: string }) => Promise<void>;
   startTurn: (sessionId: string, prompt: string) => Promise<void>;
-  enqueueTurn: (sessionId: string, prompt: string, mode?: FollowUpMode) => Promise<void>;
+  enqueueTurn: (sessionId: string, prompt: string, mode?: FollowUpMode) => Promise<boolean>;
   setModelOptions: (sessionId: string, options: TurnModelOptionsDto) => void;
   cancelQueuedTurn: (sessionId: string, queuedTurnId: string) => Promise<void>;
   forkSession: (sessionId: string, title?: string) => Promise<SessionDto | null>;
@@ -93,7 +93,7 @@ interface RuntimeState {
   deleteApprovalRule: (ruleId: string) => Promise<void>;
   refreshGitStatus: (cwd: string) => Promise<void>;
   openWorkspaceFile: (cwd: string, relativePath: string) => Promise<void>;
-  saveOpenFile: (cwd: string, content: string) => Promise<void>;
+  saveOpenFile: (cwd: string, content: string) => Promise<boolean>;
   closeOpenFile: () => void;
   openGitDiff: (cwd: string, relativePath: string, baseRef?: string, targetRef?: string, switchTab?: boolean) => Promise<void>;
   closeOpenDiff: () => void;
@@ -367,8 +367,10 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => ({
       const modelOptions = get().modelOptionsBySession[sessionId];
       await bridge().call<QueuedTurnDto | null>('turns.queue', { sessionId, prompt, mode, modelOptions });
       set({ errorBanner: null });
+      return true;
     } catch (err) {
       set({ errorBanner: err instanceof Error ? err.message : String(err) });
+      return false;
     }
   },
 
@@ -512,13 +514,15 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => ({
 
   saveOpenFile: async (cwd, content) => {
     const file = get().openFile;
-    if (!file) return;
+    if (!file) return false;
     try {
       await bridge().call('files.write', { cwd, relativePath: file.relativePath, content });
       set({ openFile: { ...file, content }, errorBanner: null });
       void get().refreshGitStatus(cwd);
+      return true;
     } catch (err) {
       set({ errorBanner: err instanceof Error ? err.message : String(err) });
+      return false;
     }
   },
 

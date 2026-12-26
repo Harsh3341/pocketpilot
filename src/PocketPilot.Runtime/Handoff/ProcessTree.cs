@@ -6,13 +6,15 @@ namespace PocketPilot.Runtime.Handoff;
 
 /// <summary>
 /// Walks parent processes to find the agent that started a command.
+/// Uses native process snapshots on Windows and process metadata on Unix-like systems.
+/// Returns zero when no matching ancestor can be identified.
 /// </summary>
 public static class ProcessTree
 {
     private static readonly string[] AgentNames = { "claude", "codex" };
     /// <summary>
-    /// Performs the FindAgentAncestor operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Finds a Claude or Codex ancestor, optionally restricted to a specific executable name.
+    /// Stops after twelve parent links and returns zero on lookup failure.
     /// </summary>
     public static int FindAgentAncestor(int startPid, string? requiredName = null)
     {
@@ -60,18 +62,15 @@ public static class ProcessTree
     private sealed class ProcessEntry
     {
         /// <summary>
-        /// Gets, sets, or exposes the Pid member value.
-        /// Callers use this member to access the containing type state.
+        /// Operating-system process identifier from the captured process snapshot.
         /// </summary>
         public int Pid;
         /// <summary>
-        /// Gets, sets, or exposes the ParentPid member value.
-        /// Callers use this member to access the containing type state.
+        /// Parent process identifier used while walking the ancestry chain.
         /// </summary>
         public int ParentPid;
         /// <summary>
-        /// Gets, sets, or exposes the Name member value.
-        /// Callers use this member to access the containing type state.
+        /// Executable name used to identify supported agent processes.
         /// </summary>
         public string Name = "";
     }
@@ -156,56 +155,50 @@ public static class ProcessTree
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    /// <summary>
+    /// Windows Tool Help process record with the native field order and string layout.
+    /// Field names and types must match the Win32 structure for P/Invoke enumeration.
+    /// </summary>
     private struct PROCESSENTRY32W
     {
         /// <summary>
-        /// Gets, sets, or exposes the dwSize member value.
-        /// Callers use this member to access the containing type state.
+        /// Size of this structure in bytes, initialized before the first snapshot read.
         /// </summary>
         public uint dwSize;
         /// <summary>
-        /// Gets, sets, or exposes the cntUsage member value.
-        /// Callers use this member to access the containing type state.
+        /// Legacy process-use count returned by the native API.
         /// </summary>
         public uint cntUsage;
         /// <summary>
-        /// Gets, sets, or exposes the th32ProcessID member value.
-        /// Callers use this member to access the containing type state.
+        /// Process identifier of this snapshot row.
         /// </summary>
         public uint th32ProcessID;
         /// <summary>
-        /// Gets, sets, or exposes the th32DefaultHeapID member value.
-        /// Callers use this member to access the containing type state.
+        /// Default heap identifier, retained to preserve native structure layout.
         /// </summary>
         public IntPtr th32DefaultHeapID;
         /// <summary>
-        /// Gets, sets, or exposes the th32ModuleID member value.
-        /// Callers use this member to access the containing type state.
+        /// Module identifier, retained to preserve native structure layout.
         /// </summary>
         public uint th32ModuleID;
         /// <summary>
-        /// Gets, sets, or exposes the cntThreads member value.
-        /// Callers use this member to access the containing type state.
+        /// Thread count reported for the process.
         /// </summary>
         public uint cntThreads;
         /// <summary>
-        /// Gets, sets, or exposes the th32ParentProcessID member value.
-        /// Callers use this member to access the containing type state.
+        /// Parent process identifier used by the ancestry walk.
         /// </summary>
         public uint th32ParentProcessID;
         /// <summary>
-        /// Gets, sets, or exposes the pcPriClassBase member value.
-        /// Callers use this member to access the containing type state.
+        /// Base priority reported by the native process snapshot.
         /// </summary>
         public int pcPriClassBase;
         /// <summary>
-        /// Gets, sets, or exposes the dwFlags member value.
-        /// Callers use this member to access the containing type state.
+        /// Native process flags, retained to preserve structure layout.
         /// </summary>
         public uint dwFlags;
         /// <summary>
-        /// Gets, sets, or exposes the szExeFile member value.
-        /// Callers use this member to access the containing type state.
+        /// Null-terminated executable name stored in the fixed native buffer.
         /// </summary>
         [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
         public string szExeFile;

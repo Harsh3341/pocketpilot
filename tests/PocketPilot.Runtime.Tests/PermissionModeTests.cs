@@ -8,8 +8,9 @@ using Xunit;
 
 namespace PocketPilot.Runtime.Tests;
 /// <summary>
-/// Represents the PermissionModeTests type in PocketPilot.
-/// It groups related behavior and data used by the application.
+/// Covers automatic tool approval rules and the limits of permission modes.
+/// The cases distinguish edit and shell requests, persisted project rules, unmatched patterned rules, and explicit user questions.
+/// This keeps approval behavior fail-closed when a rule cannot be evaluated precisely.
 /// </summary>
 public sealed class PermissionModeTests : IDisposable
 {
@@ -19,8 +20,8 @@ public sealed class PermissionModeTests : IDisposable
     private readonly ApprovalManager _approvals;
     private readonly WorkspaceDto _workspace;
     /// <summary>
-    /// Provides the documented public member of this PocketPilot type.
-    /// Callers use it as part of the application API.
+    /// Initializes an isolated SQLite store, event bus, approval manager, and workspace.
+    /// The fixture lets permission decisions exercise their persisted project-scoped rules.
     /// </summary>
     public PermissionModeTests()
     {
@@ -32,8 +33,7 @@ public sealed class PermissionModeTests : IDisposable
         _workspace = _store.EnsureWorkspace(_tempDir);
     }
     /// <summary>
-    /// Performs the Dispose operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Releases the temporary files and resources owned by this test fixture.
     /// </summary>
     public void Dispose()
     {
@@ -41,8 +41,7 @@ public sealed class PermissionModeTests : IDisposable
         try { Directory.Delete(_tempDir, recursive: true); } catch { }
     }
     /// <summary>
-    /// Performs the FullAccess_AutoApprovesToolRequests operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Verifies FullAccess AutoApprovesToolRequests.
     /// </summary>
     [Fact]
     public async Task FullAccess_AutoApprovesToolRequests()
@@ -57,8 +56,7 @@ public sealed class PermissionModeTests : IDisposable
         Assert.Empty(_approvals.ListPending());
     }
     /// <summary>
-    /// Performs the AutoAcceptEdits_AllowsEdits_PromptsForShell operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Verifies AutoAcceptEdits AllowsEdits PromptsForShell.
     /// </summary>
     [Fact]
     public async Task AutoAcceptEdits_AllowsEdits_PromptsForShell()
@@ -80,8 +78,7 @@ public sealed class PermissionModeTests : IDisposable
         Assert.Equal(ApprovalDecision.Deny, await bashTask);
     }
     /// <summary>
-    /// Performs the AlwaysAllowInProject_PersistsRule_AndAutoApprovesFutureCallsUntilRevoked operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Verifies AlwaysAllowInProject PersistsRule AndAutoApprovesFutureCallsUntilRevoked.
     /// </summary>
     [Fact]
     public async Task AlwaysAllowInProject_PersistsRule_AndAutoApprovesFutureCallsUntilRevoked()
@@ -113,9 +110,25 @@ public sealed class PermissionModeTests : IDisposable
         _approvals.ResolveApproval(_approvals.ListPending()[0].Id, ApprovalDecision.Deny, "test");
         Assert.Equal(ApprovalDecision.Deny, await third);
     }
+
     /// <summary>
-    /// Performs the FullAccess_NeverBypassesUserQuestions operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Verifies that a stored command pattern cannot grant a broad tool approval until pattern matching is implemented.
+    /// </summary>
+    [Fact]
+    public void PatternedApprovalRule_DoesNotAutoApproveWithoutPatternMatching()
+    {
+        _store.UpsertApprovalRule(_tempDir, "Bash", "rm -rf *");
+        Assert.False(_store.HasMatchingApprovalRule(_tempDir, "Bash"));
+
+        _store.UpsertApprovalRule(_tempDir, "Bash");
+        Assert.True(_store.HasMatchingApprovalRule(_tempDir, "Bash"));
+    }
+
+    /// <summary>
+    /// Ensures full access permission mode still asks the user to answer questions.
+    /// </summary>
+    /// <summary>
+    /// Verifies FullAccess NeverBypassesUserQuestions.
     /// </summary>
     [Fact]
     public async Task FullAccess_NeverBypassesUserQuestions()

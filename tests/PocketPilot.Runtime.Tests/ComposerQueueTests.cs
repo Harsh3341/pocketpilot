@@ -8,47 +8,41 @@ using Xunit;
 
 namespace PocketPilot.Runtime.Tests;
 /// <summary>
-/// Represents the ComposerQueueTests type in PocketPilot.
-/// It groups related behavior and data used by the application.
+/// Covers queued turns and conversation context handoff behavior.
+/// Tests verify queued turns start after the active turn and that fork, clear, and provider-switch operations preserve intended context.
+/// This guards sequencing and context retention when users continue or redirect work.
 /// </summary>
 public sealed class ComposerQueueTests : IDisposable
 {
     private sealed class ControlledProvider(string name = "mock") : IAgentProvider, IAgentModelCatalog
     {
         /// <summary>
-        /// Gets, sets, or exposes the Name member value.
-        /// Callers use this member to access the containing type state.
+        /// Returns the provider identifier used by the runtime when routing this fixture.
         /// </summary>
         public string Name => name;
         /// <summary>
-        /// Gets, sets, or exposes the get member value.
-        /// Callers use this member to access the containing type state.
+        /// Provides the FirstTurnGate fixture behavior required by the surrounding tests.
         /// </summary>
         public TaskCompletionSource FirstTurnGate { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         /// <summary>
-        /// Gets, sets, or exposes the get member value.
-        /// Callers use this member to access the containing type state.
+        /// Provides the ExecutedPrompts fixture behavior required by the surrounding tests.
         /// </summary>
         public List<string> ExecutedPrompts { get; } = [];
         /// <summary>
-        /// Gets, sets, or exposes the get member value.
-        /// Callers use this member to access the containing type state.
+        /// Provides the SecondTurnDone fixture behavior required by the surrounding tests.
         /// </summary>
         public TaskCompletionSource SecondTurnDone { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         /// <summary>
-        /// Gets, sets, or exposes the set member value.
-        /// Callers use this member to access the containing type state.
+        /// Provides the SecondTurnOptions fixture behavior required by the surrounding tests.
         /// </summary>
         public TurnModelOptionsDto? SecondTurnOptions { get; private set; }
         /// <summary>
-        /// Gets, sets, or exposes the ct member value.
-        /// Callers use this member to access the containing type state.
+        /// Provides the ListModelsAsync fixture behavior required by the surrounding tests.
         /// </summary>
         public Task<IReadOnlyList<ProviderModelDto>> ListModelsAsync(CancellationToken ct = default)
             => Task.FromResult<IReadOnlyList<ProviderModelDto>>([new("test-model", "Test Model", ["high"])]);
         /// <summary>
-        /// Performs the RunTurnAsync operation.
-        /// It exposes this behavior to callers of the containing type.
+        /// Verifies RunTurnAsync.
         /// </summary>
         public async Task RunTurnAsync(ProviderTurnContext context, ITurnEventSink sink, CancellationToken ct)
         {
@@ -66,34 +60,30 @@ public sealed class ComposerQueueTests : IDisposable
             }
         }
         /// <summary>
-        /// Performs the InterruptAsync operation.
-        /// It exposes this behavior to callers of the containing type.
+        /// Exercises InterruptAsync through the test fixture's observable contract.
         /// </summary>
         public Task InterruptAsync(SessionDto session, string? providerTurnId, CancellationToken ct = default)
             => Task.CompletedTask;
         /// <summary>
-        /// Gets, sets, or exposes the ct member value.
-        /// Callers use this member to access the containing type state.
+        /// Provides the ListSavedSessionsAsync fixture behavior required by the surrounding tests.
         /// </summary>
         public Task<IReadOnlyList<SavedSessionInfoDto>> ListSavedSessionsAsync(int limit = 10, CancellationToken ct = default)
             => Task.FromResult<IReadOnlyList<SavedSessionInfoDto>>([]);
         /// <summary>
-        /// Performs the FindSavedSessionAsync operation.
-        /// It exposes this behavior to callers of the containing type.
+        /// Provides the FindSavedSessionAsync fixture behavior required by the surrounding tests.
         /// </summary>
         public Task<SavedSessionInfoDto?> FindSavedSessionAsync(string engineSessionId, CancellationToken ct = default)
             => Task.FromResult<SavedSessionInfoDto?>(null);
         /// <summary>
-        /// Performs the DisposeAsync operation.
-        /// It exposes this behavior to callers of the containing type.
+        /// Provides the DisposeAsync fixture value used by the surrounding integration test.
         /// </summary>
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
     private readonly string _tempDir;
     /// <summary>
-    /// Provides the documented public member of this PocketPilot type.
-    /// Callers use it as part of the application API.
+    /// Creates a temporary data directory for composer queue and handoff tests.
+    /// The matching dispose method removes saved session context after each test.
     /// </summary>
     public ComposerQueueTests()
     {
@@ -101,16 +91,14 @@ public sealed class ComposerQueueTests : IDisposable
         Directory.CreateDirectory(_tempDir);
     }
     /// <summary>
-    /// Performs the Dispose operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Releases the temporary files and resources owned by this test fixture.
     /// </summary>
     public void Dispose()
     {
         try { Directory.Delete(_tempDir, recursive: true); } catch { }
     }
     /// <summary>
-    /// Performs the EnqueueTurn_QueuesWhileRunning_AndAutoRunsNextOnCompletion operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Verifies EnqueueTurn QueuesWhileRunning AndAutoRunsNextOnCompletion.
     /// </summary>
     [Fact]
     public async Task EnqueueTurn_QueuesWhileRunning_AndAutoRunsNextOnCompletion()
@@ -147,8 +135,7 @@ public sealed class ComposerQueueTests : IDisposable
         Assert.Empty(await runtime.ListQueuedTurnsAsync(session.Id));
     }
     /// <summary>
-    /// Performs the ForkAndClearSessionContext_WorkCorrectly operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Verifies ForkAndClearSessionContext WorkCorrectly.
     /// </summary>
     [Fact]
     public async Task ForkAndClearSessionContext_WorkCorrectly()

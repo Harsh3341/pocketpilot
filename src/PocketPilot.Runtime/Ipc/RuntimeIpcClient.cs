@@ -10,7 +10,9 @@ using PocketPilot.Contracts;
 namespace PocketPilot.Runtime.Ipc;
 
 /// <summary>
-/// JSON-RPC 2.0 client connecting to PocketPilotRuntime over Named Pipes or Unix Sockets.
+/// JSON-RPC 2.0 client connecting to PocketPilotRuntime over Named Pipes or Unix sockets.
+/// Request responses share one reader loop while writes are serialized on the connection.
+/// Event subscriptions fan out locally and apply each caller's session filter independently.
 /// </summary>
 public sealed class RuntimeIpcClient(string endpoint) : IRuntimeClient, IAsyncDisposable
 {
@@ -26,8 +28,7 @@ public sealed class RuntimeIpcClient(string endpoint) : IRuntimeClient, IAsyncDi
     private int _nextId;
     private bool _subscribed;
     /// <summary>
-    /// Performs the ConnectAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Opens the platform-local IPC endpoint once and starts the response reader. Concurrent callers share the same connection attempt.
     /// </summary>
     public async Task ConnectAsync(CancellationToken ct = default)
     {
@@ -60,180 +61,153 @@ public sealed class RuntimeIpcClient(string endpoint) : IRuntimeClient, IAsyncDi
         }
     }
     /// <summary>
-    /// Performs the GetStatusAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Requests the runtime status snapshot over local IPC.
     /// </summary>
     public Task<RuntimeStatusDto> GetStatusAsync(CancellationToken ct = default)
         => CallAsync<RuntimeStatusDto>(IpcJson.RuntimeStatus, null, ct);
     /// <summary>
-    /// Gets, sets, or exposes the ct member value.
-    /// Callers use this member to access the containing type state.
+    /// Lists workspaces persisted by the runtime.
     /// </summary>
     public Task<IReadOnlyList<WorkspaceDto>> ListWorkspacesAsync(CancellationToken ct = default)
         => CallAsync<IReadOnlyList<WorkspaceDto>>(IpcJson.WorkspacesList, null, ct);
     /// <summary>
-    /// Performs the EnsureWorkspaceAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Resolves and registers the requested workspace path with the runtime.
     /// </summary>
     public Task<WorkspaceDto> EnsureWorkspaceAsync(string path, CancellationToken ct = default)
         => CallAsync<WorkspaceDto>(IpcJson.WorkspacesEnsure, new { path }, ct);
     /// <summary>
-    /// Gets, sets, or exposes the ct member value.
-    /// Callers use this member to access the containing type state.
+    /// Lists sessions, optionally restricted to one workspace.
     /// </summary>
     public Task<IReadOnlyList<SessionDto>> ListSessionsAsync(string? workspaceId = null, CancellationToken ct = default)
         => CallAsync<IReadOnlyList<SessionDto>>(IpcJson.SessionsList, new { workspaceId }, ct);
     /// <summary>
-    /// Performs the GetSessionAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Looks up a session by its identifier.
     /// </summary>
     public Task<SessionDto?> GetSessionAsync(string sessionId, CancellationToken ct = default)
         => CallAsync<SessionDto?>(IpcJson.SessionsGet, new { sessionId }, ct);
     /// <summary>
-    /// Performs the CreateSessionAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Creates a new runtime session from the supplied provider and workspace settings.
     /// </summary>
     public Task<SessionDto> CreateSessionAsync(CreateSessionRequest request, CancellationToken ct = default)
         => CallAsync<SessionDto>(IpcJson.SessionsCreate, request, ct);
     /// <summary>
-    /// Performs the AttachSessionAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Attaches to an existing provider session and returns its runtime session record.
     /// </summary>
     public Task<SessionDto> AttachSessionAsync(AttachSessionRequest request, CancellationToken ct = default)
         => CallAsync<SessionDto>(IpcJson.SessionsAttach, request, ct);
     /// <summary>
-    /// Gets, sets, or exposes the ct member value.
-    /// Callers use this member to access the containing type state.
+    /// Lists provider-saved sessions, with optional provider and result limit filters.
     /// </summary>
     public Task<IReadOnlyList<SavedSessionInfoDto>> ListSavedSessionsAsync(string? provider = null, int limit = 10, CancellationToken ct = default)
         => CallAsync<IReadOnlyList<SavedSessionInfoDto>>(IpcJson.SessionsSaved, new { provider, limit }, ct);
     /// <summary>
-    /// Performs the DeleteSessionAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Deletes a runtime session and returns whether it existed.
     /// </summary>
     public Task<bool> DeleteSessionAsync(string sessionId, CancellationToken ct = default)
         => CallAsync<bool>(IpcJson.SessionsDelete, new { sessionId }, ct);
     /// <summary>
-    /// Performs the SetSessionPermissionModeAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Changes the approval policy mode for a session.
     /// </summary>
     public Task<SessionDto> SetSessionPermissionModeAsync(string sessionId, PermissionMode mode, CancellationToken ct = default)
         => CallAsync<SessionDto>(IpcJson.SessionsSetPermissionMode, new { sessionId, mode = mode.ToString() }, ct);
     /// <summary>
-    /// Performs the SetSessionTaskModeAsync operation.
+    /// Changes the task execution mode for a session.
     /// </summary>
     public Task<SessionDto> SetSessionTaskModeAsync(string sessionId, AgentTaskMode mode, CancellationToken ct = default)
         => CallAsync<SessionDto>(IpcJson.SessionsSetTaskMode, new { sessionId, mode = mode.ToString() }, ct);
     /// <summary>
-    /// Loads the durable checklist for a session.
+    /// Loads the durable checklist for a session and returns its persisted DTO.
     /// </summary>
     public Task<TaskPlanDto> GetTaskPlanAsync(string sessionId, CancellationToken ct = default)
         => CallAsync<TaskPlanDto>(IpcJson.PlansGet, new { sessionId }, ct);
     /// <summary>
-    /// Saves the durable checklist for a session.
+    /// Saves the durable checklist using the session and plan contents in the request.
     /// </summary>
     public Task<TaskPlanDto> SaveTaskPlanAsync(SaveTaskPlanRequest request, CancellationToken ct = default)
         => CallAsync<TaskPlanDto>(IpcJson.PlansSave, request, ct);
     /// <summary>
-    /// Performs the ForkSessionAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Creates a new session from the selected session provider and workspace.
     /// </summary>
     public Task<SessionDto> ForkSessionAsync(string sessionId, string? title = null, CancellationToken ct = default)
         => CallAsync<SessionDto>(IpcJson.SessionsFork, new { sessionId, title }, ct);
     /// <summary>
-    /// Performs the ClearSessionContextAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Clears provider context while retaining the runtime session record.
     /// </summary>
     public Task<SessionDto> ClearSessionContextAsync(string sessionId, CancellationToken ct = default)
         => CallAsync<SessionDto>(IpcJson.SessionsClear, new { sessionId }, ct);
     /// <summary>
-    /// Performs the StartTurnAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Starts a provider turn in the requested session.
     /// </summary>
     public Task<TurnDto> StartTurnAsync(StartTurnRequest request, CancellationToken ct = default)
         => CallAsync<TurnDto>(IpcJson.TurnsStart, request, ct);
     /// <summary>
-    /// Performs the EnqueueTurnAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Queues a follow-up prompt and optional model settings for a session.
     /// </summary>
     public Task<QueuedTurnDto?> EnqueueTurnAsync(string sessionId, string prompt, FollowUpMode mode = FollowUpMode.Queue,
         CancellationToken ct = default, TurnModelOptionsDto? modelOptions = null)
         => CallAsync<QueuedTurnDto?>(IpcJson.TurnsQueue, new { sessionId, prompt, mode = mode.ToString(), modelOptions }, ct);
     /// <summary>
-    /// Gets, sets, or exposes the ct member value.
-    /// Callers use this member to access the containing type state.
+    /// Lists model choices exposed by the named provider.
     /// </summary>
     public Task<IReadOnlyList<ProviderModelDto>> ListProviderModelsAsync(string provider, CancellationToken ct = default)
         => CallAsync<IReadOnlyList<ProviderModelDto>>(IpcJson.ProviderModels, new { provider }, ct);
     /// <summary>
-    /// Gets, sets, or exposes the ct member value.
-    /// Callers use this member to access the containing type state.
+    /// Lists queued follow-up turns for a session.
     /// </summary>
     public Task<IReadOnlyList<QueuedTurnDto>> ListQueuedTurnsAsync(string sessionId, CancellationToken ct = default)
         => CallAsync<IReadOnlyList<QueuedTurnDto>>(IpcJson.TurnsQueueList, new { sessionId }, ct);
     /// <summary>
-    /// Performs the CancelQueuedTurnAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Removes a queued follow-up turn and returns whether it was found.
     /// </summary>
     public Task<bool> CancelQueuedTurnAsync(string sessionId, string queuedTurnId, CancellationToken ct = default)
         => CallAsync<bool>(IpcJson.TurnsQueueCancel, new { sessionId, queuedTurnId }, ct);
     /// <summary>
-    /// Gets, sets, or exposes the ct member value.
-    /// Callers use this member to access the containing type state.
+    /// Lists recent turns in a session, capped by the requested limit.
     /// </summary>
     public Task<IReadOnlyList<TurnDto>> ListTurnsAsync(string sessionId, int limit = 50, CancellationToken ct = default)
         => CallAsync<IReadOnlyList<TurnDto>>(IpcJson.TurnsList, new { sessionId, limit }, ct);
     /// <summary>
-    /// Performs the StopTurnAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Requests cancellation of the session active turn.
     /// </summary>
     public async Task StopTurnAsync(string sessionId, CancellationToken ct = default)
         => await CallAsync<JsonElement>(IpcJson.TurnsStop, new { sessionId }, ct);
     /// <summary>
-    /// Performs the GetSessionUsageAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Returns aggregated token usage for one session when usage is available.
     /// </summary>
     public Task<SessionUsageDto?> GetSessionUsageAsync(string sessionId, CancellationToken ct = default)
         => CallAsync<SessionUsageDto?>(IpcJson.UsageSession, new { sessionId }, ct);
     /// <summary>
-    /// Performs the GetWorkspaceUsageAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Returns usage totals for a workspace over the requested recent-day window.
     /// </summary>
     public Task<WorkspaceUsageDto?> GetWorkspaceUsageAsync(string workspaceId, int days = 14, CancellationToken ct = default)
         => CallAsync<WorkspaceUsageDto?>(IpcJson.UsageWorkspace, new { workspaceId, days }, ct);
     /// <summary>
-    /// Gets, sets, or exposes the ct member value.
-    /// Callers use this member to access the containing type state.
+    /// Lists provider-reported usage limits without exposing credential values.
     /// </summary>
     public Task<IReadOnlyList<ProviderLimitsDto>> GetProviderUsageLimitsAsync(CancellationToken ct = default)
         => CallAsync<IReadOnlyList<ProviderLimitsDto>>(IpcJson.ProviderUsageLimits, new { }, ct);
     /// <summary>
-    /// Gets, sets, or exposes the ct member value.
-    /// Callers use this member to access the containing type state.
+    /// Lists files and directories beneath a workspace-relative path.
     /// </summary>
     public Task<IReadOnlyList<FileEntryDto>> ListFilesAsync(string cwd, string? relativePath = null, CancellationToken ct = default)
         => CallAsync<IReadOnlyList<FileEntryDto>>(IpcJson.FilesTree, new { cwd, relativePath }, ct);
     /// <summary>
-    /// Performs the ReadFileAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Reads a text file through the runtime workspace containment checks.
     /// </summary>
     public Task<FileContentDto> ReadFileAsync(string cwd, string relativePath, CancellationToken ct = default)
         => CallAsync<FileContentDto>(IpcJson.FilesRead, new { cwd, relativePath }, ct);
     /// <summary>
-    /// Performs the WriteFileAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Writes text to a file through the runtime workspace containment checks.
     /// </summary>
     public async Task WriteFileAsync(string cwd, string relativePath, string content, CancellationToken ct = default)
         => await CallAsync<JsonElement>(IpcJson.FilesWrite, new { cwd, relativePath, content }, ct);
     /// <summary>
-    /// Performs the GetGitStatusAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Returns Git status and change statistics for the requested workspace.
     /// </summary>
     public Task<GitStatusDto> GetGitStatusAsync(string cwd, CancellationToken ct = default)
         => CallAsync<GitStatusDto>(IpcJson.GitStatus, new { cwd }, ct);
     /// <summary>
-    /// Performs the GetGitFileDiffAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Reads a Git diff for one workspace-relative file and optional refs.
     /// </summary>
     public Task<GitFileDiffDto> GetGitFileDiffAsync(
         string cwd,
@@ -243,92 +217,88 @@ public sealed class RuntimeIpcClient(string endpoint) : IRuntimeClient, IAsyncDi
         CancellationToken ct = default)
         => CallAsync<GitFileDiffDto>(IpcJson.GitDiff, new { cwd, relativePath, baseRef, targetRef }, ct);
     /// <summary>
-    /// Gets, sets, or exposes the ct member value.
-    /// Callers use this member to access the containing type state.
+    /// Lists recent commits visible from the workspace repository.
     /// </summary>
     public Task<IReadOnlyList<GitCommitSummaryDto>> ListGitCommitsAsync(string cwd, int limit = 25, CancellationToken ct = default)
         => CallAsync<IReadOnlyList<GitCommitSummaryDto>>(IpcJson.GitCommits, new { cwd, limit }, ct);
     /// <summary>
-    /// Performs the StageGitFilesAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Stages selected paths, or all eligible changes when paths are omitted.
     /// </summary>
     public Task<GitStatusDto> StageGitFilesAsync(string cwd, IReadOnlyList<string>? paths = null, CancellationToken ct = default)
         => CallAsync<GitStatusDto>(IpcJson.GitStage, new { cwd, paths }, ct);
     /// <summary>
-    /// Performs the UnstageGitFilesAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Removes selected paths from the Git index without changing working files.
     /// </summary>
     public Task<GitStatusDto> UnstageGitFilesAsync(string cwd, IReadOnlyList<string>? paths = null, CancellationToken ct = default)
         => CallAsync<GitStatusDto>(IpcJson.GitUnstage, new { cwd, paths }, ct);
     /// <summary>
-    /// Performs the CommitGitAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Creates a Git commit with the supplied message and staging policy.
     /// </summary>
     public Task<GitCommitResultDto> CommitGitAsync(string cwd, string message, bool stageAll = false, CancellationToken ct = default)
         => CallAsync<GitCommitResultDto>(IpcJson.GitCommit, new { cwd, message, stageAll }, ct);
     /// <summary>
-    /// Performs the PushGitAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Pushes the current branch and optionally configures its upstream.
     /// </summary>
     public Task<GitPushResultDto> PushGitAsync(string cwd, bool setUpstream = true, CancellationToken ct = default)
         => CallAsync<GitPushResultDto>(IpcJson.GitPush, new { cwd, setUpstream }, ct);
     /// <summary>
-    /// Performs the CreatePullRequestAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Creates a pull request using the supplied repository and title details.
     /// </summary>
     public Task<PullRequestInfoDto> CreatePullRequestAsync(CreatePrRequest request, CancellationToken ct = default)
         => CallAsync<PullRequestInfoDto>(IpcJson.GitPrCreate, request, ct);
     /// <summary>
-    /// Performs the GetPullRequestStatusAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Reads pull request status for the repository associated with the workspace.
     /// </summary>
     public Task<PullRequestInfoDto> GetPullRequestStatusAsync(string cwd, CancellationToken ct = default)
         => CallAsync<PullRequestInfoDto>(IpcJson.GitPrStatus, new { cwd }, ct);
     /// <summary>
-    /// Reads PR reviews and inline comments from the configured GitHub repository.
+    /// Returns review feedback for the workspace pull request.
     /// </summary>
     public Task<PullRequestFeedbackDto> GetPullRequestFeedbackAsync(string cwd, CancellationToken ct = default)
         => CallAsync<PullRequestFeedbackDto>(IpcJson.GitPrFeedback, new { cwd }, ct);
     /// <summary>
-    /// Gets, sets, or exposes the ct member value.
-    /// Callers use this member to access the containing type state.
+    /// Lists Git worktrees registered for a repository.
     /// </summary>
     public Task<IReadOnlyList<GitWorktreeDto>> ListWorktreesAsync(string repoPath, CancellationToken ct = default)
         => CallAsync<IReadOnlyList<GitWorktreeDto>>(IpcJson.WorktreesList, new { repoPath }, ct);
     /// <summary>
-    /// Performs the CreateWorktreeAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Creates a Git worktree from supplied branch and repository options.
     /// </summary>
     public Task<GitWorktreeDto> CreateWorktreeAsync(CreateWorktreeRequest request, CancellationToken ct = default)
         => CallAsync<GitWorktreeDto>(IpcJson.WorktreesCreate, request, ct);
     /// <summary>
-    /// Performs the RemoveWorktreeAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Removes a registered worktree and optionally forces removal of local changes.
     /// </summary>
     public async Task RemoveWorktreeAsync(string repoPath, string worktreePath, bool force = false, CancellationToken ct = default)
         => await CallAsync<JsonElement>(IpcJson.WorktreesRemove, new { repoPath, worktreePath, force }, ct);
+    /// <summary>
+    /// Captures a checkpoint of selected workspace files.
+    /// </summary>
     public Task<WorkspaceCheckpointDto> CreateWorkspaceCheckpointAsync(CreateWorkspaceCheckpointRequest request, CancellationToken ct = default)
         => CallAsync<WorkspaceCheckpointDto>(IpcJson.CheckpointsCreate, request, ct);
+    /// <summary>
+    /// Lists checkpoints recorded for the repository.
+    /// </summary>
     public Task<IReadOnlyList<WorkspaceCheckpointDto>> ListWorkspaceCheckpointsAsync(string repoPath, CancellationToken ct = default)
         => CallAsync<IReadOnlyList<WorkspaceCheckpointDto>>(IpcJson.CheckpointsList, new { repoPath }, ct);
+    /// <summary>
+    /// Restores checkpoint files using the supplied selection and conflict policy.
+    /// </summary>
     public async Task RestoreWorkspaceCheckpointFilesAsync(RestoreWorkspaceCheckpointRequest request, CancellationToken ct = default)
         => await CallAsync<JsonElement>(IpcJson.CheckpointsRestore, request, ct);
     /// <summary>
-    /// Gets, sets, or exposes the ct member value.
-    /// Callers use this member to access the containing type state.
+    /// Lists unresolved approvals and questions across connected surfaces.
     /// </summary>
     public Task<IReadOnlyList<PendingDecisionDto>> ListPendingDecisionsAsync(CancellationToken ct = default)
         => CallAsync<IReadOnlyList<PendingDecisionDto>>(IpcJson.DecisionsList, null, ct);
     /// <summary>
-    /// Performs the ResolveApprovalAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Resolves an approval, with the overload optionally remembering the allow decision for its project.
     /// </summary>
     public Task<DecisionResolutionResult> ResolveApprovalAsync(
         string decisionId, ApprovalDecision decision, string resolvedBy, CancellationToken ct = default)
         => ResolveApprovalAsync(decisionId, decision, resolvedBy, alwaysAllowInProject: false, ct);
     /// <summary>
-    /// Performs the ResolveApprovalAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Resolves an approval, with the overload optionally remembering the allow decision for its project.
     /// </summary>
     public Task<DecisionResolutionResult> ResolveApprovalAsync(
         string decisionId, ApprovalDecision decision, string resolvedBy, bool alwaysAllowInProject, CancellationToken ct = default)
@@ -337,20 +307,17 @@ public sealed class RuntimeIpcClient(string endpoint) : IRuntimeClient, IAsyncDi
             new { decisionId, decision = decision.ToString(), resolvedBy, alwaysAllowInProject },
             ct);
     /// <summary>
-    /// Gets, sets, or exposes the ct member value.
-    /// Callers use this member to access the containing type state.
+    /// Lists approval rules, optionally scoped to one workspace path.
     /// </summary>
     public Task<IReadOnlyList<ApprovalRuleDto>> ListApprovalRulesAsync(string? workspacePath = null, CancellationToken ct = default)
         => CallAsync<IReadOnlyList<ApprovalRuleDto>>(IpcJson.ApprovalsRulesList, new { workspacePath }, ct);
     /// <summary>
-    /// Performs the DeleteApprovalRuleAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Deletes an approval rule and reports whether it existed.
     /// </summary>
     public Task<bool> DeleteApprovalRuleAsync(string ruleId, CancellationToken ct = default)
         => CallAsync<bool>(IpcJson.ApprovalsRulesDelete, new { ruleId }, ct);
     /// <summary>
-    /// Performs the ResolveQuestionAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Submits answer values for a pending structured question.
     /// </summary>
     public Task<DecisionResolutionResult> ResolveQuestionAsync(
         string decisionId, IReadOnlyList<QuestionAnswerDto>? answers, string resolvedBy, CancellationToken ct = default)
@@ -359,86 +326,72 @@ public sealed class RuntimeIpcClient(string endpoint) : IRuntimeClient, IAsyncDi
             new { decisionId, answers, resolvedBy },
             ct);
     /// <summary>
-    /// Performs the GetAwayModeAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Returns Away Mode state and queued summary count.
     /// </summary>
     public Task<AwayModeStateDto> GetAwayModeAsync(CancellationToken ct = default)
         => CallAsync<AwayModeStateDto>(IpcJson.AwayGet, null, ct);
     /// <summary>
-    /// Performs the SetAwayModeAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Enables or disables Away Mode in the runtime.
     /// </summary>
     public Task<AwayModeStateDto> SetAwayModeAsync(bool enabled, CancellationToken ct = default)
         => CallAsync<AwayModeStateDto>(IpcJson.AwaySet, new { enabled }, ct);
     /// <summary>
-    /// Performs the GetAwaySummaryAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Reads the queued Away Mode summary and optionally clears it.
     /// </summary>
     public Task<AwaySummaryDto> GetAwaySummaryAsync(bool clear = false, CancellationToken ct = default)
         => CallAsync<AwaySummaryDto>(IpcJson.AwaySummary, new { clear }, ct);
     /// <summary>
-    /// Performs the StartCrossAgentReviewAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Starts an independent cross-provider review of the selected session changes.
     /// </summary>
     public Task<CrossAgentReviewResultDto> StartCrossAgentReviewAsync(CrossAgentReviewRequest request, CancellationToken ct = default)
         => CallAsync<CrossAgentReviewResultDto>(IpcJson.OrchestrationReview, request, ct);
     /// <summary>
-    /// Performs the StartAgentTeamAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Starts the requested agent team and returns its session and turn records.
     /// </summary>
     public Task<AgentTeamRunDto> StartAgentTeamAsync(StartAgentTeamRequest request, CancellationToken ct = default)
         => CallAsync<AgentTeamRunDto>(IpcJson.OrchestrationTeam, request, ct);
     /// <summary>
-    /// Performs the GetVillageAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Returns persisted village and district state for a workspace.
     /// </summary>
     public Task<VillageStateDto> GetVillageAsync(string workspacePath, CancellationToken ct = default)
         => CallAsync<VillageStateDto>(IpcJson.VillageGet, new { workspacePath }, ct);
     /// <summary>
-    /// Performs the UpsertVillageDistrictAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Creates or updates a village district definition.
     /// </summary>
     public Task<VillageDistrictDto> UpsertVillageDistrictAsync(UpsertVillageDistrictRequest request, CancellationToken ct = default)
         => CallAsync<VillageDistrictDto>(IpcJson.VillageDistrictUpsert, request, ct);
     /// <summary>
-    /// Performs the DeleteVillageDistrictAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Deletes a village district by identifier.
     /// </summary>
     public Task<bool> DeleteVillageDistrictAsync(string districtId, CancellationToken ct = default)
         => CallAsync<bool>(IpcJson.VillageDistrictDelete, new { districtId }, ct);
     /// <summary>
-    /// Performs the RouteVillageTaskAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Returns the district selected by village task routing.
     /// </summary>
     public Task<VillageRouteResultDto> RouteVillageTaskAsync(string workspacePath, string prompt, CancellationToken ct = default)
         => CallAsync<VillageRouteResultDto>(IpcJson.VillageRoute, new { workspacePath, prompt }, ct);
     /// <summary>
-    /// Performs the DispatchVillageTaskAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Dispatches work to a selected or automatically routed village district.
     /// </summary>
     public Task<VillageDispatchResultDto> DispatchVillageTaskAsync(VillageDispatchRequest request, CancellationToken ct = default)
         => CallAsync<VillageDispatchResultDto>(IpcJson.VillageDispatch, request, ct);
     /// <summary>
-    /// Performs the GetCredentialStatusAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Returns credential backend and configured key names without secret values.
     /// </summary>
     public Task<CredentialStoreStatusDto> GetCredentialStatusAsync(CancellationToken ct = default)
         => CallAsync<CredentialStoreStatusDto>(IpcJson.CredentialsStatus, null, ct);
     /// <summary>
-    /// Performs the SetCredentialAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Stores a credential value in the operating-system credential backend.
     /// </summary>
     public async Task SetCredentialAsync(string key, string value, CancellationToken ct = default)
         => await CallAsync<JsonElement>(IpcJson.CredentialsSet, new { key, value }, ct);
     /// <summary>
-    /// Performs the DeleteCredentialAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Deletes a credential key and reports whether it existed.
     /// </summary>
     public Task<bool> DeleteCredentialAsync(string key, CancellationToken ct = default)
         => CallAsync<bool>(IpcJson.CredentialsDelete, new { key }, ct);
     /// <summary>
-    /// Provides the documented public member of this PocketPilot type.
-    /// Callers use it as part of the application API.
+    /// Streams runtime events and applies the optional session filter locally for each subscriber.
     /// </summary>
     public async IAsyncEnumerable<RuntimeEvent> SubscribeEventsAsync(
         string? sessionId = null,
@@ -462,7 +415,7 @@ public sealed class RuntimeIpcClient(string endpoint) : IRuntimeClient, IAsyncDi
         }
 
         if (shouldSendSubscribe)
-            await CallAsync<JsonElement>(IpcJson.EventsSubscribe, new { sessionId }, ct);
+            await CallAsync<JsonElement>(IpcJson.EventsSubscribe, new { sessionId = (string?)null }, ct);
 
         try
         {
@@ -579,8 +532,7 @@ public sealed class RuntimeIpcClient(string endpoint) : IRuntimeClient, IAsyncDi
         }
     }
     /// <summary>
-    /// Performs the DisposeAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Cancels the reader loop, closes the IPC stream, and releases synchronization resources.
     /// </summary>
     public async ValueTask DisposeAsync()
     {

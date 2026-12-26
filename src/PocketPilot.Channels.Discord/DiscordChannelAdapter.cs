@@ -9,8 +9,9 @@ using PocketPilot.Runtime;
 namespace PocketPilot.Channels.Discord;
 
 /// <summary>
-/// Outbound Discord Gateway WebSocket channel adapter.
-/// Requires no public server, webhook, or open port; connects outbound to Discord Gateway v10.
+/// Routes Discord Gateway events and REST interactions into the local runtime.
+/// Connects outbound without exposing an inbound listener or webhook.
+/// Approval controls resolve through the runtime's shared approval manager.
 /// </summary>
 public sealed class DiscordChannelAdapter : IChannelAdapter
 {
@@ -21,13 +22,11 @@ public sealed class DiscordChannelAdapter : IChannelAdapter
     private sealed class ApprovalMessageRecord
     {
         /// <summary>
-        /// Gets, sets, or exposes the init member value.
-        /// Callers use this member to access the containing type state.
+        /// Original approval text retained for the final decision edit.
         /// </summary>
         public required string BaseText { get; init; }
         /// <summary>
-        /// Gets, sets, or exposes the set member value.
-        /// Callers use this member to access the containing type state.
+        /// Discord message identifier assigned after the initial send succeeds.
         /// </summary>
         public string? MessageId { get; set; }
     }
@@ -42,13 +41,13 @@ public sealed class DiscordChannelAdapter : IChannelAdapter
     private Task? _eventTask;
     private long? _lastSequence;
     /// <summary>
-    /// Gets, sets, or exposes the ChannelType member value.
-    /// Callers use this member to access the containing type state.
+    /// Returns the channel key used by runtime configuration and session bindings.
+    /// This value is the constant <c>discord</c>, independent of bot settings.
     /// </summary>
     public string Name => ChannelType;
     /// <summary>
-    /// Provides the documented public member of this PocketPilot type.
-    /// Callers use it as part of the application API.
+    /// Creates an adapter for the configured Discord bot and allowed channel.
+    /// The runtime coordinates shared approvals and session resolution.
     /// </summary>
     public DiscordChannelAdapter(PocketPilotRuntime runtime, DiscordConfig config)
     {
@@ -57,8 +56,8 @@ public sealed class DiscordChannelAdapter : IChannelAdapter
         _rest = new DiscordRestClient(config.BotToken, config.ApiBase);
     }
     /// <summary>
-    /// Performs the StartAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Starts the gateway and event-processing loops under the supplied lifetime token.
+    /// Returns after the background tasks launch, before the gateway necessarily connects.
     /// </summary>
     public Task StartAsync(CancellationToken ct)
     {
@@ -70,8 +69,8 @@ public sealed class DiscordChannelAdapter : IChannelAdapter
         return Task.CompletedTask;
     }
     /// <summary>
-    /// Performs the StopAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Cancels the adapter loops and waits for them to finish.
+    /// Calling stop before start or after a previous stop is safe.
     /// </summary>
     public async Task StopAsync(CancellationToken ct)
     {
@@ -89,8 +88,8 @@ public sealed class DiscordChannelAdapter : IChannelAdapter
         _cts = null;
     }
     /// <summary>
-    /// Performs the DisposeAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Stops the loops and releases adapter-owned resources.
+    /// Safe to call after an explicit stop.
     /// </summary>
     public async ValueTask DisposeAsync()
     {

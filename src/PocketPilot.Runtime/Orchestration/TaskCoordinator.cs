@@ -10,8 +10,8 @@ namespace PocketPilot.Runtime.Orchestration;
 public sealed class TaskCoordinator(PocketPilotRuntime runtime, WorkspaceFileGitService fileGit)
 {
     /// <summary>
-    /// Performs the StartCrossAgentReviewAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Creates a reviewer session and starts an independent review of the source workspace diff.
+    /// Review instructions are included in the prompt when supplied.
     /// </summary>
     public async Task<CrossAgentReviewResultDto> StartCrossAgentReviewAsync(
         CrossAgentReviewRequest request,
@@ -57,8 +57,8 @@ public sealed class TaskCoordinator(PocketPilotRuntime runtime, WorkspaceFileGit
         return new CrossAgentReviewResultDto(reviewer, turn, preview);
     }
     /// <summary>
-    /// Performs the StartAgentTeamAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Starts one session per requested team member, optionally in isolated Git worktrees.
+    /// Returns the created sessions and turns with each member's worktree branch when applicable.
     /// </summary>
     public async Task<AgentTeamRunDto> StartAgentTeamAsync(
         StartAgentTeamRequest request,

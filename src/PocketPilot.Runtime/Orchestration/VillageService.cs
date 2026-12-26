@@ -12,8 +12,8 @@ namespace PocketPilot.Runtime.Orchestration;
 public sealed class VillageService(PocketPilotRuntime runtime, SqliteSessionStore store)
 {
     /// <summary>
-    /// Provides the documented public member of this PocketPilot type.
-    /// Callers use it as part of the application API.
+    /// Ensures default districts exist and builds the current workspace village state.
+    /// Town Hall level is derived from total completed district missions.
     /// </summary>
     public VillageStateDto GetVillage(string workspacePath)
     {
@@ -29,8 +29,8 @@ public sealed class VillageService(PocketPilotRuntime runtime, SqliteSessionStor
         return new VillageStateDto(workspacePath, townHallLevel, totalMissions, enriched);
     }
     /// <summary>
-    /// Provides the documented public member of this PocketPilot type.
-    /// Callers use it as part of the application API.
+    /// Creates or updates a district, then refreshes its runtime status.
+    /// Default districts are initialized before custom changes are applied.
     /// </summary>
     public VillageDistrictDto UpsertDistrict(UpsertVillageDistrictRequest request)
     {
@@ -39,8 +39,8 @@ public sealed class VillageService(PocketPilotRuntime runtime, SqliteSessionStor
         return EnrichDistrictStatuses([saved])[0];
     }
     /// <summary>
-    /// Performs the DeleteDistrict operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Deletes a district by identifier after ensuring defaults exist.
+    /// Returns false when the identifier is unknown.
     /// </summary>
     public bool DeleteDistrict(string districtId)
     {
@@ -48,8 +48,8 @@ public sealed class VillageService(PocketPilotRuntime runtime, SqliteSessionStor
         return store.DeleteVillageDistrict(districtId);
     }
     /// <summary>
-    /// Provides the documented public member of this PocketPilot type.
-    /// Callers use it as part of the application API.
+    /// Routes explicit district mentions before keyword and category matches.
+    /// Uses the Town Hall as the fallback when no specialist district matches.
     /// </summary>
     public VillageRouteResultDto RouteTask(string workspacePath, string prompt)
     {
@@ -109,8 +109,8 @@ public sealed class VillageService(PocketPilotRuntime runtime, SqliteSessionStor
             "No specialized district keywords matched; handled by Town Hall (Architect & Coordinator).");
     }
     /// <summary>
-    /// Performs the DispatchAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Creates and starts a session for the selected or automatically routed district.
+    /// Records a mission against the district after dispatch succeeds.
     /// </summary>
     public async Task<VillageDispatchResultDto> DispatchAsync(
         VillageDispatchRequest request,

@@ -46,8 +46,11 @@ export function CodeEditorPane() {
     if (!openFile || !session || saving) return;
     if (draft === openFile.content) return;
     setSaving(true);
-    await saveOpenFile(session.cwd, draft);
-    setSaving(false);
+    try {
+      await saveOpenFile(session.cwd, draft);
+    } finally {
+      setSaving(false);
+    }
   }, [openFile, session, saving, draft, saveOpenFile]);
 
   const handleRequestClose = useCallback(() => {
@@ -62,10 +65,14 @@ export function CodeEditorPane() {
   const handleSaveAndClose = useCallback(async () => {
     if (!openFile || !session) return;
     setSaving(true);
-    await saveOpenFile(session.cwd, draft);
-    setSaving(false);
-    setConfirmClose(false);
-    closeOpenFile();
+    try {
+      if (await saveOpenFile(session.cwd, draft)) {
+        setConfirmClose(false);
+        closeOpenFile();
+      }
+    } finally {
+      setSaving(false);
+    }
   }, [openFile, session, draft, saveOpenFile, closeOpenFile]);
 
   const handleSaveRef = useRef(handleSave);
