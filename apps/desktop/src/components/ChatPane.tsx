@@ -334,7 +334,7 @@ export function ChatPane() {
             </h2>
             <select
               aria-label="Chat provider"
-              title="Change provider (starts a fresh provider context)"
+              title="Change provider and carry over the original request and recent messages"
               value={session.provider}
               onChange={(e) => void updateSession(session.id, { provider: e.target.value })}
               disabled={isRunning}
