@@ -6,6 +6,7 @@ public sealed record AddMissionTaskRequest(string MissionId, string Name, string
 public sealed record StartMissionTaskRequest(string MissionId, string TaskId, string? Provider = null, bool UseWorktree = true);
 public sealed record MissionTaskResultRequest(string MissionId, string TaskId, string Status, string? Summary = null);
 public sealed record CancelMissionTaskRequest(string MissionId, string TaskId);
+public sealed record MissionControlRequest(string MissionId);
 
 /// <summary>Durable user goal coordinated by PocketPilot.</summary>
 public sealed record MissionDto(

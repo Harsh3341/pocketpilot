@@ -260,6 +260,14 @@ public sealed class RuntimeIpcServer(PocketPilotRuntime runtime, string endpoint
             case IpcJson.MissionsDiff:
                 return await runtime.GetMissionDiffAsync(RequireString(p, "missionId"), ct);
 
+            case IpcJson.MissionsPause:
+                return await runtime.PauseMissionAsync(p.Deserialize<MissionControlRequest>(IpcJson.Options)
+                    ?? throw new InvalidOperationException("Invalid pause mission request."), ct);
+
+            case IpcJson.MissionsResume:
+                return await runtime.ResumeMissionAsync(p.Deserialize<MissionControlRequest>(IpcJson.Options)
+                    ?? throw new InvalidOperationException("Invalid resume mission request."), ct);
+
             case IpcJson.SessionsList:
                 return await runtime.ListSessionsAsync(OptionalString(p, "workspaceId"), ct);
 

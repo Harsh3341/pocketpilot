@@ -54,11 +54,14 @@ Today [AgentsPane](../../../apps/desktop/src/components/AgentsPane.tsx) launches
 - [x] Enforce that newly added task dependencies refer to tasks in the same mission. Validate the candidate graph before committing the task insert.
 - [x] Enforce graph validation before task inserts. Schedule ready tasks sequentially in Auto mode with a transactional one-writer guard. Dependent tasks reuse the mission worktree.
 - [x] Persist attempts before dispatch. Support cancel, explicit retry after failure/cancellation, and startup reconciliation for completed, interrupted, or pre-turn attempts.
-- [ ] Add pause and resume operations, configurable concurrency and durable mission event streaming.
+- [x] Add pause and resume operations. Pause lets the current task finish and holds subsequent Auto tasks. Resume schedules the next ready task.
+- [ ] Add configurable concurrency and durable mission event streaming.
 - [ ] Replace competing top-level tabs in `App.tsx` and `Sidebar.tsx` with Home, Missions, Inbox and Agents. Group missions by project. Place Usage, Connections, Extensions and Settings in secondary navigation.
 - [ ] Add a resizable sidebar, center workspace, contextual inspector and bottom terminal. Remember layout per workspace. Collapse the inspector into a drawer on narrow windows. Add a searchable command palette.
 
 **Exit demo** Run two independent read tasks followed by a dependent task. Fail one, reconnect the desktop and verify the dependent task stays blocked. Retry only the failure. Cancel and confirm no more work starts.
+
+**Latest scheduler verification** Release solution build passed with 0 warnings and 0 errors. All 92 tests passed with 3 platform skips. Desktop production build passed and typecheck passed from the UI agent's run.
 
 ### [ ] 3. Mission workspace and provider selection — `F-mission-routing`
 

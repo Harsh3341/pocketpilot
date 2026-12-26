@@ -595,6 +595,31 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
         return await _fileGit.GetUnifiedDiffSummaryAsync(worktreePath, maxChars: 24000, ct);
     }
 
+    public Task<MissionDto> PauseMissionAsync(MissionControlRequest request, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        return Task.FromResult(_store.SetMissionStatus(request.MissionId, "Paused", ["Running", "Pending"]));
+    }
+
+    public async Task<MissionDto> ResumeMissionAsync(MissionControlRequest request, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        MissionDto mission = _store.SetMissionStatus(request.MissionId, "Running", ["Paused"]);
+        if (!mission.Mode.Equals("Auto", StringComparison.OrdinalIgnoreCase)) return mission;
+        MissionTaskDto? next = MissionTaskGraph.GetReadyTasks(mission.Tasks).FirstOrDefault();
+        if (next is not null)
+        {
+            string? provider = mission.Tasks.SelectMany(task => task.Attempts.OrderByDescending(attempt => attempt.Number))
+                .Select(attempt => attempt.Provider).FirstOrDefault();
+            provider ??= _providers.Keys.OrderBy(value => value, StringComparer.OrdinalIgnoreCase).FirstOrDefault();
+            if (provider is null) throw new InvalidOperationException("No agent provider is registered.");
+            MissionAttemptDto[] attempts = mission.Tasks.SelectMany(task => task.Attempts).ToArray();
+            bool useWorktree = attempts.Length == 0 || attempts.Any(attempt => attempt.WorktreePath is not null);
+            await StartMissionTaskAsync(new StartMissionTaskRequest(mission.Id, next.Id, provider, useWorktree), ct);
+        }
+        return _store.GetMission(mission.Id)!;
+    }
+
     private async Task TrackMissionAttemptAsync(string missionId, string provider, bool useWorktree, string attemptId, string turnId, Task execution)
     {
         try
@@ -606,7 +631,7 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
             {
                 _store.CompleteMissionAttempt(attemptId, "Completed");
                 MissionDto? mission = _store.GetMission(missionId);
-                MissionTaskDto? next = mission is null || !mission.Mode.Equals("Auto", StringComparison.OrdinalIgnoreCase)
+                MissionTaskDto? next = mission is null || mission.Status == "Paused" || !mission.Mode.Equals("Auto", StringComparison.OrdinalIgnoreCase)
                     ? null : MissionTaskGraph.GetReadyTasks(mission.Tasks).FirstOrDefault();
                 if (next is not null)
                     await StartMissionTaskAsync(new StartMissionTaskRequest(missionId, next.Id, provider, useWorktree));

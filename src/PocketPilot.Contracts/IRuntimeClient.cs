@@ -17,6 +17,8 @@ public interface IRuntimeClient
     Task<MissionAttemptDto> StartMissionTaskAsync(StartMissionTaskRequest request, CancellationToken ct = default);
     Task<bool> CancelMissionTaskAsync(CancelMissionTaskRequest request, CancellationToken ct = default);
     Task<string> GetMissionDiffAsync(string missionId, CancellationToken ct = default);
+    Task<MissionDto> PauseMissionAsync(MissionControlRequest request, CancellationToken ct = default);
+    Task<MissionDto> ResumeMissionAsync(MissionControlRequest request, CancellationToken ct = default);
 
     Task<IReadOnlyList<SessionDto>> ListSessionsAsync(string? workspaceId = null, CancellationToken ct = default);
     Task<SessionDto?> GetSessionAsync(string sessionId, CancellationToken ct = default);

@@ -22,6 +22,7 @@ export function MissionsPane() {
   const [goal, setGoal] = useState('');
   const [mode, setMode] = useState<'Auto' | 'Manual'>('Auto');
   const [busy, setBusy] = useState(false);
+  const [missionActionId, setMissionActionId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -106,6 +107,20 @@ export function MissionsPane() {
     }
   };
 
+  const setMissionPaused = async (mission: Mission, paused: boolean) => {
+    if (missionActionId || !window.pocketpilot) return;
+    setMissionActionId(mission.id);
+    setError(null);
+    try {
+      await window.pocketpilot.call(paused ? 'missions.pause' : 'missions.resume', { missionId: mission.id });
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setMissionActionId(null);
+    }
+  };
+
   return (
     <section className="h-full overflow-auto bg-[var(--surface-base)] p-6 text-[var(--content-primary)]">
       <div className="mx-auto max-w-4xl">
@@ -159,7 +174,17 @@ export function MissionsPane() {
           <li key={mission.id} className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-raised)] p-4">
             <div className="flex items-start justify-between gap-3">
               <p className="text-sm font-medium">{mission.goal}</p>
-              <span className="shrink-0 rounded-full border border-[var(--border-subtle)] px-2 py-1 text-[10px] text-[var(--content-secondary)]">{mission.status}</span>
+              <div className="flex shrink-0 items-center gap-2">
+                <span className="rounded-full border border-[var(--border-subtle)] px-2 py-1 text-[10px] text-[var(--content-secondary)]">{mission.status}</span>
+                {mission.status === 'Running' && <button disabled={missionActionId !== null} onClick={() => void setMissionPaused(mission, true)}
+                  className="rounded border border-[var(--border-subtle)] px-2 py-1 text-[10px] hover:border-[var(--brand)] disabled:opacity-50">
+                  {missionActionId === mission.id ? 'Pausing…' : 'Pause'}
+                </button>}
+                {mission.status === 'Paused' && <button disabled={missionActionId !== null} onClick={() => void setMissionPaused(mission, false)}
+                  className="rounded border border-[var(--border-subtle)] px-2 py-1 text-[10px] hover:border-[var(--brand)] disabled:opacity-50">
+                  {missionActionId === mission.id ? 'Resuming…' : 'Resume'}
+                </button>}
+              </div>
             </div>
             <p className="mt-2 truncate text-[11px] text-[var(--content-secondary)]">{mission.workspacePath}</p>
             {mission.tasks.length > 0 && <ul className="mt-3 space-y-1 border-t border-[var(--border-subtle)] pt-3">

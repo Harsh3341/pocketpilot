@@ -91,6 +91,10 @@ public sealed class RuntimeIpcClient(string endpoint) : IRuntimeClient, IAsyncDi
         => CallAsync<bool>(IpcJson.MissionsTasksCancel, request, ct);
     public Task<string> GetMissionDiffAsync(string missionId, CancellationToken ct = default)
         => CallAsync<string>(IpcJson.MissionsDiff, new { missionId }, ct);
+    public Task<MissionDto> PauseMissionAsync(MissionControlRequest request, CancellationToken ct = default)
+        => CallAsync<MissionDto>(IpcJson.MissionsPause, request, ct);
+    public Task<MissionDto> ResumeMissionAsync(MissionControlRequest request, CancellationToken ct = default)
+        => CallAsync<MissionDto>(IpcJson.MissionsResume, request, ct);
     /// <summary>
     /// Lists sessions, optionally restricted to one workspace.
     /// </summary>

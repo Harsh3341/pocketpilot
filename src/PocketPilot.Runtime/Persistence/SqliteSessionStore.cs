@@ -473,7 +473,7 @@ public sealed class SqliteSessionStore : IDisposable
             task.CommandText = "UPDATE mission_tasks SET status=$status,summary=$summary WHERE id=(SELECT task_id FROM mission_attempts WHERE id=$id);";
             task.Parameters.AddWithValue("$status", status); task.Parameters.AddWithValue("$summary", (object?)failure ?? DBNull.Value); task.Parameters.AddWithValue("$id", attemptId); task.ExecuteNonQuery();
             using SqliteCommand mission = conn.CreateCommand(); mission.Transaction = tx;
-            mission.CommandText = "UPDATE missions SET status=CASE WHEN $status='Failed' THEN 'Failed' WHEN $status='Cancelled' THEN 'Cancelled' WHEN EXISTS (SELECT 1 FROM mission_tasks t WHERE t.mission_id=missions.id AND t.status IN ('Pending','Running')) THEN 'Running' ELSE 'Completed' END,updated_at=$now,sequence=sequence+1 WHERE id=(SELECT t.mission_id FROM mission_attempts a JOIN mission_tasks t ON t.id=a.task_id WHERE a.id=$id);";
+            mission.CommandText = "UPDATE missions SET status=CASE WHEN missions.status='Paused' THEN 'Paused' WHEN $status='Failed' THEN 'Failed' WHEN $status='Cancelled' THEN 'Cancelled' WHEN EXISTS (SELECT 1 FROM mission_tasks t WHERE t.mission_id=missions.id AND t.status IN ('Pending','Running')) THEN 'Running' ELSE 'Completed' END,updated_at=$now,sequence=sequence+1 WHERE id=(SELECT t.mission_id FROM mission_attempts a JOIN mission_tasks t ON t.id=a.task_id WHERE a.id=$id);";
             mission.Parameters.AddWithValue("$status", status); mission.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToString("O")); mission.Parameters.AddWithValue("$id", attemptId); mission.ExecuteNonQuery();
             tx.Commit();
         }
@@ -500,6 +500,26 @@ public sealed class SqliteSessionStore : IDisposable
             cmd.CommandText = "UPDATE mission_attempts SET worktree_path=$path WHERE id=$id AND status='Running';";
             cmd.Parameters.AddWithValue("$path", worktreePath); cmd.Parameters.AddWithValue("$id", attemptId);
             if (cmd.ExecuteNonQuery() != 1) throw new InvalidOperationException("Running mission attempt was not found.");
+        }
+    }
+
+    public MissionDto SetMissionStatus(string missionId, string status, IReadOnlyList<string> allowedCurrentStatuses)
+    {
+        if (status is not ("Running" or "Paused" or "Pending")) throw new ArgumentException("Invalid mission status transition.", nameof(status));
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            using SqliteTransaction tx = conn.BeginTransaction();
+            using SqliteCommand update = conn.CreateCommand(); update.Transaction = tx;
+            string[] allowed = allowedCurrentStatuses.Distinct(StringComparer.Ordinal).ToArray();
+            if (allowed.Length == 0) throw new ArgumentException("At least one current status is required.", nameof(allowedCurrentStatuses));
+            string[] paramNames = allowed.Select((_, index) => "$status" + index).ToArray();
+            update.CommandText = $"UPDATE missions SET status=$next,updated_at=$now,sequence=sequence+1 WHERE id=$id AND status IN ({string.Join(",", paramNames)});";
+            update.Parameters.AddWithValue("$next", status); update.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToString("O")); update.Parameters.AddWithValue("$id", missionId);
+            for (int i = 0; i < allowed.Length; i++) update.Parameters.AddWithValue(paramNames[i], allowed[i]);
+            if (update.ExecuteNonQuery() != 1) throw new InvalidOperationException("Mission was not found or cannot transition from its current status.");
+            tx.Commit();
+            return GetMissionCore(conn, missionId)!;
         }
     }
 

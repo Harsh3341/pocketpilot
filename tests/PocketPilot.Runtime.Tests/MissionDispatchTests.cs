@@ -41,6 +41,22 @@ public sealed class MissionDispatchTests : IDisposable
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
+    private sealed class ReleasingProvider : IAgentProvider
+    {
+        private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public string Name => "release";
+        public void Release() => _release.TrySetResult();
+        public async Task RunTurnAsync(ProviderTurnContext context, ITurnEventSink sink, CancellationToken ct)
+        {
+            await _release.Task.WaitAsync(ct);
+            sink.Publish(new TextDeltaEvent(context.Session.Id, context.TurnId, "Task complete.", DateTimeOffset.UtcNow));
+        }
+        public Task InterruptAsync(SessionDto session, string? providerTurnId, CancellationToken ct = default) => Task.CompletedTask;
+        public Task<IReadOnlyList<SavedSessionInfoDto>> ListSavedSessionsAsync(int limit = 10, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<SavedSessionInfoDto>>([]);
+        public Task<SavedSessionInfoDto?> FindSavedSessionAsync(string engineSessionId, CancellationToken ct = default) => Task.FromResult<SavedSessionInfoDto?>(null);
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
     [Fact]
     public async Task StartMissionTask_CompletesAttemptAndPersistsSessionAndTurnReferences()
     {
@@ -125,6 +141,34 @@ public sealed class MissionDispatchTests : IDisposable
         MissionDto final = (await runtime.GetMissionAsync(mission.Id))!;
         Assert.Equal("Completed", final.Tasks.First(task => task.Id == first.Id).Status);
         Assert.Equal("Pending", final.Tasks.First(task => task.Id == second.Id).Status);
+    }
+
+    [Fact]
+    public async Task PauseStopsAutoAdvanceAndResumeStartsNextReadyTask()
+    {
+        AppConfig config = new() { AllowedRoots = [_directory], DataDir = _directory };
+        using SqliteSessionStore store = new(_directory);
+        RuntimeEventBus bus = new();
+        ApprovalManager approvals = new(store, bus, 30);
+        ReleasingProvider provider = new();
+        await using PocketPilotRuntime runtime = new(config, store, bus, approvals, [provider]);
+        MissionDto mission = await runtime.CreateMissionAsync(new CreateMissionRequest(_workspace, "Build the feature"));
+        MissionTaskDto first = await runtime.AddMissionTaskAsync(new AddMissionTaskRequest(mission.Id, "Implement", "worker", TaskId: "implement"));
+        MissionTaskDto second = await runtime.AddMissionTaskAsync(new AddMissionTaskRequest(mission.Id, "Test", "tester", DependsOn: [first.Id], TaskId: "test"));
+        await runtime.StartMissionTaskAsync(new StartMissionTaskRequest(mission.Id, first.Id, "release", UseWorktree: false));
+        await runtime.PauseMissionAsync(new MissionControlRequest(mission.Id));
+        provider.Release();
+
+        for (int i = 0; i < 100 && (await runtime.GetMissionAsync(mission.Id))!.Tasks.First(task => task.Id == first.Id).Status != "Completed"; i++)
+            await Task.Delay(20);
+        MissionDto paused = (await runtime.GetMissionAsync(mission.Id))!;
+        Assert.Equal("Paused", paused.Status);
+        Assert.Equal("Pending", paused.Tasks.First(task => task.Id == second.Id).Status);
+
+        await runtime.ResumeMissionAsync(new MissionControlRequest(mission.Id));
+        for (int i = 0; i < 100 && (await runtime.GetMissionAsync(mission.Id))!.Status != "Completed"; i++)
+            await Task.Delay(20);
+        Assert.Equal("Completed", (await runtime.GetMissionAsync(mission.Id))!.Status);
     }
 
     public void Dispose()

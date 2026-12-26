@@ -39,6 +39,8 @@ public static class IpcJson
     public const string MissionsTasksStart = "missions.tasks.start";
     public const string MissionsTasksCancel = "missions.tasks.cancel";
     public const string MissionsDiff = "missions.diff";
+    public const string MissionsPause = "missions.pause";
+    public const string MissionsResume = "missions.resume";
     /// <summary>
     /// Defines the JSON-RPC method identifier 'sessions.list' for sessions list requests.
     /// </summary>
