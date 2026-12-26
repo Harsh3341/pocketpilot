@@ -46,6 +46,7 @@ public sealed class MissionAttemptPersistenceTests : IDisposable
         Assert.Equal(attempt.Id, recovered.Id);
         Assert.Equal("Failed", recovered.Status);
         Assert.Equal("Failed", store.GetMission(mission.Id)!.Status);
+        Assert.Contains(store.GetMission(mission.Id)!.Events, item => item.Kind == "TaskFailed" && item.TaskId == task.Id);
     }
 
     [Fact]
@@ -69,6 +70,7 @@ public sealed class MissionAttemptPersistenceTests : IDisposable
         Assert.Equal("Completed", recovered.Status);
         Assert.Equal("Completed", Assert.Single(Assert.Single(recovered.Tasks).Attempts).Status);
         Assert.Equal(attempt.Id, Assert.Single(Assert.Single(recovered.Tasks).Attempts).Id);
+        Assert.Contains(recovered.Events, item => item.Kind == "TaskCompleted" && item.TaskId == task.Id);
     }
 
     public void Dispose() { if (Directory.Exists(_directory)) Directory.Delete(_directory, true); }

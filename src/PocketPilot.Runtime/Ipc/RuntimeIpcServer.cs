@@ -245,6 +245,13 @@ public sealed class RuntimeIpcServer(PocketPilotRuntime runtime, string endpoint
             case IpcJson.MissionsGet:
                 return await runtime.GetMissionAsync(RequireString(p, "missionId"), ct);
 
+            case IpcJson.MissionsCandidate:
+                return await runtime.GetMissionCandidateAsync(RequireString(p, "missionId"), ct);
+
+            case IpcJson.MissionsVerificationRecord:
+                return await runtime.RecordMissionVerificationCheckAsync(p.Deserialize<RecordMissionVerificationCheckRequest>(IpcJson.Options)
+                    ?? throw new InvalidOperationException("Invalid mission verification request."), ct);
+
             case IpcJson.MissionsTasksAdd:
                 return await runtime.AddMissionTaskAsync(p.Deserialize<AddMissionTaskRequest>(IpcJson.Options)
                     ?? throw new InvalidOperationException("Invalid add mission task request."), ct);

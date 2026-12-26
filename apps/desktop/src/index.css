@@ -68,6 +68,17 @@
   box-sizing: border-box;
 }
 
+@media (max-width: 1279px) {
+  .inspector-drawer-panel > aside {
+    width: 100% !important;
+    height: 100%;
+  }
+
+  .inspector-drawer-panel [role="separator"] {
+    display: none;
+  }
+}
+
 html,
 body,
 #root {

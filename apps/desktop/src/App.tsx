@@ -18,7 +18,7 @@ import {
 import { useRuntimeStore } from './store/useRuntimeStore';
 import { Sidebar } from './components/Sidebar';
 import { ChatPane } from './components/ChatPane';
-import { RightPanel } from './components/RightPanel';
+import { ResponsiveInspector } from './components/ResponsiveInspector';
 import { InboxPane } from './components/InboxPane';
 import { AgentsPane } from './components/AgentsPane';
 import { ConnectionsPane } from './components/ConnectionsPane';
@@ -293,7 +293,7 @@ export function App() {
           <Suspense fallback={null}><TerminalPanel /></Suspense>
         </div>
 
-        <RightPanel />
+        <ResponsiveInspector />
       </div>
 
       <NewTaskModal />

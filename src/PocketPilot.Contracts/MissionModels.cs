@@ -21,7 +21,28 @@ public sealed record MissionDto(
     long Sequence = 0,
     string? BaseCommit = null,
     string? Error = null,
-    string? SourceSessionId = null);
+    string? SourceSessionId = null)
+{
+    public IReadOnlyList<MissionEventDto> Events { get; init; } = [];
+    public IReadOnlyList<GitFileChangeDto> BaselineChanges { get; init; } = [];
+    public DateTimeOffset? BaselineCapturedAt { get; init; }
+    public IReadOnlyList<MissionVerificationCheckDto> VerificationChecks { get; init; } = [];
+    public MissionCandidateDto? CurrentCandidate { get; init; }
+}
+
+/// <summary>Source revision and pre-existing Git changes captured before mission work begins.</summary>
+public sealed record MissionBaselineDto(
+    string? BaseCommit,
+    IReadOnlyList<GitFileChangeDto> PreExistingChanges);
+
+/// <summary>One durable, ordered event in a mission's history.</summary>
+public sealed record MissionEventDto(
+    long Sequence,
+    string Kind,
+    string Status,
+    string Message,
+    DateTimeOffset CreatedAt,
+    string? TaskId = null);
 
 /// <summary>One dependency-aware unit of work in a mission.</summary>
 public sealed record MissionTaskDto(
@@ -62,3 +83,49 @@ public sealed record MissionEvidenceDto(
     string? AttemptId = null,
     string? Description = null,
     int? ExitCode = null);
+
+/// <summary>Request to persist a verification check against one immutable mission candidate.</summary>
+public sealed record AddMissionVerificationCheckRequest(
+    string MissionId,
+    string CandidateId,
+    string Command,
+    string WorkingDirectory,
+    string Status,
+    int? ExitCode = null,
+    DateTimeOffset? StartedAt = null,
+    DateTimeOffset? CompletedAt = null,
+    string? SanitizedOutput = null);
+
+/// <summary>One verification check result associated with a specific mission candidate.</summary>
+public sealed record MissionVerificationCheckDto(
+    string Id,
+    string MissionId,
+    string CandidateId,
+    string Command,
+    string WorkingDirectory,
+    string Status,
+    int? ExitCode,
+    DateTimeOffset? StartedAt,
+    DateTimeOffset? CompletedAt,
+    DateTimeOffset RecordedAt,
+    string? SanitizedOutput);
+
+/// <summary>Current identity of the mission's main-workspace or isolated-worktree candidate.</summary>
+public sealed record MissionCandidateDto(
+    string MissionId,
+    string CandidateId,
+    string ExecutionTarget,
+    string WorkingDirectory,
+    string? Commit,
+    string DiffHash,
+    DateTimeOffset CapturedAt);
+
+/// <summary>Request to record verification evidence against the runtime's current mission candidate.</summary>
+public sealed record RecordMissionVerificationCheckRequest(
+    string MissionId,
+    string Command,
+    string Status,
+    int? ExitCode = null,
+    DateTimeOffset? StartedAt = null,
+    DateTimeOffset? CompletedAt = null,
+    string? Output = null);

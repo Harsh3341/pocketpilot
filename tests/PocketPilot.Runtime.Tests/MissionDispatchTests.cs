@@ -171,6 +171,27 @@ public sealed class MissionDispatchTests : IDisposable
         Assert.Equal("Completed", (await runtime.GetMissionAsync(mission.Id))!.Status);
     }
 
+    [Fact]
+    public async Task CancelMissionTask_StopsTurnAndPersistsCancelledStatus()
+    {
+        AppConfig config = new() { AllowedRoots = [_directory], DataDir = _directory };
+        using SqliteSessionStore store = new(_directory);
+        RuntimeEventBus bus = new();
+        ApprovalManager approvals = new(store, bus, 30);
+        ReleasingProvider provider = new();
+        await using PocketPilotRuntime runtime = new(config, store, bus, approvals, [provider]);
+        MissionDto mission = await runtime.CreateMissionAsync(new CreateMissionRequest(_workspace, "Build the feature"));
+        MissionTaskDto task = await runtime.AddMissionTaskAsync(new AddMissionTaskRequest(mission.Id, "Implement", "worker"));
+        await runtime.StartMissionTaskAsync(new StartMissionTaskRequest(mission.Id, task.Id, "release", UseWorktree: false));
+
+        Assert.True(await runtime.CancelMissionTaskAsync(new CancelMissionTaskRequest(mission.Id, task.Id)));
+
+        MissionDto cancelled = (await runtime.GetMissionAsync(mission.Id))!;
+        Assert.Equal("Cancelled", cancelled.Status);
+        Assert.Equal("Cancelled", Assert.Single(cancelled.Tasks).Status);
+        Assert.Equal("Cancelled", Assert.Single(Assert.Single(cancelled.Tasks).Attempts).Status);
+    }
+
     public void Dispose()
     {
         try { Directory.Delete(_directory, recursive: true); } catch { }

@@ -1,6 +1,6 @@
 # PocketPilot implementation plan for orchestration and desktop UX
 
-**Status** Proposed · **Next** Phase 1 · **First usable release** Phase 5
+**Status** In progress · **Next** Phase 1 completion · **First usable release** Phase 5
 
 One mission owns a user goal, the work required to achieve it, the evidence behind the result and the final decision. A user opening any mission should immediately see what is happening, what needs their attention and which changes have been verified.
 
@@ -34,11 +34,11 @@ Today [AgentsPane](../../../apps/desktop/src/components/AgentsPane.tsx) launches
 - [x] Add a regression test upgrading a populated database and retaining the existing mission row.
 - [x] Wrap an existing session as a single-task mission without changing existing turns. Runtime and IPC regression coverage is in `MissionWrapSessionTests`.
 - [x] Add semantic design tokens for dark, light, system and high-contrast themes, graphite surfaces, violet accent, focus and reduced motion. Desktop production build passed on this slice.
-- [ ] Build shared buttons, inputs, status labels, dialogs, empty states and panels. Pair status colors with words and icons.
+- [x] Build shared buttons, inputs, status labels, empty states and panels. Pair status colors with words and icons. Reused these in the Inbox.
 - [x] Render mission/task status and the attempt activity timeline, with loading, disconnected, error and retry states.
 - [x] Add a Missions sidebar entry, goal composer, workspace and Auto/Manual mode selection, mission creation, recent mission list, default implementer task, task start/retry/stop controls and persisted attempt progress.
 
-**Implementation note** Mission create/list/get, task persistence, task hydration, worktree-backed dispatch, attempt tracking, cancellation and sequential Auto-mode dependency scheduling are wired. Manual mode leaves ready dependencies pending. Session wrapping, populated-database migration fixture and mission timeline remain open.
+**Implementation note** Mission create/list/get, task persistence, task hydration, worktree-backed dispatch, attempt tracking, cancellation and sequential Auto-mode dependency scheduling are wired. Manual mode leaves ready dependencies pending. Session wrapping, populated-database migration coverage, durable mission history and Home composer are implemented. Phase 2 still needs concurrency controls and event catch-up/live update semantics.
 
 **Latest verification** After task dependency enforcement and graph tests, the Release solution build passed with 0 warnings and 0 errors, and all 82 tests passed with 3 skips. Desktop typecheck and production build passed before that persistence-only edit and are unaffected by its C# changes.
 
@@ -56,30 +56,42 @@ Today [AgentsPane](../../../apps/desktop/src/components/AgentsPane.tsx) launches
 - [x] Persist attempts before dispatch. Support cancel, explicit retry after failure/cancellation, and startup reconciliation for completed, interrupted, or pre-turn attempts.
 - [x] Add pause and resume operations. Pause lets the current task finish and holds subsequent Auto tasks. Resume schedules the next ready task.
 - [ ] Add configurable concurrency and durable mission event streaming.
+  - [x] Persist per-mission ordered events and load them in mission snapshots.
+  - [x] Render persisted mission events in the Missions view.
+  - [x] Persist terminal attempt and startup-recovery events in the same SQLite transaction as their state transitions.
+  - [x] Refresh mission snapshots while work is running so newly persisted events appear without duplicate timeline entries.
+  - [ ] Add incremental since-sequence delivery and explicit gap recovery.
 - [x] Add Home, Missions, Inbox and Agents as the primary navigation. Keep Village, Usage, Connections and Plugins under Tools.
-- [ ] Group missions by project and complete the navigation/layout migration.
-- [ ] Add a resizable sidebar, center workspace, contextual inspector and bottom terminal. Remember layout per workspace. Collapse the inspector into a drawer on narrow windows. Add a searchable command palette.
+- [x] Group missions by project in collapsible workspace sections.
+- [ ] Complete the remaining navigation/layout migration.
+- [x] Keep the resizable sidebar, center workspace and bottom terminal in the desktop shell.
+- [x] Make the contextual inspector available as a dismissible, keyboard-operable drawer on narrow windows.
+- [ ] Persist layout per workspace and add a searchable command palette.
 
 **Exit demo** Run two independent read tasks followed by a dependent task. Fail one, reconnect the desktop and verify the dependent task stays blocked. Retry only the failure. Cancel and confirm no more work starts.
 
 **Latest scheduler verification** Release solution build passed with 0 warnings and 0 errors. All 92 tests passed with 3 platform skips. Desktop production build passed and typecheck passed from the UI agent's run.
+
+**Current implementation verification** After integrating provider routing, durable mission event history and recovery, baseline capture, shared UI primitives, Home composer, project grouping, responsive inspector and candidate-linked verification evidence, `dotnet build PocketPilot.sln -c Release -m:1 /nodeReuse:false` passed with 0 warnings and errors. `dotnet test PocketPilot.sln -c Release --no-build -m:1 /nodeReuse:false` passed 116 tests with 3 symlink tests skipped. Desktop typecheck and production build passed. The offline mission fixture validator passed all 6 scenarios.
 
 ### [ ] 3. Mission workspace and provider selection — `F-mission-routing`
 
 - [x] Add a first mission composer with workspace selection and explicit Auto/Manual scheduling mode.
 - [x] Offer wrapping the active session into a mission, preserve its history and show confirmation in the Missions view.
 - [x] Add a Home overview with recent sessions, project shortcuts and pending approval/question attention.
-- [ ] Build Home around one composer, recent work and urgent decisions. Provide a sample goal and a setup path for missing workspace, provider or credentials.
+- [x] Build Home around one composer, recent work and urgent decisions. Provide a sample goal and a setup path for missing workspace or provider.
+- [x] Route a task by role and allow an explicit registered-provider override before dispatch.
 - [ ] Introduce Overview, Plan, Changes and Review within each mission. Reuse `ChatPane`, `PlanPane` and `ReviewPane`. Keep the goal, current activity, blocker and next action visible. Distinguish queuing a message from interrupting an active turn.
 - [ ] Combine Agents and Village into one specialist registry. Keep Village as an optional visualization. Map district charters to editable roles such as explorer, architect, implementer, tester, reviewer and integrator.
-- [ ] Ship Solo and configurable Team templates first. Filter providers by capability, permissions, availability, user choice and reported limits. Explain assignments and support overrides. Never silently switch to an unapproved provider.
+- [ ] Ship Solo and configurable Team templates first. Filter providers by capability, permissions, availability and reported limits. Persist full assignments and explain them before launch. Never silently switch to an unapproved provider.
 
 **Exit demo** Start a solo request from Home, then preview a team mission and override the reviewer. Simulate a missing provider and show a usable alternative without losing the draft.
 
 ### [ ] 4. Isolated execution and live progress — `F-mission-worktrees`
 
 - [x] Create a dedicated mission worktree for the first task and reuse it for sequential tasks so dependency changes are visible. Preserve the user's main checkout. Explicitly selected main-workspace execution stays consistent across the mission.
-- [ ] Pin a base commit and record pre-existing edits. Explain excluded local changes. Keep the single-writer fallback explicit if Git isolation is unavailable.
+- [x] Pin a base commit and record pre-existing edits. Explain excluded local changes in the mission view. Keep the single-writer fallback explicit if Git isolation is unavailable.
+- [x] Let the user choose isolated worktree or main-workspace execution before the first task, then lock that target for the mission.
 - [ ] Detect overlapping scopes before launch and unexpected edits after execution. Serialize overlapping writers or request a revised split. Preserve dirty worktrees and partial results on failure.
 - [ ] Capture each task's changed files, including new files, and produce an integration candidate in a separate worktree. Apply changes in dependency order. Stop on conflicts and show affected files, responsible tasks and recovery options.
 - [x] Add a live mission/task list, polling attempt activity, task start/stop/retry controls and a keyboard-operable diff summary inspection action.
@@ -89,7 +101,9 @@ Today [AgentsPane](../../../apps/desktop/src/components/AgentsPane.tsx) launches
 
 ### [ ] 5. Verified review and approval — `F-mission-verification`
 
-- [ ] Separate preparing tests from running them. Require integration before final checks. Record candidate identity, command, working directory, exit code, timestamps and sanitized output. Distinguish passed, failed, skipped and unrun checks.
+- [x] Persist candidate-linked check evidence with command, working directory, status, exit code, timestamps and output fields. Runtime/IPC recording computes candidate identity from execution target, Git revision, diff and changed file contents. Prior-candidate results appear stale. Commands and output are redacted and output is capped at 8,192 characters. The API records manual results and does not execute commands.
+- [ ] Add policy-controlled check execution after candidate integration and retain manual checks as an explicit path.
+- [ ] Separate preparing tests from running them. Require integration before final checks. Provide a prepared check list and actual check runner. Distinguish passed, failed, skipped and unrun checks.
 - [ ] Give the independent reviewer the actual base-to-candidate diff and acceptance criteria. Include committed and new files. Page large diffs and disclose incomplete coverage. Separate findings from automated check results.
 - [ ] Provide file grouping by task, unified and side-by-side diffs, inline feedback, severity filters and a verification summary. Request targeted fixes. Changing the candidate invalidates affected evidence and prior approval.
 - [ ] Route decisions through the shared Inbox. Show reason, scope, consequences and expiry. Reconcile desktop, CLI and enabled messaging surfaces immediately. Recheck the destination before applying approved changes. Keep push and PR creation separate.
@@ -123,7 +137,8 @@ Today [AgentsPane](../../../apps/desktop/src/components/AgentsPane.tsx) launches
 
 ### [ ] 9. Comparative evaluation and rollout — `F-mission-evaluation`
 
-- [ ] Begin collecting baseline fixtures in Phase 1. Extend `evals/` with a simple fix, multi-layer feature, conflicting edits, failing checks, interrupted run and exhausted provider. Use disposable repositories and fake providers for deterministic failures.
+- [x] Add offline manifest fixtures for a simple edit, multi-layer feature, conflicting edits, failing checks, interruption and provider exhaustion. Add a validator that checks the fixture pack without executing provider commands.
+- [ ] Begin collecting comparable baseline fixtures and results in Phase 1. Extend the validator into a deterministic disposable-repository runner using fake providers.
 - [ ] Compare existing PocketPilot, the new engine and standalone providers on matched revisions, instructions, model settings and budgets. Repeat runs. Score blinded diffs and independent checks. Report failures, sample size, median duration, human interventions and comparable usage per successful task.
 - [ ] Test first-time and returning users on starting work, locating blockers, resolving approvals and reviewing changes. Record completion rates and time without coaching.
 - [ ] Roll out behind an opt-in flag, then widen only after the gates below pass. Retain the legacy path until migration and rollback have been exercised.

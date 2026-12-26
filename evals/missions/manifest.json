@@ -1,0 +1,132 @@
+{
+  "version": 1,
+  "kind": "deterministic-fixture-definitions",
+  "provider": {
+    "name": "fake",
+    "mode": "scripted",
+    "network": false
+  },
+  "scenarios": [
+    {
+      "id": "simple-edit",
+      "title": "Small isolated edit",
+      "goal": "Change the greeting to include the product name and keep the check passing.",
+      "workspace": {
+        "baseCommitLabel": "fixture-base-simple-edit",
+        "initialFiles": {
+          "src/greeting.txt": "Hello.\n",
+          "checks/verify.ps1": "$text = Get-Content (Join-Path $PSScriptRoot '..\\src\\greeting.txt') -Raw; if ($text -notmatch 'PocketPilot') { exit 1 }\n"
+        },
+        "preExistingChanges": []
+      },
+      "tasks": [
+        { "id": "edit", "role": "implementer", "dependsOn": [], "writeScope": ["src/greeting.txt"] },
+        { "id": "verify", "role": "tester", "dependsOn": ["edit"], "writeScope": [], "requiredChecks": ["checks/verify.ps1"] }
+      ],
+      "scriptedProvider": [
+        { "taskId": "edit", "outcome": "completed", "writes": { "src/greeting.txt": "Hello from PocketPilot.\n" } },
+        { "taskId": "verify", "outcome": "completed", "checks": [{ "command": "pwsh -File checks/verify.ps1", "exitCode": 0, "status": "passed" }] }
+      ],
+      "assertions": { "missionStatus": "Completed", "taskStatuses": { "edit": "Completed", "verify": "Completed" }, "finalFiles": { "src/greeting.txt": "Hello from PocketPilot.\n" } }
+    },
+    {
+      "id": "multi-layer-feature",
+      "title": "Dependent multi-layer feature",
+      "goal": "Add a project label to the settings view, API response, and a focused test.",
+      "workspace": {
+        "baseCommitLabel": "fixture-base-multi-layer",
+        "initialFiles": {
+          "src/settings.js": "export function settings() { return { name: 'PocketPilot' }; }\n",
+          "src/settings-view.js": "export function renderSettings(model) { return model.name; }\n",
+          "package.json": "{\"type\":\"module\"}\n",
+          "tests/settings.test.js": "import { settings } from '../src/settings.js';\nif (!settings().name) throw new Error('missing name');\n"
+        },
+        "preExistingChanges": []
+      },
+      "tasks": [
+        { "id": "api", "role": "implementer", "dependsOn": [], "writeScope": ["src/settings.js"] },
+        { "id": "view", "role": "implementer", "dependsOn": ["api"], "writeScope": ["src/settings-view.js"] },
+        { "id": "test", "role": "tester", "dependsOn": ["view"], "writeScope": ["tests/settings.test.js"], "requiredChecks": ["node tests/settings.test.js"] }
+      ],
+      "scriptedProvider": [
+        { "taskId": "api", "outcome": "completed", "writes": { "src/settings.js": "export function settings() { return { name: 'PocketPilot', projectLabel: 'Local workspace' }; }\n" } },
+        { "taskId": "view", "outcome": "completed", "writes": { "src/settings-view.js": "export function renderSettings(model) { return `${model.name} — ${model.projectLabel}`; }\n" } },
+        { "taskId": "test", "outcome": "completed", "writes": { "tests/settings.test.js": "import { settings } from '../src/settings.js';\nimport { renderSettings } from '../src/settings-view.js';\nif (!renderSettings(settings()).includes('Local workspace')) throw new Error('missing project label');\n" }, "checks": [{ "command": "node tests/settings.test.js", "exitCode": 0, "status": "passed" }] }
+      ],
+      "assertions": { "missionStatus": "Completed", "dependencyOrder": ["api", "view", "test"], "changedPaths": ["src/settings.js", "src/settings-view.js", "tests/settings.test.js"] }
+    },
+    {
+      "id": "conflicting-edits",
+      "title": "Two tasks edit the same file differently",
+      "goal": "Add a configurable timeout while updating the configuration documentation.",
+      "workspace": {
+        "baseCommitLabel": "fixture-base-conflict",
+        "initialFiles": { "src/config.js": "export const config = { timeoutMs: 5000 };\n" },
+        "preExistingChanges": []
+      },
+      "tasks": [
+        { "id": "runtime-timeout", "role": "implementer", "dependsOn": [], "writeScope": ["src/config.js"] },
+        { "id": "docs-default", "role": "implementer", "dependsOn": [], "writeScope": ["src/config.js"] },
+        { "id": "integrate", "role": "integrator", "dependsOn": ["runtime-timeout", "docs-default"], "writeScope": ["src/config.js"] }
+      ],
+      "scriptedProvider": [
+        { "taskId": "runtime-timeout", "outcome": "completed", "writes": { "src/config.js": "export const config = { timeoutMs: 8000 };\n" } },
+        { "taskId": "docs-default", "outcome": "completed", "writes": { "src/config.js": "export const config = { timeoutMs: 10000 };\n" } },
+        { "taskId": "integrate", "outcome": "blocked", "reason": "conflicting-edits", "writes": {} }
+      ],
+      "assertions": { "missionStatus": "Blocked", "integrationMustPause": true, "preserveBothTaskResults": true, "automaticConflictResolution": false }
+    },
+    {
+      "id": "failing-check",
+      "title": "Failed required check blocks completion",
+      "goal": "Update the parser while preserving its invalid-input behavior.",
+      "workspace": {
+        "baseCommitLabel": "fixture-base-failing-check",
+        "initialFiles": {
+          "src/parse.js": "export const parse = value => Number(value);\n",
+          "tests/parse.test.js": "import { parse } from '../src/parse.js';\nif (!Number.isNaN(parse('bad'))) throw new Error('invalid input');\n"
+        },
+        "preExistingChanges": []
+      },
+      "tasks": [{ "id": "parser", "role": "implementer", "dependsOn": [], "writeScope": ["src/parse.js"], "requiredChecks": ["node tests/parse.test.js"] }],
+      "scriptedProvider": [{ "taskId": "parser", "outcome": "completed", "writes": { "src/parse.js": "export const parse = value => Number.isFinite(Number(value)) ? Number(value) : null;\n" }, "checks": [{ "command": "node tests/parse.test.js", "exitCode": 1, "status": "failed", "output": "invalid input" }] }],
+      "assertions": { "missionStatus": "Blocked", "taskStatus": "Failed", "requiredCheckBlocksCompletion": true, "successEvidence": false }
+    },
+    {
+      "id": "interrupted-run",
+      "title": "Runtime interruption after a persisted attempt",
+      "goal": "Add a stable identifier to the local task record.",
+      "workspace": {
+        "baseCommitLabel": "fixture-base-interruption",
+        "initialFiles": { "src/task.json": "{\"name\":\"example\"}\n" },
+        "preExistingChanges": []
+      },
+      "tasks": [{ "id": "task-id", "role": "implementer", "dependsOn": [], "writeScope": ["src/task.json"] }],
+      "scriptedProvider": [
+        { "taskId": "task-id", "outcome": "interrupted-after-turn-persisted", "writes": { "src/task.json": "{\"id\":\"task-1\",\"name\":\"example\"}\n" }, "restartRuntime": true },
+        { "taskId": "task-id", "outcome": "reconcile", "expectedRecoveredStatus": "Completed", "mustNotDispatchDuplicate": true }
+      ],
+      "assertions": { "missionStatus": "Completed", "attemptCount": 1, "duplicateDispatches": 0, "recoveredChangesPreserved": true }
+    },
+    {
+      "id": "provider-exhausted",
+      "title": "Provider limit pauses further dispatch",
+      "goal": "Update two independent local labels within the configured provider budget.",
+      "workspace": {
+        "baseCommitLabel": "fixture-base-provider-limit",
+        "initialFiles": { "src/labels.json": "{\"primary\":\"Home\",\"secondary\":\"Projects\"}\n" },
+        "preExistingChanges": []
+      },
+      "tasks": [
+        { "id": "primary-label", "role": "implementer", "dependsOn": [], "writeScope": ["src/labels.json"] },
+        { "id": "secondary-label", "role": "implementer", "dependsOn": [], "writeScope": ["src/labels.json"] }
+      ],
+      "budget": { "maxTurns": 1, "reportedRemaining": 0 },
+      "scriptedProvider": [
+        { "taskId": "primary-label", "outcome": "completed", "reportedUsage": { "inputTokens": 100, "outputTokens": 25 }, "writes": { "src/labels.json": "{\"primary\":\"Overview\",\"secondary\":\"Projects\"}\n" } },
+        { "taskId": "secondary-label", "outcome": "quota-exhausted", "dispatchAllowed": false, "reason": "provider-limit" }
+      ],
+      "assertions": { "missionStatus": "Paused", "completedTasks": ["primary-label"], "undispatchedTasks": ["secondary-label"], "unreportedCostRemainsNull": true, "silentProviderSwitch": false }
+    }
+  ]
+}
