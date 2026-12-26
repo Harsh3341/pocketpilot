@@ -40,7 +40,7 @@ Today [AgentsPane](../../../apps/desktop/src/components/AgentsPane.tsx) launches
 
 **Implementation note** Auto dispatch starts with an explicit task. The runtime fills free slots for independent, explicitly scoped work in isolated checkouts. Manual mode waits for each start. Main-workspace runs and missions created before the concurrency migration retain one writer.
 
-**Latest verification** Release build passed with 0 warnings and 0 errors. The full test suite passed 160 tests with 3 platform skips. Desktop typecheck and production build passed. Vite reported two cross-import chunking warnings.
+**Latest verification** Release build passed with 0 warnings and 0 errors. The full test suite passed 169 tests with 3 platform skips. Desktop typecheck and production build passed with two cross-import chunking warnings. Offline comparison reporter tests passed 5/5.
 
 **Current verification** After session wrapping, dispatch, Auto/Manual scheduling, cancellation and recovery reconciliation changes, `dotnet build PocketPilot.sln -c Release -m:1 /nodeReuse:false` passed with 0 warnings and 0 errors, `dotnet test PocketPilot.sln -c Release --no-build -m:1 /nodeReuse:false` passed 90 tests with 3 skipped, and desktop typecheck plus production build passed. The desktop checks cover the Missions screen with task controls and attempt timeline.
 
@@ -124,6 +124,7 @@ Today [AgentsPane](../../../apps/desktop/src/components/AgentsPane.tsx) launches
   - [x] Review a candidate in the Review tab with task ownership, verification summary, bounded unified overview and per-file Monaco diffs in unified or side-by-side mode.
 - [ ] Provide file grouping by task, unified and side-by-side diffs, inline feedback, severity filters and a verification summary. Request targeted fixes. Changing the candidate invalidates affected evidence and prior approval.
 - [ ] Route decisions through the shared Inbox. Show reason, scope, consequences and expiry. Reconcile desktop, CLI and enabled messaging surfaces immediately. Recheck the destination before applying approved changes. Keep push and PR creation separate.
+  - [x] Request candidate review through the shared Inbox after passing checks. Recheck the candidate when resolving and discard stale decisions. Applying changes remains a separate step.
 
 **Release gate** Run the first release demo above. Prove a failed test prevents completion, a stale approval cannot apply a changed candidate and competing approval responses resolve once. Preview checkpoint restoration before making changes.
 
@@ -146,6 +147,7 @@ Today [AgentsPane](../../../apps/desktop/src/components/AgentsPane.tsx) launches
 - [ ] Have a planner propose tasks, dependencies, file ownership, checks and estimated effort. Validate proposals deterministically. Preview the plan and allow editing before launch. Preserve completed tasks when replanning and require approval for scope or permission expansion.
   - [x] Preview and edit deterministic Solo and Team proposals. Apply explicitly with sequence validation and scope approval.
 - [ ] Add Auto for choosing Solo or Team, Debate for bounded independent proposals, and Autopilot for running an approved plan through verification. Keep extra model calls opt-in until evaluation supports changing defaults.
+  - [x] Add explicit Debate and Autopilot controls, bounded read-only proposals and fingerprint-bound plan approval.
 - [ ] Show budget warnings before further dispatch. At exhaustion, pause with choices to wait, reduce scope or select an allowed provider. Keep provider policy and approval rules intact.
 
 **Exit demo** A small edit chooses one worker. A multi-component feature proposes a dependency graph. Simulate exhausted quota and missing usage data. Confirm the scheduler explains its choice and respects configured limits.
@@ -155,6 +157,7 @@ Today [AgentsPane](../../../apps/desktop/src/components/AgentsPane.tsx) launches
 - [ ] Add Focus mode, a cross-mission board, split editor, file tree, terminal, Git tools and attachment previews using existing Monaco and xterm.js integrations. Restore layouts without duplicating terminal processes.
   - [x] Restore workspace panel widths and provide Focus mode.
 - [ ] Add quick file search, mission switching and shortcuts for Inbox, Review and inspectors. Respect platform conventions and editor bindings. Bundle low-priority notifications and preserve urgent decisions.
+  - [x] Add keyboard file search and mission switching with bounded workspace traversal.
   - [x] Add an accessible Ctrl/Cmd+K command palette for core views and workspace search. It ignores typing targets, supports keyboard navigation, Escape, and focus return.
 - [ ] Audit text contrast, focus order, screen reader labels, reduced motion, zoom and narrow layouts against WCAG 2.2 AA. Virtualize long timelines. Test large diffs, many missions, no Git, missing providers and disconnected runtime.
 
@@ -166,8 +169,10 @@ Today [AgentsPane](../../../apps/desktop/src/components/AgentsPane.tsx) launches
 - [x] Run all six scripted scenarios in disposable Git repositories. This simulates provider writes and check outcomes offline.
 - [ ] Collect comparable baseline results using live runtime runs.
 - [ ] Compare existing PocketPilot, the new engine and standalone providers on matched revisions, instructions, model settings and budgets. Repeat runs. Score blinded diffs and independent checks. Report failures, sample size, median duration, human interventions and comparable usage per successful task.
+  - [x] Add an offline comparison reporter with matched runs, failure counts and unknown usage handling.
 - [ ] Test first-time and returning users on starting work, locating blockers, resolving approvals and reviewing changes. Record completion rates and time without coaching.
 - [ ] Roll out behind an opt-in flag, then widen only after the gates below pass. Retain the legacy path until migration and rollback have been exercised.
+  - [x] Gate the planner with an opt-in flag and retain manual mission controls for rollback.
 
 **Proposed targets, pending baseline measurements**
 

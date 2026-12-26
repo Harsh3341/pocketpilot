@@ -203,6 +203,7 @@ export interface RuntimeStatusDto {
   providers: string[];
   channels: string[];
   awayModeEnabled?: boolean;
+  missionPlannerEnabled?: boolean;
 }
 
 export interface AwayModeStateDto {

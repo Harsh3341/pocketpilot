@@ -39,6 +39,7 @@ export function CommandPalette({ open, actions, onClose }: CommandPaletteProps) 
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
+  const selectedRef = useRef<HTMLLIElement>(null);
 
   const filteredActions = useMemo(() => {
     const needle = normalize(query.trim());
@@ -58,6 +59,10 @@ export function CommandPalette({ open, actions, onClose }: CommandPaletteProps) 
     const active = Math.min(activeIndex, Math.max(0, filteredActions.length - 1));
     if (active !== activeIndex) setActiveIndex(active);
   }, [activeIndex, filteredActions.length, open]);
+
+  useEffect(() => {
+    if (open) selectedRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [open, activeIndex, query]);
 
   if (!open) return null;
 
@@ -133,7 +138,7 @@ export function CommandPalette({ open, actions, onClose }: CommandPaletteProps) 
         </div>
         <ul id="command-palette-results" role="listbox" aria-label="Commands" className="max-h-[min(55vh,28rem)] overflow-y-auto p-1.5">
           {filteredActions.length ? filteredActions.map((action, index) => (
-            <li key={action.id} id={`command-palette-option-${action.id}`} role="option" aria-selected={index === activeIndex}>
+            <li key={action.id} ref={index === activeIndex ? selectedRef : undefined} id={`command-palette-option-${action.id}`} role="option" aria-selected={index === activeIndex}>
               <button
                 type="button"
                 tabIndex={-1}

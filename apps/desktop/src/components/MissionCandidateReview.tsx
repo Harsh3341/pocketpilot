@@ -58,6 +58,7 @@ export function MissionCandidateReview({ missionId }: { missionId?: string } = {
   const [diffLoading, setDiffLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [refreshVersion, setRefreshVersion] = useState(0);
+  const [approvalMessage, setApprovalMessage] = useState('');
 
   const readyMissions = useMemo(() => missions.filter((mission) =>
     (!missionId || mission.id === missionId) && mission.integrationCandidate?.status === 'Ready' && mission.integrationCandidate.workingDirectory,
@@ -239,6 +240,15 @@ export function MissionCandidateReview({ missionId }: { missionId?: string } = {
                 </li>)}
               </ul>}
               {(selected.verificationChecks?.some((check) => !preparedChecks.some((prepared) => prepared.command === check.command)) ?? false) && <p className="mt-2 text-[10px] text-zinc-500">Additional manually recorded evidence is available in the mission history. It is not counted as a prepared check.</p>}
+              <button type="button" className="mt-3 rounded border border-indigo-400/40 px-3 py-1.5 text-[11px] text-indigo-200 disabled:opacity-40"
+                disabled={!currentCandidateId || preparedChecks.length === 0 || preparedChecks.some(check => check.stale || check.status !== 'Passed')}
+                onClick={() => {
+                  if (!currentCandidateId || !window.pocketpilot) return;
+                  void window.pocketpilot.call<boolean>('missions.candidate.approval', { missionId: selected.id, candidateId: currentCandidateId })
+                    .then(accepted => setApprovalMessage(accepted ? 'Review decision requested in Inbox.' : 'A review decision is already pending.'))
+                    .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)));
+                }}>Request review approval</button>
+              {approvalMessage && <p role="status" className="mt-2 text-[10px] text-zinc-400">{approvalMessage}</p>}
             </div>
           </div>
 

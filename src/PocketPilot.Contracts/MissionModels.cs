@@ -6,7 +6,7 @@ public sealed record AddMissionTaskRequest(string MissionId, string Name, string
 public sealed record StartMissionTaskRequest(string MissionId, string TaskId, string? Provider = null, bool UseWorktree = true);
 public sealed record MissionTaskResultRequest(string MissionId, string TaskId, string Status, string? Summary = null);
 public sealed record CancelMissionTaskRequest(string MissionId, string TaskId);
-public sealed record MissionControlRequest(string MissionId);
+public sealed record MissionControlRequest(string MissionId, string? ApprovedPlanFingerprint = null);
 
 /// <summary>Durable user goal coordinated by PocketPilot.</summary>
 public sealed record MissionDto(
@@ -26,6 +26,7 @@ public sealed record MissionDto(
     public int MaxConcurrency { get; init; } = 1;
     public int? MaxDispatchTurns { get; init; }
     public int? MaxElapsedSeconds { get; init; }
+    public string? PlanFingerprint { get; init; }
     public IReadOnlyList<MissionEventDto> Events { get; init; } = [];
     public IReadOnlyList<GitFileChangeDto> BaselineChanges { get; init; } = [];
     public DateTimeOffset? BaselineCapturedAt { get; init; }
@@ -172,3 +173,6 @@ public sealed record RunMissionVerificationCheckRequest(
     string? CandidateId = null);
 
 public sealed record CancelMissionVerificationRequest(string MissionId, string OperationId);
+
+/// <summary>Requests a shared inbox decision for one current candidate.</summary>
+public sealed record RequestMissionCandidateApproval(string MissionId, string CandidateId);

@@ -26,6 +26,7 @@ import { ConnectionsPane } from './components/ConnectionsPane';
 import { MissionsPane } from './components/MissionsPane';
 import { NewTaskModal, SearchModal } from './components/Modals';
 import { CommandPalette, createNavigationActions } from './components/CommandPalette';
+import { WorkspaceFilePicker } from './components/WorkspaceFilePicker';
 import { readWorkspaceLayoutValue, writeWorkspaceLayoutValue } from './utils/workspaceLayout';
 
 const CodeEditorPane = lazy(() => import('./components/EditorPane').then((module) => ({ default: module.CodeEditorPane })));
@@ -40,6 +41,9 @@ const HomePane = lazy(() => import('./components/HomePane').then((module) => ({ 
 
 export function App() {
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [filePickerOpen, setFilePickerOpen] = useState(false);
+  const [missionFocus, setMissionFocus] = useState<{ id: string; request: number } | null>(null);
+  const [paletteMissions, setPaletteMissions] = useState<{ id: string; goal: string; workspacePath: string; status: string }[]>([]);
   const commandPaletteOpenerRef = useRef<HTMLElement | null>(null);
   const {
     connected,
@@ -59,6 +63,7 @@ export function App() {
     handleRuntimeEvent,
   } = useRuntimeStore();
   const activeWorkspaceId = sessions.find((session) => session.id === activeSessionId)?.workspaceId;
+  const activeCwd = sessions.find((session) => session.id === activeSessionId)?.cwd ?? null;
   const [focusMode, setFocusMode] = useState(() => readWorkspaceLayoutValue(null, 'focusMode', 'pocketpilot.focusMode') === 'true');
 
   useEffect(() => {
@@ -73,16 +78,42 @@ export function App() {
     });
   };
 
+  useEffect(() => {
+    if (!commandPaletteOpen || !window.pocketpilot) return;
+    let cancelled = false;
+    void window.pocketpilot.call<typeof paletteMissions>('missions.list', {}).then((items) => {
+      if (!cancelled) setPaletteMissions(items);
+    }).catch(() => { if (!cancelled) setPaletteMissions([]); });
+    return () => { cancelled = true; };
+  }, [commandPaletteOpen]);
+
   const paletteActions = useMemo(() => [
     ...createNavigationActions(setActiveTab),
     {
       id: 'search-workspace',
-      label: 'Search workspace',
-      description: 'Find a file or symbol in the current project',
-      keywords: ['files', 'find', 'code'],
+      label: 'Search sessions',
+      description: 'Find an existing session',
+      keywords: ['sessions', 'find'],
       run: () => setShowSearchModal(true),
     },
-  ], [setActiveTab, setShowSearchModal]);
+    {
+      id: 'open-workspace-file',
+      label: 'Open workspace file',
+      description: 'Search files in the active session workspace',
+      keywords: ['files', 'find', 'code', 'ctrl p'],
+      run: () => setFilePickerOpen(true),
+    },
+    ...paletteMissions.map((mission) => ({
+      id: `mission-${mission.id}`,
+      label: `Open mission · ${mission.goal}`,
+      description: `${mission.status} · ${mission.workspacePath}`,
+      keywords: ['mission', 'switch', mission.goal],
+      run: () => {
+        setMissionFocus({ id: mission.id, request: Date.now() });
+        setActiveTab('missions');
+      },
+    })),
+  ], [setActiveTab, setShowSearchModal, paletteMissions]);
 
   const openCommandPalette = (opener: HTMLElement | null = document.activeElement instanceof HTMLElement ? document.activeElement : null) => {
     commandPaletteOpenerRef.current = opener;
@@ -138,10 +169,20 @@ export function App() {
         void state.refreshGitStatus(active.cwd);
       }
     };
+    const onFileShortcut = (e: KeyboardEvent) => {
+      const target = e.target instanceof HTMLElement ? e.target : null;
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'p' && !target?.closest('.xterm')) {
+        e.preventDefault();
+        e.stopPropagation();
+        setFilePickerOpen(true);
+      }
+    };
     window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onFileShortcut, true);
     window.addEventListener('focus', onFocus);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keydown', onFileShortcut, true);
       window.removeEventListener('focus', onFocus);
     };
   }, [setShowSearchModal, setShowNewTaskModal, activeWorkspaceId]);
@@ -335,7 +376,7 @@ export function App() {
             <Suspense fallback={<div className="p-4 text-xs text-zinc-500">Loading view...</div>}>
               {activeTab === 'home' && <HomePane />}
               {activeTab === 'chat' && <ChatPane />}
-              {activeTab === 'missions' && <MissionsPane />}
+              {activeTab === 'missions' && <MissionsPane focusMission={missionFocus} />}
               {activeTab === 'plan' && <PlanPane />}
               {activeTab === 'review' && <ReviewPane />}
               {activeTab === 'editor' && <CodeEditorPane />}
@@ -358,6 +399,10 @@ export function App() {
       <NewTaskModal />
       <SearchModal />
       <CommandPalette open={commandPaletteOpen} actions={paletteActions} onClose={closeCommandPalette} />
+      <WorkspaceFilePicker open={filePickerOpen} cwd={activeCwd} onClose={() => setFilePickerOpen(false)} onOpen={(path) => {
+        setFilePickerOpen(false);
+        if (activeCwd) void useRuntimeStore.getState().openWorkspaceFile(activeCwd, path);
+      }} />
     </div>
   );
 }

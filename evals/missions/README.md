@@ -38,3 +38,34 @@ Do not point these scenarios at a developer checkout. Keep each run's repository
 For each run, retain the scenario ID and fixture version, runtime build revision, mission/task/attempt IDs, task ordering and status transitions, selected provider, candidate or worktree identity, changed-path list, check commands and exit codes, interruption/recovery events, and any reported usage. Record unknown usage as unknown. Store a diff or digest from the disposable workspace and note whether expected changes and unrelated files were preserved.
 
 For conflict, failing-check, interruption, and provider-exhausted cases, record the blocking reason and confirm no false success or unauthorized follow-up dispatch occurred. These fixtures do not establish comparative quality, speed, or token savings. Benchmark claims require a separate controlled evaluation with repeated matched runs and human-reviewed results.
+
+## Comparative reports and planner rollout
+
+The optional plan preview and apply workflow is disabled by default. Set
+`POCKETPILOT_MISSION_PLANNER_ENABLED=1` in the environment of the runtime and
+restart it to opt in. The desktop reads the runtime status. Manual mission
+creation, task entry and task execution remain available with the flag off.
+To roll back, remove the variable or set it to `0`, then restart the runtime.
+Existing missions and tasks remain in the database. The flag does not cancel
+running work or remove previously applied tasks. Inspect active missions before
+restarting, since normal runtime interruption recovery still applies.
+
+`report-comparison.mjs` reads a JSONL file of recorded runs and prints a JSON
+report. It never launches providers or executes checks. Each run needs a unique
+`runId`, a `variant` of `legacy`, `engine` or `standalone`, and matching
+`scenario`, `revision`, `instructions`, `modelSettings` and `budget`
+strings. Use identifiers or hashes for long instructions and settings. Record
+`checksPassed`, `diffAccepted`, `falseSuccess`, `lostEdits` and
+`unauthorizedChanges` as booleans after independent checks and blinded diff
+review. Record `durationSeconds` and `humanInterventions` as numbers.
+Optionally record `tokens` and a `tokenBasis` describing the same accounting
+method across variants, plus `parallelizable`, `interrupted` and
+`recoveredSafely` booleans. Leave unavailable token usage null. Each matched
+group needs at least two runs per variant and equal sample sizes.
+
+Run `node evals/missions/report-comparison.mjs path/to/recorded-runs.jsonl`.
+Run the reporter's synthetic unit tests with
+`node --test evals/missions/test-report-comparison.mjs`. Reported targets are
+indicative and require human review. Usability and responsiveness need separate
+measurements. Do not widen rollout on fixture results or incomplete comparisons.
+Live runs require an agreed budget and are not performed by these scripts.

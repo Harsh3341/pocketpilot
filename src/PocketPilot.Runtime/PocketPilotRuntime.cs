@@ -19,6 +19,8 @@ namespace PocketPilot.Runtime;
 /// </summary>
 public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
 {
+    public bool MissionPlannerEnabled { get; } =
+        MissionPlannerRollout.IsEnabled(Environment.GetEnvironmentVariable(MissionPlannerRollout.EnvironmentVariable));
     private const int MaximumMissionVerificationOutputLength = 8192;
     private const int MaximumMissionVerificationCommandLength = 2048;
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _missionIntegrationCandidateGates = new(StringComparer.Ordinal);
@@ -221,7 +223,8 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
             _approvals.ListPending().Count,
             _providers.Keys.OrderBy(k => k, StringComparer.OrdinalIgnoreCase).ToList(),
             channels,
-            _notifications.GetState().Enabled);
+            _notifications.GetState().Enabled,
+            MissionPlannerEnabled);
         return Task.FromResult(status);
     }
     /// <summary>
@@ -484,9 +487,7 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
             throw new InvalidOperationException("Mission concurrency must be between 1 and 4.");
         if (request.MaxDispatchTurns is <= 0 || request.MaxElapsedSeconds is <= 0)
             throw new InvalidOperationException("Mission dispatch and elapsed time limits must be positive when specified.");
-        string modeInput = string.IsNullOrWhiteSpace(request.Mode) ? "Auto" : request.Mode.Trim();
-        string? mode = new[] { "Auto", "Manual" }.FirstOrDefault(value => value.Equals(modeInput, StringComparison.OrdinalIgnoreCase));
-        if (mode is null) throw new InvalidOperationException("Mission mode must be Auto or Manual.");
+        string mode = MissionExecutionPolicy.NormalizeMode(request.Mode);
         WorkspaceDto workspace = await EnsureWorkspaceAsync(request.WorkspacePath, ct);
         MissionDto mission = _store.CreateMission(workspace.RootPath, request.Goal, mode, request.RequestId, request.MaxConcurrency, request.MaxDispatchTurns, request.MaxElapsedSeconds);
         if (mission.Events.Count == 0) _store.AppendMissionEvent(mission.Id, "MissionCreated", mission.Status, "Mission created.");
@@ -496,9 +497,8 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
     {
         ct.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(request.Goal)) throw new InvalidOperationException("Mission goal is required.");
-        string modeInput = string.IsNullOrWhiteSpace(request.Mode) ? "Auto" : request.Mode.Trim();
-        string? mode = new[] { "Auto", "Manual" }.FirstOrDefault(value => value.Equals(modeInput, StringComparison.OrdinalIgnoreCase));
-        if (mode is null) throw new InvalidOperationException("Mission mode must be Auto or Manual.");
+        string mode = MissionExecutionPolicy.NormalizeMode(request.Mode);
+        if (mode is "Debate" or "Autopilot") throw new InvalidOperationException("Create a new mission for Debate or Autopilot.");
         SessionDto session = _store.GetSession(request.SessionId) ?? throw new InvalidOperationException("Source session was not found.");
         string sessionPath = Path.GetFullPath(session.Cwd);
         string workspacePath = Path.GetFullPath(request.WorkspacePath);
@@ -654,6 +654,54 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
     }
 
     private readonly ConcurrentDictionary<string, (string Id, CancellationTokenSource Stop)> _runningChecks = new();
+    private readonly ConcurrentDictionary<string, SemaphoreSlim> _autopilotVerificationGates = new();
+
+    private readonly ConcurrentDictionary<string, byte> _candidateApprovals = new();
+
+    public async Task<bool> RequestMissionCandidateApprovalAsync(RequestMissionCandidateApproval request, CancellationToken ct = default)
+    {
+        MissionDto mission = _store.GetMission(request.MissionId) ?? throw new InvalidOperationException("Mission was not found.");
+        MissionCandidateDto? candidate = await BuildCurrentMissionCandidateAsync(mission, ct);
+        ct.ThrowIfCancellationRequested();
+        if (candidate is null || candidate.ExecutionTarget != "IntegrationCandidate" || candidate.CandidateId != request.CandidateId)
+            throw new InvalidOperationException("The integration candidate changed. Refresh before requesting approval.");
+        string[] required = mission.Tasks.SelectMany(task => task.RequiredChecks).Distinct(StringComparer.Ordinal).ToArray();
+        if (required.Length == 0 || required.Any(command =>
+            mission.VerificationChecks.LastOrDefault(check => check.CandidateId == candidate.CandidateId && check.Command == command)?.Status != "Passed"))
+            throw new InvalidOperationException("All prepared checks must pass for this candidate before approval.");
+        if (!_candidateApprovals.TryAdd(mission.Id, 0)) return false;
+        _ = ObserveCandidateApprovalAsync(mission, candidate);
+        return true;
+    }
+
+    private async Task ObserveCandidateApprovalAsync(MissionDto mission, MissionCandidateDto candidate)
+    {
+        try
+        {
+            var input = System.Text.Json.JsonSerializer.SerializeToElement(new
+            {
+                reason = "Review the candidate and passing checks before accepting its result.",
+                scope = mission.Goal,
+                candidateId = candidate.CandidateId,
+                consequences = "Records review approval only. No files are applied, pushed or published.",
+                expiresInSeconds = _config.ApprovalTimeoutSec
+            });
+            ApprovalDecision decision = await _approvals.RequestApprovalAsync(new ApprovalRequestContext(
+                "mission-candidate", candidate.WorkingDirectory, "Mission candidate review", input,
+                mission.SourceSessionId, SessionLabel: mission.Goal));
+            MissionDto? latest = _store.GetMission(mission.Id);
+            MissionCandidateDto? current = latest is null ? null : await BuildCurrentMissionCandidateAsync(latest, CancellationToken.None);
+            bool valid = current?.CandidateId == candidate.CandidateId;
+            _store.AppendMissionEvent(mission.Id, valid ? "CandidateReviewDecision" : "CandidateReviewStale",
+                valid ? decision.ToString() : "Stale",
+                valid ? $"Candidate {candidate.CandidateId} review decision: {decision}." : "Candidate changed while review was pending. Request a new review.");
+        }
+        catch (Exception ex)
+        {
+            _store.AppendMissionEvent(mission.Id, "CandidateReviewFailed", "Failed", "Candidate review could not be completed: " + ex.GetType().Name);
+        }
+        finally { _candidateApprovals.TryRemove(mission.Id, out _); }
+    }
 
     public bool IsMissionVerificationRunning(string missionId, string operationId)
         => _runningChecks.TryGetValue(missionId, out var run) && run.Id == operationId;
@@ -846,6 +894,7 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
 
     public async Task<MissionDto> ApplyMissionPlanAsync(ApplyMissionPlanRequest request, CancellationToken ct = default)
     {
+        MissionPlannerRollout.RequireEnabled(MissionPlannerEnabled);
         SemaphoreSlim gate = _missionSchedulerGates.GetOrAdd(request.MissionId, static _ => new SemaphoreSlim(1, 1));
         await gate.WaitAsync(ct).ConfigureAwait(false);
         try
@@ -874,7 +923,7 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
         try { started = await StartMissionTaskCoreAsync(request, ct).ConfigureAwait(false); }
         finally { gate.Release(); }
         MissionDto? mission = _store.GetMission(request.MissionId);
-        if (mission is not null && mission.Mode.Equals("Auto", StringComparison.OrdinalIgnoreCase))
+        if (mission is not null && mission.Mode is "Auto" or "Autopilot")
             await ScheduleReadyMissionTasksAsync(mission.Id).ConfigureAwait(false);
         return started;
     }
@@ -884,6 +933,10 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
         MissionDto mission = _store.GetMission(request.MissionId) ?? throw new InvalidOperationException("Mission was not found.");
         MissionTaskDto task = mission.Tasks.FirstOrDefault(item => item.Id == request.TaskId)
             ?? throw new InvalidOperationException("Mission task was not found.");
+        if (mission.Mode == "Autopilot" && !MissionExecutionPolicy.IsApproved(mission))
+            throw new InvalidOperationException("Approve the current mission plan before starting Autopilot.");
+        if (mission.Mode == "Debate" && string.IsNullOrWhiteSpace(request.Provider))
+            throw new InvalidOperationException("Select a provider explicitly for each independent proposal.");
         bool ready = task.Status is "Failed" or "Cancelled"
             ? task.DependsOn.All(id => mission.Tasks.Any(dep => dep.Id == id && dep.Status == "Completed"))
             : MissionTaskGraph.GetReadyTasks(mission.Tasks).Any(item => item.Id == task.Id);
@@ -906,6 +959,7 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
             throw new InvalidOperationException("Concurrent tasks need explicit, disjoint write scopes. Wait for active work or revise the scopes.");
         MissionProviderDecision selection = _missionProviderRouter.ExplainSelection(task.Role, request.Provider);
         string provider = selection.Provider ?? throw new InvalidOperationException(selection.Reason);
+        if (mission.Mode == "Debate") MissionExecutionPolicy.EnsureDebateDispatch(mission, provider);
         if (_providers[provider] is IAgentUsageLimits usageLimits)
         {
             ProviderLimitsDto? limits = null;
@@ -954,12 +1008,16 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
             }
             fileSnapshot = await _fileGit.CaptureMissionFileSnapshotAsync(cwd, ct);
             SessionDto session = await CreateSessionAsync(new CreateSessionRequest(provider, cwd, Title: $"Mission: {task.Name}"), ct);
+            if (mission.Mode == "Debate")
+                session = await SetSessionTaskModeAsync(session.Id, AgentTaskMode.Plan, ct);
             string prompt = $"[PocketPilot mission: {mission.Goal}]\n[Task: {task.Name} | Role: {task.Role}]\n" +
                 $"Complete only this task. Respect the assigned write scope: {string.Join(", ", task.WriteScope)}.\n" +
                 $"Required checks: {string.Join(", ", task.RequiredChecks)}. Report changed files and verification evidence.\n\n{mission.Goal}";
             VillageDistrictDto? charter = MissionSpecialistRegistry.FindCharter(_village.GetVillage(mission.WorkspacePath).Districts, task.Role, task.Name);
             if (!string.IsNullOrWhiteSpace(charter?.SystemPrompt))
                 prompt += "\n\nSpecialist charter:\n" + charter.SystemPrompt;
+            if (mission.Mode == "Debate")
+                prompt += "\n\nProvide an independent proposal only. Do not modify files or perform external actions.";
             IReadOnlyList<MissionContextEntry> context = new MissionContextStore(_store.DatabasePath)
                 .Retrieve(mission.Id, task.Id, limit: 10, maxCharacters: 6000);
             if (context.Count > 0)
@@ -1026,8 +1084,10 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
             {
                 ct.ThrowIfCancellationRequested();
                 MissionDto? mission = _store.GetMission(missionId);
-                if (mission is null || mission.Status == "Paused" || !mission.Mode.Equals("Auto", StringComparison.OrdinalIgnoreCase)
+                if (mission is null || mission.Status == "Paused" || mission.Mode is not ("Auto" or "Autopilot")
                     || mission.Tasks.Any(task => task.Status is "Cancelled" or "Failed")) return;
+                MissionExecutionDecision decision = MissionExecutionPolicy.Decide(mission);
+                if (decision.WorkerLimit == 0) return;
                 if (MissionTaskGraph.GetReadyTasks(mission.Tasks).Count > 0 &&
                     MissionDispatchBudget.GetExhaustion(mission, DateTimeOffset.UtcNow) is string budgetReason)
                 {
@@ -1037,7 +1097,7 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
                 }
                 MissionAttemptDto[] allAttempts = mission.Tasks.SelectMany(task => task.Attempts).ToArray();
                 bool useWorktree = allAttempts.Length == 0 || allAttempts.Any(attempt => attempt.WorktreePath is not null);
-                int concurrencyLimit = useWorktree ? mission.MaxConcurrency : 1;
+                int concurrencyLimit = useWorktree ? decision.WorkerLimit : 1;
                 MissionTaskDto[] running = mission.Tasks.Where(task => task.Status == "Running").ToArray();
                 if (running.Length >= concurrencyLimit) return;
                 MissionTaskDto? next = MissionTaskGraph.GetReadyTasks(mission.Tasks)
@@ -1104,6 +1164,18 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
     public async Task<MissionDto> ResumeMissionAsync(MissionControlRequest request, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
+        MissionDto current = _store.GetMission(request.MissionId) ?? throw new InvalidOperationException("Mission was not found.");
+        if (current.Mode == "Autopilot" && !MissionExecutionPolicy.IsApproved(current))
+        {
+            if (current.Tasks.Count == 0 || request.ApprovedPlanFingerprint != MissionExecutionPolicy.Fingerprint(current))
+                throw new InvalidOperationException("Review and approve the current nonempty plan before starting Autopilot.");
+            _store.AppendMissionEvent(current.Id, "PlanApproved", "Approved", request.ApprovedPlanFingerprint);
+            if (current.Status != "Paused")
+            {
+                await ScheduleReadyMissionTasksAsync(current.Id, ct).ConfigureAwait(false);
+                return _store.GetMission(current.Id)!;
+            }
+        }
         MissionDto mission = _store.SetMissionStatus(request.MissionId, "Running", ["Paused"]);
         _store.AppendMissionEvent(mission.Id, "MissionResumed", mission.Status, "Mission resumed.");
         await ScheduleReadyMissionTasksAsync(mission.Id, ct);
@@ -1155,6 +1227,42 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
 
         try { await ScheduleReadyMissionTasksAsync(missionId).ConfigureAwait(false); }
         catch (Exception ex) { Log.Error($"Could not schedule the next mission task: {ex.Message}"); }
+        try { await VerifyAutopilotMissionAsync(missionId).ConfigureAwait(false); }
+        catch (Exception ex) { Log.Error($"Autopilot verification stopped: {ex.Message}"); }
+    }
+
+    private async Task VerifyAutopilotMissionAsync(string missionId)
+    {
+        MissionDto? mission = _store.GetMission(missionId);
+        if (mission is null || mission.Mode != "Autopilot" || !MissionExecutionPolicy.IsApproved(mission) ||
+            mission.Tasks.Count == 0 || mission.Tasks.Any(task => task.Status != "Completed")) return;
+        SemaphoreSlim gate = _autopilotVerificationGates.GetOrAdd(missionId, static _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            mission = _store.GetMission(missionId);
+            if (mission is null || !MissionExecutionPolicy.IsApproved(mission) || mission.Status == "Paused") return;
+            string[] checks = mission.Tasks.SelectMany(task => task.RequiredChecks).Distinct(StringComparer.Ordinal).ToArray();
+            if (checks.Length == 0) return;
+            MissionIntegrationCandidateDto candidate = await CreateMissionIntegrationCandidateAsync(missionId).ConfigureAwait(false);
+            if (candidate.Status != "Ready") return;
+            MissionDto current = _store.GetMission(missionId)!;
+            MissionCandidateDto? identity = await BuildCurrentMissionCandidateAsync(current, CancellationToken.None).ConfigureAwait(false);
+            if (identity is null) return;
+            foreach (string command in checks)
+            {
+                if (!MissionExecutionPolicy.IsApproved(_store.GetMission(missionId)!)) return;
+                if (_store.GetMission(missionId)!.VerificationChecks.Any(check => check.CandidateId == identity.CandidateId && check.Command == command)) continue;
+                MissionVerificationCheckDto result = await RunMissionVerificationCheckAsync(
+                    new RunMissionVerificationCheckRequest(missionId, command, CandidateId: identity.CandidateId)).ConfigureAwait(false);
+                if (result.Status != "Passed") return;
+            }
+        }
+        catch (Exception ex)
+        {
+            _store.AppendMissionEvent(missionId, "AutopilotVerificationBlocked", "Warning", ex.Message);
+        }
+        finally { gate.Release(); }
     }
     /// <summary>
     /// Lists runtime sessions, optionally restricted to one workspace.

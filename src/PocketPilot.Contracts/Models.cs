@@ -363,7 +363,8 @@ public sealed record RuntimeStatusDto(
     int PendingDecisionCount,
     IReadOnlyList<string> Providers,
     IReadOnlyList<string> Channels,
-    bool AwayModeEnabled = false);
+    bool AwayModeEnabled = false,
+    bool MissionPlannerEnabled = false);
 /// <summary>
 /// Reports whether Away Mode is enabled and how many summary items are waiting.
 /// </summary>

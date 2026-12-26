@@ -1042,7 +1042,7 @@ public sealed class SqliteSessionStore : IDisposable
                 JsonSerializer.Deserialize<MissionAttemptFileDto[]>(integrationReader.GetString(3)) ?? [],
                 integrationReader.IsDBNull(4) ? null : integrationReader.GetString(4));
         }
-        return mission with
+        MissionDto result = mission with
         {
             Tasks = taskList,
             Events = eventList,
@@ -1056,6 +1056,7 @@ public sealed class SqliteSessionStore : IDisposable
             MaxElapsedSeconds = maxElapsedSeconds,
             IntegrationCandidate = integrationCandidate,
         };
+        return result with { PlanFingerprint = MissionExecutionPolicy.Fingerprint(result) };
     }
 
     /// <summary>
