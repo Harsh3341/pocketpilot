@@ -1257,39 +1257,62 @@ public sealed class SqliteSessionStore : IDisposable
     /// </summary>
     public SessionUsageDto? GetSessionUsage(string sessionId)
     {
-        SessionDto? session = GetSession(sessionId);
-        if (session is null) return null;
+        if (string.IsNullOrWhiteSpace(sessionId)) return null;
 
         lock (_lock)
         {
             using SqliteConnection conn = OpenConnection();
             using SqliteCommand cmd = conn.CreateCommand();
             cmd.CommandText = """
-                SELECT rowid, session_id, started_at, input_tokens, output_tokens, cache_read_tokens,
-                       cache_write_tokens, cost_usd, model, context_used_tokens, context_window_tokens, models_json
-                FROM turns
-                WHERE session_id = $sessionId
-                ORDER BY started_at ASC, rowid ASC;
+                SELECT s.id, s.short_id, s.workspace_id, s.provider, s.cwd, s.engine_session_id,
+                       s.title, s.status, s.created_at, s.updated_at, s.permission_mode, s.task_mode,
+                       t.rowid, t.input_tokens, t.output_tokens, t.cache_read_tokens,
+                       t.cache_write_tokens, t.cost_usd, t.model, t.context_used_tokens, t.context_window_tokens,
+                       CASE WHEN t.input_tokens IS NOT NULL OR t.output_tokens IS NOT NULL
+                                 OR t.cache_read_tokens IS NOT NULL OR t.cache_write_tokens IS NOT NULL
+                                 OR t.cost_usd IS NOT NULL OR t.model IS NOT NULL
+                                 OR t.context_used_tokens IS NOT NULL OR t.context_window_tokens IS NOT NULL
+                                 OR t.models_json IS NOT NULL THEN 1 ELSE 0 END
+                FROM sessions s
+                LEFT JOIN turns t ON t.session_id = s.id
+                WHERE s.id = $id OR lower(s.short_id) = lower($id)
+                ORDER BY t.started_at ASC, t.rowid ASC;
                 """;
-            cmd.Parameters.AddWithValue("$sessionId", session.Id);
+            cmd.Parameters.AddWithValue("$id", sessionId.Trim().TrimStart('#'));
 
+            SessionDto? session = null;
             UsageAccumulator totals = new();
-            UsageTurnRow? latest = null;
-            foreach (UsageTurnRow row in ReadUsageRows(cmd))
+            long? latestContextUsedTokens = null;
+            long? latestContextWindowTokens = null;
+            string? latestModel = null;
+            using SqliteDataReader reader = cmd.ExecuteReader();
+            while (reader.Read())
             {
-                totals.AddTurn(row.Usage);
-                latest = row;
+                session ??= ReadSession(reader);
+                if (reader.IsDBNull(12) || reader.GetInt64(21) == 0) continue;
+
+                totals.Add(
+                    reader.IsDBNull(13) ? 0 : reader.GetInt64(13),
+                    reader.IsDBNull(14) ? 0 : reader.GetInt64(14),
+                    reader.IsDBNull(15) ? 0 : reader.GetInt64(15),
+                    reader.IsDBNull(16) ? 0 : reader.GetInt64(16),
+                    reader.IsDBNull(17) ? null : (decimal)reader.GetDouble(17));
+                totals.TurnCount++;
+                latestModel = reader.IsDBNull(18) ? null : reader.GetString(18);
+                latestContextUsedTokens = reader.IsDBNull(19) ? null : reader.GetInt64(19);
+                latestContextWindowTokens = reader.IsDBNull(20) ? null : reader.GetInt64(20);
             }
 
+            if (session is null) return null;
             return new SessionUsageDto(
                 session.Id,
                 session.Label,
                 session.Provider,
                 session.WorkspaceId,
                 totals.ToTotals(),
-                latest?.Usage.ContextUsedTokens,
-                latest?.Usage.ContextWindowTokens,
-                latest?.Usage.Model);
+                latestContextUsedTokens,
+                latestContextWindowTokens,
+                latestModel);
         }
     }
     /// <summary>

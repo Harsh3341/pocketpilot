@@ -216,6 +216,7 @@ public sealed class SqliteAndMigrationTests : IDisposable
         TurnDto t2 = store.CreateTurn(session.Id, "two");
         store.CompleteTurn(t2.Id, TurnStatus.Completed, "ok", null,
             new TurnUsageDto(50, 5, 0, 0, null, "m2", 60, 100000));
+        store.CreateTurn(session.Id, "pending turn without usage");
 
         SessionUsageDto? usage = store.GetSessionUsage(session.Id);
         Assert.NotNull(usage);
