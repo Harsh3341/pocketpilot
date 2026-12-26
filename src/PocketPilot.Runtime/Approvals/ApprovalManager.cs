@@ -80,7 +80,7 @@ public sealed class ApprovalManager(
         ApprovalRequestContext request,
         CancellationToken ct = default)
     {
-        string? autoAllowReason = EvaluateAutoAllowReason(request);
+        string? autoAllowReason = request.Source == "mission-candidate" ? null : EvaluateAutoAllowReason(request);
         if (autoAllowReason is not null)
         {
             string autoId = NewId();

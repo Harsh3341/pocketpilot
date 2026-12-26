@@ -30,6 +30,33 @@ public sealed class MissionVerificationRuntimeTests : IDisposable
     }
 
     [Fact]
+    public async Task CandidateApproval_RequiresPassingChecksAndRejectsChangedCandidate()
+    {
+        string workspace = CreateGitWorkspace("candidate\n");
+        AppConfig config = new() { AllowedRoots = [_directory], DataDir = Path.Combine(_directory, "review-data") };
+        using SqliteSessionStore store = new(config.DataDir);
+        RuntimeEventBus bus = new();
+        ApprovalManager approvals = new(store, bus, 30);
+        await using PocketPilotRuntime runtime = new(config, store, bus, approvals, [new CompletingProvider()]);
+        MissionDto mission = await runtime.CreateMissionAsync(new(workspace, "Review candidate", "Manual"));
+        MissionTaskDto task = await runtime.AddMissionTaskAsync(new(mission.Id, "Implement", "implementer", RequiredChecks: ["test-command"]));
+        await runtime.StartMissionTaskAsync(new(mission.Id, task.Id));
+        using CancellationTokenSource deadline = new(TimeSpan.FromSeconds(20));
+        while (store.GetMission(mission.Id)!.Tasks.Single().Status == "Running") await Task.Delay(20, deadline.Token);
+        MissionIntegrationCandidateDto integration = await runtime.CreateMissionIntegrationCandidateAsync(mission.Id);
+        MissionCandidateDto candidate = (await runtime.GetMissionCandidateAsync(mission.Id))!;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => runtime.RequestMissionCandidateApprovalAsync(new(mission.Id, candidate.CandidateId)));
+        await runtime.RecordMissionVerificationCheckAsync(new(mission.Id, "test-command", "Passed", ExitCode: 0));
+        Assert.True(await runtime.RequestMissionCandidateApprovalAsync(new(mission.Id, candidate.CandidateId)));
+        Assert.False(await runtime.RequestMissionCandidateApprovalAsync(new(mission.Id, candidate.CandidateId)));
+        PendingDecisionDto pending = Assert.Single(approvals.ListPending());
+        await File.WriteAllTextAsync(Path.Combine(integration.WorkingDirectory!, "app.txt"), "changed");
+        approvals.ResolveApproval(pending.Id, ApprovalDecision.Allow, "test");
+        while (!store.GetMission(mission.Id)!.Events.Any(e => e.Kind == "CandidateReviewStale"))
+            await Task.Delay(20, deadline.Token);
+    }
+
+    [Fact]
     public async Task CandidateChange_MarksPreviouslyRecordedCheckAsStale()
     {
         string workspace = CreateGitWorkspace("candidate-one\n");

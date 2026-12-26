@@ -110,7 +110,7 @@ public sealed class RuntimeIpcServer(PocketPilotRuntime runtime, string endpoint
         using CancellationTokenSource clientCts = CancellationTokenSource.CreateLinkedTokenSource(serverCt);
         SemaphoreSlim writeLock = new(1, 1);
         Task? subscriptionTask = null;
-        Task? checkResponse = null;
+        List<Task> checkResponses = [];
 
         try
         {
@@ -200,9 +200,8 @@ public sealed class RuntimeIpcServer(PocketPilotRuntime runtime, string endpoint
                     if (method == IpcJson.MissionsVerificationRun)
                     {
                         if (idElement is null) continue;
-                        if (checkResponse is { IsCompleted: false })
-                            throw new InvalidOperationException("A local check is already running on this connection.");
-                        checkResponse = RespondToCheckAsync(idElement.Value, @params);
+                        checkResponses.RemoveAll(task => task.IsCompleted);
+                        checkResponses.Add(RespondToCheckAsync(idElement.Value, @params));
                         continue;
                     }
                     object? result = await DispatchAsync(method, @params, clientCts.Token);
@@ -228,7 +227,7 @@ public sealed class RuntimeIpcServer(PocketPilotRuntime runtime, string endpoint
         finally
         {
             clientCts.Cancel();
-            if (checkResponse is not null) await checkResponse;
+            await Task.WhenAll(checkResponses);
             if (subscriptionTask is not null)
             {
                 try { await subscriptionTask; } catch { }
@@ -262,6 +261,9 @@ public sealed class RuntimeIpcServer(PocketPilotRuntime runtime, string endpoint
             case IpcJson.MissionsList:
                 return await runtime.ListMissionsAsync(OptionalString(p, "workspacePath"), ct);
 
+            case IpcJson.MissionsCandidateApproval:
+                return await runtime.RequestMissionCandidateApprovalAsync(p.Deserialize<RequestMissionCandidateApproval>(IpcJson.Options)
+                    ?? throw new InvalidOperationException("Invalid candidate approval request."), ct);
             case IpcJson.MissionsGet:
                 return await runtime.GetMissionAsync(RequireString(p, "missionId"), ct);
             case IpcJson.MissionsContextInspect:
@@ -299,6 +301,7 @@ public sealed class RuntimeIpcServer(PocketPilotRuntime runtime, string endpoint
 
             case IpcJson.MissionsPlanValidate:
             {
+                Orchestration.MissionPlannerRollout.RequireEnabled(runtime.MissionPlannerEnabled);
                 ValidateMissionPlanRequest request = p.Deserialize<ValidateMissionPlanRequest>(IpcJson.Options)
                     ?? throw new InvalidOperationException("Invalid mission plan validation request.");
                 MissionDto mission = await runtime.GetMissionAsync(request.MissionId, ct)
@@ -310,6 +313,7 @@ public sealed class RuntimeIpcServer(PocketPilotRuntime runtime, string endpoint
                     ?? throw new InvalidOperationException("Invalid mission plan apply request."), ct);
             case IpcJson.MissionsPlanPropose:
             {
+                Orchestration.MissionPlannerRollout.RequireEnabled(runtime.MissionPlannerEnabled);
                 ProposeMissionPlanRequest request = p.Deserialize<ProposeMissionPlanRequest>(IpcJson.Options)
                     ?? throw new InvalidOperationException("Invalid mission plan proposal request.");
                 MissionDto mission = await runtime.GetMissionAsync(request.MissionId, ct)

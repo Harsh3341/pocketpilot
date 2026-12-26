@@ -4,6 +4,8 @@ import { ChatPane } from './ChatPane';
 import { PlanPane } from './PlanPane';
 import { ReviewPane } from './ReviewPane';
 import { MissionPlanPreview } from './MissionPlanPreview';
+import { MissionHistory } from './MissionHistory';
+import { MissionExecutionModeSelect, MissionPlanApproval, type MissionExecutionMode } from './MissionExecutionControls';
 import { MissionContextPanel } from './MissionContextPanel';
 import type { CrossAgentReviewResultDto } from '../types';
 
@@ -17,6 +19,7 @@ type Mission = {
   goal: string;
   status: string;
   mode: string;
+  planFingerprint?: string | null;
   maxConcurrency: number;
   createdAt: string;
   updatedAt: string;
@@ -132,10 +135,6 @@ function formatEventTime(value: string) {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
 }
 
-function formatEventKind(value: string) {
-  return value.replace(/([a-z0-9])([A-Z])/g, '$1 $2');
-}
-
 function formatElapsed(startedAt?: string, completedAt?: string | null): string {
   if (!startedAt) return 'Not started';
   const started = Date.parse(startedAt);
@@ -147,8 +146,10 @@ function formatElapsed(startedAt?: string, completedAt?: string | null): string 
   return `${minutes}m ${seconds}s${completedAt ? '' : ' · running'}`;
 }
 
-export function MissionsPane() {
+export function MissionsPane({ focusMission = null }: { focusMission?: { id: string; request: number } | null }) {
+  const handledMissionFocus = useRef<{ id: string; request: number } | null>(null);
   const selectSession = useRuntimeStore((state) => state.selectSession);
+  const missionPlannerEnabled = useRuntimeStore((state) => state.status?.missionPlannerEnabled === true);
   const setActiveTab = useRuntimeStore((state) => state.setActiveTab);
   const [pageByMission, setPageByMission] = useState<Record<string, MissionPage>>({});
   const [embeddedSessionByMission, setEmbeddedSessionByMission] = useState<Record<string, string>>({});
@@ -162,7 +163,7 @@ export function MissionsPane() {
   const missionEventHistory = useRef<Record<string, MissionEvent[]>>({});
   const [workspacePath, setWorkspacePath] = useState('');
   const [goal, setGoal] = useState('');
-  const [mode, setMode] = useState<'Auto' | 'Manual'>('Auto');
+  const [mode, setMode] = useState<MissionExecutionMode>('Auto');
   const [maxConcurrency, setMaxConcurrency] = useState(1);
   const [busy, setBusy] = useState(false);
   const [missionActionId, setMissionActionId] = useState<string | null>(null);
@@ -248,6 +249,19 @@ export function MissionsPane() {
   }, []);
 
   useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => {
+    if (!focusMission || handledMissionFocus.current === focusMission || !missions.some((mission) => mission.id === focusMission.id)) return;
+    const frame = requestAnimationFrame(() => {
+      const card = document.getElementById('mission-card-' + focusMission.id);
+      if (!card) return;
+      const group = card.closest('details');
+      if (group) group.open = true;
+      card.scrollIntoView({ block: 'start' });
+      card.focus({ preventScroll: true });
+      handledMissionFocus.current = focusMission;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [focusMission, missions]);
   useEffect(() => { if (connected) void refresh(); }, [connected, refresh]);
   useEffect(() => {
     if (!missions.some((mission) => mission.tasks.some((task) => task.status === 'Running'))) return;
@@ -343,11 +357,7 @@ export function MissionsPane() {
               className="max-w-full bg-transparent text-xs text-[var(--content-secondary)] outline-none">
               {workspaces.map((workspace) => <option key={workspace.id} value={workspace.rootPath}>{workspace.name}</option>)}
             </select>
-            <select aria-label="Mission execution mode" value={mode} onChange={(event) => setMode(event.target.value as 'Auto' | 'Manual')}
-              className="bg-transparent text-xs text-[var(--content-secondary)] outline-none">
-              <option value="Auto">Auto schedule</option>
-              <option value="Manual">Manual task starts</option>
-            </select>
+            <MissionExecutionModeSelect value={mode} onChange={setMode} />
             <select aria-label="Maximum parallel tasks" value={maxConcurrency} onChange={(event) => setMaxConcurrency(Number(event.target.value))}
               className="bg-transparent text-xs text-[var(--content-secondary)] outline-none">
               {[1, 2, 3, 4].map((count) => <option key={count} value={count}>{count} parallel task{count === 1 ? '' : 's'}</option>)}
@@ -370,10 +380,11 @@ export function MissionsPane() {
               {activeSession ? `${activeSession.title} · ${activeSession.cwd}` : 'Select or open a session in Chat first.'}
             </p>
           </div>
-          <button disabled={busy || !activeSession || !connected} onClick={() => void wrapActiveSession()}
+          <button disabled={busy || !activeSession || !connected || (mode !== 'Auto' && mode !== 'Manual')} onClick={() => void wrapActiveSession()}
             className="rounded-md border border-[var(--border-subtle)] px-3 py-2 text-xs font-semibold hover:border-[var(--brand)] disabled:opacity-50">
             {busy ? 'Wrapping…' : 'Wrap active session'}
           </button>
+          {(mode === 'Debate' || mode === 'Autopilot') && <p className="w-full text-xs text-[var(--content-secondary)]">Create a new mission to use {mode}.</p>}
         </div>
         {error && <p role="alert" className="mt-3 text-xs text-rose-400">{error}</p>}
         {success && <p role="status" className="mt-3 text-xs text-emerald-400">{success}</p>}
@@ -399,7 +410,7 @@ export function MissionsPane() {
               </span>
             </summary>
             <ul className="space-y-2 border-t border-[var(--border-subtle)] p-3">{group.missions.map((mission) => (
-          <li key={mission.id} className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-base)] p-4">
+          <li key={mission.id} id={'mission-card-' + mission.id} tabIndex={-1} className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-base)] p-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]">
             <div className="flex items-start justify-between gap-3">
               <p className="text-sm font-medium">{mission.goal}</p>
               <div className="flex shrink-0 items-center gap-2">
@@ -408,13 +419,16 @@ export function MissionsPane() {
                   className="rounded border border-[var(--border-subtle)] px-2 py-1 text-[10px] hover:border-[var(--brand)] disabled:opacity-50">
                   {missionActionId === mission.id ? 'Pausing…' : 'Pause'}
                 </button>}
-                {mission.status === 'Paused' && <button disabled={missionActionId !== null} onClick={() => void setMissionPaused(mission, false)}
+                {mission.status === 'Paused' && (mission.mode !== 'Autopilot' ||
+                  (Boolean(mission.planFingerprint) && [...mission.events].reverse().find((event) => event.kind === 'PlanApproved')?.message === mission.planFingerprint)) &&
+                  <button disabled={missionActionId !== null} onClick={() => void setMissionPaused(mission, false)}
                   className="rounded border border-[var(--border-subtle)] px-2 py-1 text-[10px] hover:border-[var(--brand)] disabled:opacity-50">
                   {missionActionId === mission.id ? 'Resuming…' : 'Resume'}
                 </button>}
               </div>
             </div>
             <p className="mt-2 truncate text-[11px] text-[var(--content-secondary)]">{mission.workspacePath}</p>
+            <MissionPlanApproval mission={mission} onChanged={refresh} />
             <nav aria-label="Mission workspace" className="mt-3 flex flex-wrap gap-1 border-b border-[var(--border-subtle)]">
               {(['Overview', 'Plan', 'Changes', 'Review'] as const).map((page) => (
                 <button key={page} type="button" aria-current={(pageByMission[mission.id] ?? 'Overview') === page ? 'page' : undefined}
@@ -471,7 +485,12 @@ export function MissionsPane() {
             {diffByMission[mission.id] && <pre className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap rounded bg-[var(--surface-base)] p-3 text-[10px]">{diffByMission[mission.id]}</pre>}
             </div>}
             {pageByMission[mission.id] === 'Plan' && <div>
-            <MissionPlanPreview key={mission.id} missionId={mission.id} onApplied={refresh} />
+            {mission.mode === 'Debate' && <p className="mt-3 rounded border border-[var(--border-subtle)] p-2 text-xs text-[var(--content-secondary)]">
+              Add two independent proposal tasks and choose a different provider for each before starting them.
+            </p>}
+            {missionPlannerEnabled
+              ? <MissionPlanPreview key={mission.id} missionId={mission.id} onApplied={refresh} />
+              : <p className="mt-3 text-xs text-[var(--content-secondary)]">The optional plan preview is disabled. Manual task planning remains available. Set POCKETPILOT_MISSION_PLANNER_ENABLED=1 and restart the runtime to enable previews.</p>}
             {mission.sourceSessionId && activeSessionId === mission.sourceSessionId && embeddedSessionByMission[mission.id] === mission.sourceSessionId && <div className="h-80"><PlanPane /></div>}
             <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-[var(--border-subtle)] pt-3">
               <label htmlFor={`execution-target-${mission.id}`} className="text-[10px] font-medium text-[var(--content-secondary)]">Execution target</label>
@@ -677,22 +696,8 @@ export function MissionsPane() {
               </li>))}
             </ol>}
             </div>}
-            {(pageByMission[mission.id] ?? 'Overview') === 'Overview' && mission.events?.length > 0 && <details className="mt-3 border-t border-[var(--border-subtle)] pt-3" open>
-              <summary className="cursor-pointer text-xs font-medium text-[var(--content-secondary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]">
-                Mission history <span className="ml-1 text-[10px]">({mission.events.length})</span>
-              </summary>
-              <ol aria-label={`Mission history for ${mission.goal}`} className="mt-3 space-y-3 border-l border-[var(--border-subtle)] pl-3">
-                {mission.events.map((event) => <li key={event.sequence} className="relative min-w-0 pl-2">
-                  <span aria-hidden="true" className="absolute -left-[0.94rem] top-1.5 h-2 w-2 rounded-full bg-[var(--brand)] ring-2 ring-[var(--surface-raised)]" />
-                  <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                    <span className="text-[11px] font-medium">{formatEventKind(event.kind)}</span>
-                    <span className="rounded-full border border-[var(--border-subtle)] px-1.5 py-0.5 text-[9px] text-[var(--content-secondary)]">{event.status}</span>
-                    <time dateTime={event.createdAt} className="ml-auto text-[10px] text-[var(--content-secondary)]">{formatEventTime(event.createdAt)}</time>
-                  </div>
-                  <p className="mt-1 break-words text-[11px] leading-relaxed text-[var(--content-secondary)]">{event.message}</p>
-                </li>)}
-              </ol>
-            </details>}
+            {(pageByMission[mission.id] ?? 'Overview') === 'Overview' && mission.events?.length > 0 &&
+              <MissionHistory goal={mission.goal} events={mission.events} />}
             {pageByMission[mission.id] === 'Review' && <div>
             <ReviewPane missionId={mission.id} />
             {mission.sourceSessionId && <div className="mt-3 flex flex-wrap gap-2">
