@@ -40,6 +40,7 @@ public static class IpcJson
     public const string MissionsIntegrationCreate = "missions.integration.create";
     public const string MissionsVerificationRecord = "missions.verification.record";
     public const string MissionsVerificationRun = "missions.verification.run";
+    public const string MissionsVerificationCancel = "missions.verification.cancel";
     public const string MissionsTasksAdd = "missions.tasks.add";
     public const string MissionsTasksStart = "missions.tasks.start";
     public const string MissionsTasksCancel = "missions.tasks.cancel";

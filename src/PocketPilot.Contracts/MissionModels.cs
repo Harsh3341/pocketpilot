@@ -1,6 +1,6 @@
 namespace PocketPilot.Contracts;
 
-public sealed record CreateMissionRequest(string WorkspacePath, string Goal, string Mode = "Auto", string? RequestId = null);
+public sealed record CreateMissionRequest(string WorkspacePath, string Goal, string Mode = "Auto", string? RequestId = null, int MaxConcurrency = 1);
 public sealed record WrapSessionMissionRequest(string SessionId, string WorkspacePath, string Goal, string Mode = "Auto");
 public sealed record AddMissionTaskRequest(string MissionId, string Name, string Role, IReadOnlyList<string>? DependsOn = null, IReadOnlyList<string>? WriteScope = null, IReadOnlyList<string>? RequiredChecks = null, string? TaskId = null);
 public sealed record StartMissionTaskRequest(string MissionId, string TaskId, string? Provider = null, bool UseWorktree = true);
@@ -23,6 +23,7 @@ public sealed record MissionDto(
     string? Error = null,
     string? SourceSessionId = null)
 {
+    public int MaxConcurrency { get; init; } = 1;
     public IReadOnlyList<MissionEventDto> Events { get; init; } = [];
     public IReadOnlyList<GitFileChangeDto> BaselineChanges { get; init; } = [];
     public DateTimeOffset? BaselineCapturedAt { get; init; }
@@ -79,6 +80,7 @@ public sealed record MissionAttemptDto(
     string? Failure = null)
 {
     public IReadOnlyList<MissionAttemptFileDto> ChangedFiles { get; init; } = [];
+    public TurnUsageDto? Usage { get; init; }
 }
 
 /// <summary>A workspace path changed by one mission attempt.</summary>
@@ -160,4 +162,8 @@ public sealed record RecordMissionVerificationCheckRequest(
 public sealed record RunMissionVerificationCheckRequest(
     string MissionId,
     string Command,
-    int TimeoutSeconds = 120);
+    int TimeoutSeconds = 120,
+    string? OperationId = null,
+    string? CandidateId = null);
+
+public sealed record CancelMissionVerificationRequest(string MissionId, string OperationId);

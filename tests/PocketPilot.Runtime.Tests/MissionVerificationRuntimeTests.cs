@@ -241,6 +241,38 @@ public sealed class MissionVerificationRuntimeTests : IDisposable
         Assert.Equal(recorded.Id, Assert.Single(fetched.VerificationChecks).Id);
     }
 
+    [Fact]
+    public async Task Ipc_CancelsOnlyMatchingOperationWithoutBlockingOtherRequests()
+    {
+        string workspace = CreateGitWorkspace("local\n");
+        string endpoint = OperatingSystem.IsWindows() ? $"pp-check-{Guid.NewGuid():N}" : Path.Combine(_directory, "c.sock");
+        AppConfig config = new() { AllowedRoots = [_directory], DataDir = Path.Combine(_directory, "ipc-cancel"), IpcEndpoint = endpoint };
+        using SqliteSessionStore store = new(config.DataDir);
+        RuntimeEventBus bus = new();
+        await using PocketPilotRuntime runtime = new(config, store, bus, new ApprovalManager(store, bus, 30), [new CompletingProvider()]);
+        await using RuntimeIpcServer server = new(runtime, endpoint);
+        await server.StartAsync();
+        await using RuntimeIpcClient client = new(endpoint);
+        string command = OperatingSystem.IsWindows() ? "ping.exe -n 15 127.0.0.1" : "sleep 15";
+        var mission = await client.CreateMissionAsync(new(workspace, "Cancel check"));
+        var task = await client.AddMissionTaskAsync(new(mission.Id, "Prepare", "implementer", RequiredChecks: [command]));
+        await client.StartMissionTaskAsync(new(mission.Id, task.Id));
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        while (store.GetMission(mission.Id)!.Tasks.Single().Status == "Running") await Task.Delay(20, deadline.Token);
+        await client.CreateMissionIntegrationCandidateAsync(mission.Id);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            client.RunMissionVerificationCheckAsync(new(mission.Id, command, CandidateId: "stale")));
+        var run = client.RunMissionVerificationCheckAsync(new(mission.Id, command, OperationId: "current"));
+        await Task.Delay(750);
+        Assert.False(await client.CancelMissionVerificationAsync(new(mission.Id, "other")).WaitAsync(TimeSpan.FromSeconds(4)));
+        Assert.True(await client.CancelMissionVerificationAsync(new(mission.Id, "current")));
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => run.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Contains("cancelled", error.Message, StringComparison.OrdinalIgnoreCase);
+        var updated = await client.GetMissionAsync(mission.Id);
+        Assert.Empty(updated!.VerificationChecks);
+        Assert.Equal("VerificationCancelled", updated.Events.Last().Kind);
+    }
+
     private string CreateGitWorkspace(string content)
     {
         string workspace = Path.Combine(_directory, "workspace-" + Guid.NewGuid().ToString("N"));

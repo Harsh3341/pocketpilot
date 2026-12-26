@@ -22,6 +22,7 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
     private const int MaximumMissionVerificationOutputLength = 8192;
     private const int MaximumMissionVerificationCommandLength = 2048;
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _missionIntegrationCandidateGates = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, SemaphoreSlim> _missionSchedulerGates = new(StringComparer.Ordinal);
     /// <summary>
     /// Version string returned in runtime status responses.
     /// </summary>
@@ -479,11 +480,13 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
     }
     public async Task<MissionDto> CreateMissionAsync(CreateMissionRequest request, CancellationToken ct = default)
     {
+        if (request.MaxConcurrency is < 1 or > 4)
+            throw new InvalidOperationException("Mission concurrency must be between 1 and 4.");
         string modeInput = string.IsNullOrWhiteSpace(request.Mode) ? "Auto" : request.Mode.Trim();
         string? mode = new[] { "Auto", "Manual" }.FirstOrDefault(value => value.Equals(modeInput, StringComparison.OrdinalIgnoreCase));
         if (mode is null) throw new InvalidOperationException("Mission mode must be Auto or Manual.");
         WorkspaceDto workspace = await EnsureWorkspaceAsync(request.WorkspacePath, ct);
-        MissionDto mission = _store.CreateMission(workspace.RootPath, request.Goal, mode, request.RequestId);
+        MissionDto mission = _store.CreateMission(workspace.RootPath, request.Goal, mode, request.RequestId, request.MaxConcurrency);
         if (mission.Events.Count == 0) _store.AppendMissionEvent(mission.Id, "MissionCreated", mission.Status, "Mission created.");
         return _store.GetMission(mission.Id)!;
     }
@@ -558,17 +561,26 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
         if (mission.BaseCommit is null)
             throw new InvalidOperationException("An isolated integration candidate requires a Git repository with a committed baseline.");
 
-        MissionAttemptDto[] attempts = mission.Tasks.SelectMany(task => task.Attempts)
-            .OrderBy(attempt => attempt.StartedAt).ThenBy(attempt => attempt.Number).ToArray();
-        MissionAttemptDto? latestAttempt = attempts.LastOrDefault();
-        if (latestAttempt is null) throw new InvalidOperationException("The mission has no completed task attempts to integrate.");
-        string sourceDirectory = latestAttempt.WorktreePath ?? mission.WorkspacePath;
-        Dictionary<string, MissionAttemptFileDto> finalFiles = new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
-        foreach (MissionAttemptDto attempt in attempts)
-            foreach (MissionAttemptFileDto file in attempt.ChangedFiles)
-                finalFiles[file.Path] = file;
-        MissionAttemptFileDto[] files = finalFiles.Values.OrderBy(file => file.Path, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(file => file.Path, StringComparer.Ordinal).ToArray();
+        MissionTaskDto[] ordered = MissionTaskGraph.InDependencyOrder(mission.Tasks);
+        MissionAttemptDto[] attempts = ordered.SelectMany(task => task.Attempts).ToArray();
+        if (attempts.Length == 0) throw new InvalidOperationException("The mission has no completed task attempts to integrate.");
+        bool separate = mission.MaxConcurrency > 1 && attempts.Any(a => a.WorktreePath is not null);
+        MissionAttemptDto[] sources = separate
+            ? ordered.Select(SuccessfulOutput).ToArray()
+            : attempts.OrderBy(a => a.StartedAt).ToArray();
+        MissionAttemptDto latestAttempt = sources[^1];
+        var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        MissionAttemptFileDto[] files = sources.SelectMany(a => a.ChangedFiles)
+            .GroupBy(file => file.Path, comparer).Select(group => group.Last())
+            .OrderBy(file => file.Path, comparer).ToArray();
+
+        if (separate && FindIndependentDependencyPathConflict(ordered) is string conflict)
+        {
+            MissionIntegrationCandidateDto blocked = new(mission.Id, null, "Blocked", DateTimeOffset.UtcNow, files, conflict);
+            _store.SetMissionIntegrationCandidate(blocked);
+            _store.AppendMissionEvent(mission.Id, "IntegrationCandidateBlocked", blocked.Status, conflict);
+            return blocked;
+        }
 
         if (latestAttempt.WorktreePath is null)
         {
@@ -595,7 +607,13 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
         _store.SetMissionIntegrationCandidate(candidate);
         try
         {
-            await _fileGit.ApplyMissionAttemptFilesAsync(sourceDirectory, worktree.Path, files, ct);
+            if (separate)
+                await ApplyTaskOutputsAsync(ordered, worktree.Path, ct);
+            else
+                await _fileGit.ApplyMissionAttemptFilesAsync(latestAttempt.WorktreePath ?? mission.WorkspacePath, worktree.Path, files, ct);
+            MissionDto latest = _store.GetMission(missionId)!;
+            if (latest.Tasks.Count != ordered.Length || latest.Tasks.Any(t => t.Status != "Completed"))
+                throw new InvalidOperationException("Mission tasks changed during assembly. Finish the current plan and rebuild the candidate.");
             candidate = candidate with { Status = "Ready" };
             _store.SetMissionIntegrationCandidate(candidate);
             _store.AppendMissionEvent(mission.Id, "IntegrationCandidateReady", candidate.Status,
@@ -633,7 +651,35 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
         return check;
     }
 
+    private readonly ConcurrentDictionary<string, (string Id, CancellationTokenSource Stop)> _runningChecks = new();
+
+    public Task<bool> CancelMissionVerificationAsync(CancelMissionVerificationRequest request, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (!_runningChecks.TryGetValue(request.MissionId, out var run) || run.Id != request.OperationId)
+            return Task.FromResult(false);
+        try { run.Stop.Cancel(); }
+        catch (ObjectDisposedException) { return Task.FromResult(false); }
+        return Task.FromResult(true);
+    }
+
     public async Task<MissionVerificationCheckDto> RunMissionVerificationCheckAsync(RunMissionVerificationCheckRequest request, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        string id = request.OperationId ?? Guid.NewGuid().ToString("N");
+        if (!_runningChecks.TryAdd(request.MissionId, (id, stop)))
+            throw new InvalidOperationException("A check is already running for this mission.");
+        try { return await ExecutePreparedCheckAsync(request, stop.Token); }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested)
+        {
+            _store.AppendMissionEvent(request.MissionId, "VerificationCancelled", "Cancelled", "Local check cancelled. No passing evidence was recorded.");
+            throw new OperationCanceledException("Local check cancelled.", stop.Token);
+        }
+        finally { _runningChecks.TryRemove(request.MissionId, out _); }
+    }
+
+    private async Task<MissionVerificationCheckDto> ExecutePreparedCheckAsync(RunMissionVerificationCheckRequest request, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
         ct.ThrowIfCancellationRequested();
@@ -651,6 +697,9 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
             ?? throw new InvalidOperationException("The ready integration candidate could not be identified.");
         if (!candidate.ExecutionTarget.Equals("IntegrationCandidate", StringComparison.Ordinal))
             throw new InvalidOperationException("Prepared checks can run only against the isolated integration candidate.");
+        if (request.CandidateId is not null && request.CandidateId != candidate.CandidateId)
+            throw new InvalidOperationException("The candidate changed. Refresh the mission and confirm the check again.");
+        ct.ThrowIfCancellationRequested();
 
         MissionCheckCommandRunner.Result result;
         try
@@ -666,6 +715,7 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
             result = new MissionCheckCommandRunner.Result(null, error, false, now, now);
         }
 
+        ct.ThrowIfCancellationRequested();
         string status = result.TimedOut || result.ExitCode != 0 ? "Failed" : "Passed";
         MissionVerificationCheckDto check = _store.AddMissionVerificationCheck(new AddMissionVerificationCheckRequest(
             mission.Id,
@@ -702,6 +752,8 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
                 return null;
             }
         }
+        if (mission.MaxConcurrency > 1 && mission.Tasks.Any(t => t.Attempts.Any(a => a.WorktreePath is not null)))
+            return null;
         MissionAttemptDto? latestAttempt = mission.Tasks.SelectMany(task => task.Attempts)
             .Where(attempt => attempt.WorktreePath is not null || attempt.SessionId is not null)
             .OrderByDescending(attempt => attempt.StartedAt)
@@ -756,6 +808,19 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
     }
     public async Task<MissionAttemptDto> StartMissionTaskAsync(StartMissionTaskRequest request, CancellationToken ct = default)
     {
+        SemaphoreSlim gate = _missionSchedulerGates.GetOrAdd(request.MissionId, static _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(ct).ConfigureAwait(false);
+        MissionAttemptDto started;
+        try { started = await StartMissionTaskCoreAsync(request, ct).ConfigureAwait(false); }
+        finally { gate.Release(); }
+        MissionDto? mission = _store.GetMission(request.MissionId);
+        if (mission is not null && mission.Mode.Equals("Auto", StringComparison.OrdinalIgnoreCase))
+            await ScheduleReadyMissionTasksAsync(mission.Id).ConfigureAwait(false);
+        return started;
+    }
+
+    private async Task<MissionAttemptDto> StartMissionTaskCoreAsync(StartMissionTaskRequest request, CancellationToken ct)
+    {
         MissionDto mission = _store.GetMission(request.MissionId) ?? throw new InvalidOperationException("Mission was not found.");
         MissionTaskDto task = mission.Tasks.FirstOrDefault(item => item.Id == request.TaskId)
             ?? throw new InvalidOperationException("Mission task was not found.");
@@ -764,8 +829,19 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
             : MissionTaskGraph.GetReadyTasks(mission.Tasks).Any(item => item.Id == task.Id);
         if (!ready)
             throw new InvalidOperationException("Mission task is not ready. Complete its dependencies first.");
-        if (mission.Tasks.Any(item => item.Status == "Running"))
-            throw new InvalidOperationException("A mission task is already running. Wait for it to finish before starting another task.");
+        MissionTaskDto[] runningTasks = mission.Tasks.Where(item => item.Status == "Running").ToArray();
+        int concurrencyLimit = request.UseWorktree ? mission.MaxConcurrency : 1;
+        if (runningTasks.Length >= concurrencyLimit)
+            throw new InvalidOperationException($"Mission concurrency limit of {concurrencyLimit} is already in use.");
+        MissionAttemptDto[] previousAttempts = mission.Tasks.SelectMany(item => item.Attempts).ToArray();
+        bool priorWorktreeExecution = previousAttempts.Any(previous => previous.WorktreePath is not null);
+        bool priorMainWorkspaceExecution = previousAttempts.Any(previous => previous.WorktreePath is null && previous.SessionId is not null);
+        if (request.UseWorktree && priorMainWorkspaceExecution)
+            throw new InvalidOperationException("This mission already has work in the main workspace. Keep worktree mode consistent or create a new mission.");
+        if (!request.UseWorktree && priorWorktreeExecution)
+            throw new InvalidOperationException("This mission already has isolated worktree output. Keep worktree mode consistent or create a new mission.");
+        if (runningTasks.Length > 0 && runningTasks.Any(running => !MissionTaskGraph.AreWriteScopesDisjoint(task, running)))
+            throw new InvalidOperationException("Concurrent tasks need explicit, disjoint write scopes. Wait for active work or revise the scopes.");
         string provider = _missionProviderRouter.ChooseProvider(task.Role, request.Provider);
         InvalidateMissionIntegrationCandidate(mission.Id);
         MissionAttemptDto attempt = _store.StartMissionAttempt(mission.Id, task.Id, provider, null, null, null);
@@ -782,35 +858,25 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
             }
             if (request.UseWorktree)
             {
-                string? existingWorktree = mission.Tasks.SelectMany(item => item.Attempts.OrderByDescending(a => a.Number))
-                    .Select(item => item.WorktreePath).FirstOrDefault(path => !string.IsNullOrWhiteSpace(path));
-                if (existingWorktree is not null)
-                {
-                    cwd = existingWorktree;
-                    _store.SetMissionAttemptWorktree(attempt.Id, existingWorktree);
-                }
+                if (mission.BaseCommit is null)
+                    throw new InvalidOperationException("Isolated worktrees require a Git repository with at least one committed baseline. Choose main-workspace execution to continue without Git isolation.");
+
+                string? existing = mission.MaxConcurrency == 1
+                    ? previousAttempts.Select(a => a.WorktreePath).FirstOrDefault(p => p is not null)
+                    : null;
+                if (existing is not null) cwd = existing;
                 else
                 {
-                    bool priorMainWorkspaceExecution = mission.Tasks.SelectMany(item => item.Attempts)
-                        .Any(previous => previous.WorktreePath is null && previous.SessionId is not null);
-                    if (priorMainWorkspaceExecution)
-                        throw new InvalidOperationException("This mission already has work in the main workspace. Keep worktree mode consistent or create a new mission.");
-                    if (mission.BaseCommit is null)
-                        throw new InvalidOperationException("Isolated worktrees require a Git repository with at least one commit. Choose main-workspace execution to continue without Git isolation.");
-                    string branch = $"mission/{mission.Id[..Math.Min(10, mission.Id.Length)]}";
-                    GitWorktreeDto worktree = await _fileGit.CreateWorktreeAsync(cwd, branch, mission.BaseCommit, ct);
-                    cwd = worktree.Path;
-                    _store.SetMissionAttemptWorktree(attempt.Id, worktree.Path);
+                    string branch = $"mission/{mission.Id[..10]}-{attempt.Id[..10]}";
+                    cwd = (await _fileGit.CreateWorktreeAsync(cwd, branch, mission.BaseCommit, ct)).Path;
                 }
-            }
-            else
-            {
-                string? existingWorktree = mission.Tasks.SelectMany(item => item.Attempts.OrderByDescending(a => a.Number))
-                    .Select(item => item.WorktreePath).FirstOrDefault(path => !string.IsNullOrWhiteSpace(path));
-                if (existingWorktree is not null)
+                _store.SetMissionAttemptWorktree(attempt.Id, cwd);
+                if (mission.MaxConcurrency > 1)
                 {
-                    cwd = existingWorktree;
-                    _store.SetMissionAttemptWorktree(attempt.Id, existingWorktree);
+                    var dependencies = MissionTaskGraph.GetDependencyOrder(mission.Tasks, task.Id);
+                    if (FindIndependentDependencyPathConflict(dependencies) is string conflict)
+                        throw new InvalidOperationException(conflict);
+                    await ApplyTaskOutputsAsync(dependencies, cwd, ct);
                 }
             }
             fileSnapshot = await _fileGit.CaptureMissionFileSnapshotAsync(cwd, ct);
@@ -820,14 +886,81 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
                 $"Required checks: {string.Join(", ", task.RequiredChecks)}. Report changed files and verification evidence.\n\n{mission.Goal}";
             (TurnDto turn, Task execution) = StartTurn(new StartTurnRequest(session.Id, prompt));
             _store.AttachMissionAttempt(attempt.Id, session.Id, turn.Id);
-            _ = TrackMissionAttemptAsync(mission.Id, cwd, fileSnapshot, request.UseWorktree, attempt.Id, turn.Id, execution);
-            return attempt with { SessionId = session.Id, TurnId = turn.Id };
+            _ = TrackMissionAttemptAsync(mission.Id, cwd, fileSnapshot, attempt.Id, turn.Id, execution);
+            return attempt with { SessionId = session.Id, TurnId = turn.Id, WorktreePath = request.UseWorktree ? cwd : null };
         }
         catch (Exception ex)
         {
             _store.CompleteMissionAttempt(attempt.Id, "Failed", ex.Message);
             throw;
         }
+    }
+
+    private static MissionAttemptDto SuccessfulOutput(MissionTaskDto task)
+        => task.Attempts.LastOrDefault(a => a.Status == "Completed" && a.WorktreePath is not null)
+            ?? throw new InvalidOperationException($"No successful isolated output is available for '{task.Name}'.");
+
+    private async Task ApplyTaskOutputsAsync(IReadOnlyList<MissionTaskDto> ordered, string target, CancellationToken ct)
+    {
+        foreach (MissionTaskDto task in ordered)
+        {
+            MissionAttemptDto source = SuccessfulOutput(task);
+            await _fileGit.ApplyMissionAttemptFilesAsync(source.WorktreePath!, target, source.ChangedFiles, ct);
+        }
+    }
+
+    private static string? FindIndependentDependencyPathConflict(IReadOnlyList<MissionTaskDto> ordered)
+    {
+        Dictionary<string, MissionTaskDto> owners = new(StringComparer.OrdinalIgnoreCase);
+        foreach (MissionTaskDto task in ordered)
+        {
+            foreach (MissionAttemptFileDto file in SuccessfulOutput(task).ChangedFiles)
+            {
+                if (owners.TryGetValue(file.Path, out var previous) &&
+                    !MissionTaskGraph.HasDependencyPath(ordered, task.Id, previous.Id))
+                    return $"Independent tasks '{previous.Name}' and '{task.Name}' both changed '{file.Path}'. " +
+                        "Both worktrees are preserved. Review the file in each and rerun with an explicit dependency or separate paths.";
+                owners[file.Path] = task;
+            }
+        }
+        return null;
+    }
+
+    private async Task ScheduleReadyMissionTasksAsync(string missionId, CancellationToken ct = default)
+    {
+        SemaphoreSlim gate = _missionSchedulerGates.GetOrAdd(missionId, static _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            HashSet<string> considered = new(StringComparer.Ordinal);
+            while (true)
+            {
+                ct.ThrowIfCancellationRequested();
+                MissionDto? mission = _store.GetMission(missionId);
+                if (mission is null || mission.Status == "Paused" || !mission.Mode.Equals("Auto", StringComparison.OrdinalIgnoreCase)
+                    || mission.Tasks.Any(task => task.Status is "Cancelled" or "Failed")) return;
+                MissionAttemptDto[] allAttempts = mission.Tasks.SelectMany(task => task.Attempts).ToArray();
+                bool useWorktree = allAttempts.Length == 0 || allAttempts.Any(attempt => attempt.WorktreePath is not null);
+                int concurrencyLimit = useWorktree ? mission.MaxConcurrency : 1;
+                MissionTaskDto[] running = mission.Tasks.Where(task => task.Status == "Running").ToArray();
+                if (running.Length >= concurrencyLimit) return;
+                MissionTaskDto? next = MissionTaskGraph.GetReadyTasks(mission.Tasks)
+                    .Where(task => !considered.Contains(task.Id))
+                    .FirstOrDefault(task => running.All(active => MissionTaskGraph.AreWriteScopesDisjoint(task, active)));
+                if (next is null) return;
+                considered.Add(next.Id);
+                try
+                {
+                    await StartMissionTaskCoreAsync(new StartMissionTaskRequest(missionId, next.Id, UseWorktree: useWorktree), ct)
+                        .ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+                {
+                    Log.Error($"Mission task '{next.Name}' could not be scheduled: {ex.Message}");
+                }
+            }
+        }
+        finally { gate.Release(); }
     }
 
     private void InvalidateMissionIntegrationCandidate(string missionId)
@@ -856,6 +989,8 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
         if (mission.IntegrationCandidate is { WorkingDirectory: string integrationDirectory } integrationCandidate &&
             integrationCandidate.Status.Equals("Ready", StringComparison.OrdinalIgnoreCase))
             return await _fileGit.GetUnifiedDiffSummaryAsync(integrationDirectory, maxChars: 24000, ct);
+        if (mission.MaxConcurrency > 1 && mission.Tasks.Any(t => t.Attempts.Any(a => a.WorktreePath is not null)))
+            return mission.IntegrationCandidate?.Error ?? "Build the integration candidate to review all task worktrees together.";
         string? worktreePath = mission.Tasks.SelectMany(task => task.Attempts.OrderByDescending(attempt => attempt.Number))
             .Select(attempt => attempt.WorktreePath).FirstOrDefault(path => !string.IsNullOrWhiteSpace(path));
         if (worktreePath is null) return "No isolated worktree has been created for this mission.";
@@ -875,15 +1010,7 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
         ct.ThrowIfCancellationRequested();
         MissionDto mission = _store.SetMissionStatus(request.MissionId, "Running", ["Paused"]);
         _store.AppendMissionEvent(mission.Id, "MissionResumed", mission.Status, "Mission resumed.");
-        if (!mission.Mode.Equals("Auto", StringComparison.OrdinalIgnoreCase)) return mission;
-        if (mission.Tasks.Any(task => task.Status == "Running")) return mission;
-        MissionTaskDto? next = MissionTaskGraph.GetReadyTasks(mission.Tasks).FirstOrDefault();
-        if (next is not null)
-        {
-            MissionAttemptDto[] attempts = mission.Tasks.SelectMany(task => task.Attempts).ToArray();
-            bool useWorktree = attempts.Length == 0 || attempts.Any(attempt => attempt.WorktreePath is not null);
-            await StartMissionTaskAsync(new StartMissionTaskRequest(mission.Id, next.Id, UseWorktree: useWorktree), ct);
-        }
+        await ScheduleReadyMissionTasksAsync(mission.Id, ct);
         return _store.GetMission(mission.Id)!;
     }
 
@@ -891,56 +1018,39 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
         string missionId,
         string workingDirectory,
         WorkspaceFileGitService.MissionFileSnapshot fileSnapshot,
-        bool useWorktree,
         string attemptId,
         string turnId,
         Task execution)
     {
         try
         {
-            await execution.ConfigureAwait(false);
-            await PersistMissionAttemptFileChangesAsync(attemptId, workingDirectory, fileSnapshot);
-            (TurnStatus Status, string? Error, string? AssistantText)? result = _store.GetTurnResult(turnId);
-            if (result is null)
+            try { await execution.ConfigureAwait(false); }
+            finally
             {
-                _store.CompleteMissionAttempt(attemptId, "Failed", "Turn result was not persisted.");
+                var files = await _fileGit.GetMissionAttemptChangedFilesAsync(workingDirectory, fileSnapshot);
+                _store.SetMissionAttemptChangedFiles(attemptId, files);
+                MissionTaskDto task = _store.GetMission(missionId)!.Tasks.Single(t => t.Attempts.Any(a => a.Id == attemptId));
+                string[] unexpected = files.Where(file => !MissionTaskGraph.InScope(task.WriteScope, file.Path))
+                    .Select(file => file.Path).ToArray();
+                if (unexpected.Length != 0)
+                    _store.AppendMissionEvent(missionId, "WriteScopeExceeded", "Warning",
+                        $"Review changes outside the assigned write scope for '{task.Name}': {string.Join(", ", unexpected.Take(10))}", task.Id);
             }
-            else if (result.Value.Status == TurnStatus.Completed)
-            {
+            var result = _store.GetTurnResult(turnId);
+            if (result?.Status == TurnStatus.Completed)
                 _store.CompleteMissionAttempt(attemptId, "Completed");
-                MissionDto? mission = _store.GetMission(missionId);
-                MissionTaskDto? next = mission is null || mission.Status == "Paused" || !mission.Mode.Equals("Auto", StringComparison.OrdinalIgnoreCase)
-                    ? null : MissionTaskGraph.GetReadyTasks(mission.Tasks).FirstOrDefault();
-                if (next is not null)
-                    await StartMissionTaskAsync(new StartMissionTaskRequest(missionId, next.Id, UseWorktree: useWorktree));
-            }
-            else _store.CompleteMissionAttempt(attemptId, "Failed", result.Value.Error ?? result.Value.Status.ToString());
+            else
+                _store.CompleteMissionAttempt(attemptId, "Failed", result?.Error ?? result?.Status.ToString() ?? "Turn result was not persisted.");
         }
         catch (Exception ex)
         {
-            try
-            {
-                await PersistMissionAttemptFileChangesAsync(attemptId, workingDirectory, fileSnapshot);
-                _store.CompleteMissionAttempt(attemptId, "Failed", ex.Message);
-            }
+            try { _store.CompleteMissionAttempt(attemptId, "Failed", ex.Message); }
             catch (Exception persistenceError) { Log.Error($"Mission attempt recovery failed: {persistenceError.Message}"); }
+            return;
         }
-    }
 
-    private async Task PersistMissionAttemptFileChangesAsync(
-        string attemptId,
-        string workingDirectory,
-        WorkspaceFileGitService.MissionFileSnapshot fileSnapshot)
-    {
-        try
-        {
-            IReadOnlyList<MissionAttemptFileDto> changedFiles = await _fileGit.GetMissionAttemptChangedFilesAsync(workingDirectory, fileSnapshot);
-            _store.SetMissionAttemptChangedFiles(attemptId, changedFiles);
-        }
-        catch (Exception ex)
-        {
-            Log.Error($"Mission changed-file capture failed: {ex.Message}");
-        }
+        try { await ScheduleReadyMissionTasksAsync(missionId).ConfigureAwait(false); }
+        catch (Exception ex) { Log.Error($"Could not schedule the next mission task: {ex.Message}"); }
     }
     /// <summary>
     /// Lists runtime sessions, optionally restricted to one workspace.

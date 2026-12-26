@@ -18,6 +18,7 @@ public interface IRuntimeClient
     Task<MissionIntegrationCandidateDto> CreateMissionIntegrationCandidateAsync(string missionId, CancellationToken ct = default);
     Task<MissionVerificationCheckDto> RecordMissionVerificationCheckAsync(RecordMissionVerificationCheckRequest request, CancellationToken ct = default);
     Task<MissionVerificationCheckDto> RunMissionVerificationCheckAsync(RunMissionVerificationCheckRequest request, CancellationToken ct = default);
+    Task<bool> CancelMissionVerificationAsync(CancelMissionVerificationRequest request, CancellationToken ct = default);
     Task<MissionTaskDto> AddMissionTaskAsync(AddMissionTaskRequest request, CancellationToken ct = default);
     Task<MissionAttemptDto> StartMissionTaskAsync(StartMissionTaskRequest request, CancellationToken ct = default);
     Task<bool> CancelMissionTaskAsync(CancelMissionTaskRequest request, CancellationToken ct = default);

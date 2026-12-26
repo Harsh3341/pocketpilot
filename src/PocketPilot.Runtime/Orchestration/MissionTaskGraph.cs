@@ -7,6 +7,44 @@ public sealed record MissionTaskScopeConflict(string FirstTaskId, string SecondT
 /// <summary>Validates mission task dependencies and selects tasks whose prerequisites are complete.</summary>
 public static class MissionTaskGraph
 {
+    public static MissionTaskDto[] InDependencyOrder(IReadOnlyList<MissionTaskDto> tasks, string? target = null)
+    {
+        Validate(tasks);
+        var byId = tasks.ToDictionary(task => task.Id, StringComparer.Ordinal);
+        List<MissionTaskDto> ordered = [];
+        HashSet<string> visited = new(StringComparer.Ordinal);
+        if (target is null)
+            foreach (var task in tasks) Visit(task.Id);
+        else Visit(target);
+        return ordered.ToArray();
+
+        void Visit(string id)
+        {
+            if (!visited.Add(id)) return;
+            foreach (string dependency in byId[id].DependsOn) Visit(dependency);
+            if (id != target) ordered.Add(byId[id]);
+        }
+    }
+
+    public static IReadOnlyList<MissionTaskDto> GetDependencyOrder(IReadOnlyList<MissionTaskDto> tasks, string taskId)
+        => InDependencyOrder(tasks, taskId);
+
+    public static bool AreWriteScopesDisjoint(MissionTaskDto first, MissionTaskDto second)
+    {
+        if (first.WriteScope.Count == 0 || second.WriteScope.Count == 0) return false;
+        string[] firstPaths = first.WriteScope.Select(NormalizeRelativeScope).ToArray();
+        string[] secondPaths = second.WriteScope.Select(NormalizeRelativeScope).ToArray();
+        return firstPaths.All(left => left.Length > 0 &&
+            secondPaths.All(right => right.Length > 0 && !PathsOverlap(left, right)));
+    }
+
+    public static bool InScope(IReadOnlyList<string> scopes, string path)
+        => scopes.Count == 0 || scopes.Select(NormalizeRelativeScope).Any(scope =>
+            scope.Length == 0 || IsSameOrParent(scope, path));
+
+    public static bool HasDependencyPath(IReadOnlyList<MissionTaskDto> tasks, string taskId, string ancestorId)
+        => GetDependencyOrder(tasks, taskId).Any(task => task.Id == ancestorId);
+
     public static IReadOnlyList<MissionTaskDto> GetReadyTasks(IReadOnlyList<MissionTaskDto> tasks)
     {
         Validate(tasks);
@@ -105,6 +143,7 @@ public static class MissionTaskGraph
         Dictionary<string, MissionTaskDto> byId = new(StringComparer.Ordinal);
         foreach (MissionTaskDto task in tasks)
         {
+            foreach (string scope in task.WriteScope) NormalizeRelativeScope(scope);
             if (string.IsNullOrWhiteSpace(task.Id)) throw new InvalidOperationException("Every mission task needs an ID.");
             if (!byId.TryAdd(task.Id, task)) throw new InvalidOperationException($"Duplicate mission task ID '{task.Id}'.");
         }

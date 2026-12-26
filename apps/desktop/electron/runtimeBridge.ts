@@ -103,7 +103,7 @@ export class RuntimeBridge extends EventEmitter {
         if (this.pending.delete(id)) {
           reject(new Error(`IPC request '${method}' timed out.`));
         }
-      }, 30000);
+      }, method === 'missions.verification.run' ? 630000 : 30000);
 
       this.pending.set(id, {
         resolve: (val) => {

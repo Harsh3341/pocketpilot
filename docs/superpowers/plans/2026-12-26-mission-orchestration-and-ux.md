@@ -1,6 +1,6 @@
 # PocketPilot implementation plan for orchestration and desktop UX
 
-**Status** In progress · **Next** Independent worktree integration, review approval and multi-mission UX · **First usable release** Phase 5
+**Status** In progress · **Next** Review decisions, acceptance criteria and recovery · **First usable release** Phase 5
 
 One mission owns a user goal, the work required to achieve it, the evidence behind the result and the final decision. A user opening any mission should immediately see what is happening, what needs their attention and which changes have been verified.
 
@@ -38,7 +38,7 @@ Today [AgentsPane](../../../apps/desktop/src/components/AgentsPane.tsx) launches
 - [x] Render mission/task status and the attempt activity timeline, with loading, disconnected, error and retry states.
 - [x] Add a Missions sidebar entry, goal composer, workspace and Auto/Manual mode selection, mission creation, recent mission list, default implementer task, task start/retry/stop controls and persisted attempt progress.
 
-**Implementation note** Mission create/list/get, task persistence, task hydration, worktree-backed dispatch, attempt tracking, cancellation and sequential Auto-mode dependency scheduling are wired. Manual mode leaves ready dependencies pending. Session wrapping, populated-database migration coverage, durable mission history, Home composer and incremental mission-event catch-up are implemented. Phase 2 still needs configurable concurrency.
+**Implementation note** Auto dispatch starts with an explicit task. The runtime fills free slots for independent, explicitly scoped work in isolated checkouts. Manual mode waits for each start. Main-workspace runs and missions created before the concurrency migration retain one writer.
 
 **Latest verification** After task dependency enforcement and graph tests, the Release solution build passed with 0 warnings and 0 errors, and all 82 tests passed with 3 skips. Desktop typecheck and production build passed before that persistence-only edit and are unaffected by its C# changes.
 
@@ -55,7 +55,7 @@ Today [AgentsPane](../../../apps/desktop/src/components/AgentsPane.tsx) launches
 - [x] Enforce graph validation before task inserts. Schedule ready tasks sequentially in Auto mode with a transactional one-writer guard. Dependent tasks reuse the mission worktree.
 - [x] Persist attempts before dispatch. Support cancel, explicit retry after failure/cancellation, and startup reconciliation for completed, interrupted, or pre-turn attempts.
 - [x] Add pause and resume operations. Pause lets the current task finish and holds subsequent Auto tasks. Resume schedules the next ready task.
-- [ ] Add configurable concurrency and durable mission event streaming.
+- [x] Configure one to four workers, with a default of one, and deliver durable mission events by cursor polling.
   - [x] Add an incremental `missions.events` cursor API with duplicate-safe sequence ordering and snapshot resynchronization when a cursor is invalid.
   - [x] Persist per-mission ordered events and load them in mission snapshots.
   - [x] Render persisted mission events in the Missions view.
@@ -67,7 +67,7 @@ Today [AgentsPane](../../../apps/desktop/src/components/AgentsPane.tsx) launches
 - [ ] Complete the remaining navigation/layout migration.
 - [x] Keep the resizable sidebar, center workspace and bottom terminal in the desktop shell.
 - [x] Make the contextual inspector available as a dismissible, keyboard-operable drawer on narrow windows.
-- [ ] Persist layout per workspace and add a searchable command palette.
+- [x] Remember sidebar and inspector widths and Focus mode per workspace. Provide searchable commands in the desktop shell.
 
 **Exit demo** Run two independent read tasks followed by a dependent task. Fail one, reconnect the desktop and verify the dependent task stays blocked. Retry only the failure. Cancel and confirm no more work starts.
 
@@ -93,19 +93,19 @@ Today [AgentsPane](../../../apps/desktop/src/components/AgentsPane.tsx) launches
 - [x] Create a dedicated mission worktree for the first task and reuse it for sequential tasks so dependency changes are visible. Preserve the user's main checkout. Explicitly selected main-workspace execution stays consistent across the mission.
 - [x] Pin a base commit and record pre-existing edits. Explain excluded local changes in the mission view. Keep the single-writer fallback explicit if Git isolation is unavailable.
 - [x] Let the user choose isolated worktree or main-workspace execution before the first task, then lock that target for the mission.
-- [ ] Detect overlapping scopes before launch and unexpected edits after execution. Serialize overlapping writers or request a revised split. Preserve dirty worktrees and partial results on failure.
+- [x] Serialize overlapping or unspecified write scopes. Report unexpected changed paths after execution and preserve the task worktrees on failure.
   - [x] Show normalized write-scope overlaps between independent tasks in the planning inspector, identify both tasks and affected paths, and explain that dependency-ordered tasks are exempt.
 - [x] Display captured per-attempt changed-file manifests in the task inspector, including status and available line counts.
-  - [ ] Capture each task's changed files, including new files, and produce an integration candidate in a separate worktree. Apply changes in dependency order. Stop on conflicts and show affected files, responsible tasks and recovery options.
+- [x] Capture changed files, including new files, and create a separate integration candidate. Stop on competing paths and show the tasks, file and recovery instructions.
     - [x] Persist changed-file manifests per attempt and expose them in the task inspector, including staged-only changes and unknown line counts for untracked files.
     - [x] Build a separate candidate worktree from the pinned mission baseline and copy the serialized task output into it, preserving the main checkout and original task worktree. Candidate builds are serialized per mission and concurrent requests reuse one ready candidate.
     - [x] Block main-workspace candidate creation when attempt paths overlap pre-existing dirty paths, preserving the checkout and showing a recovery message.
     - [x] Convert persisted `Preparing` candidates to a recoverable `Blocked` state with a durable event after runtime restart.
-    - [ ] Merge independently executed task worktrees in dependency order and stop on conflicts with affected tasks and recovery options. Current sequential scheduling does not provide separate task outputs to merge.
+    - [x] Apply successful per-task outputs in dependency order. Independent tasks that edit the same file block assembly. Retries use fresh worktrees in parallel missions and keep previous attempts for inspection.
 - [x] Add a live mission/task list, polling attempt activity, task start/stop/retry controls and a keyboard-operable diff summary inspection action.
-- [ ] Add a selectable dependency graph and contextual inspector with files, elapsed time and usage.
+- [x] Select tasks in the dependency graph and inspect files, elapsed time and reported usage. Missing usage remains unknown.
 
-**Candidate verification** Focused candidate and changed-file tests passed, including concurrent build reuse, interrupted `Preparing` recovery and pre-existing dirty-path protection. The candidate copies the final serialized task output because sequential tasks share one worktree. Independent worker-worktree merging and conflict resolution remain open.
+**Integration behavior** Parallel missions apply whole files from the successful attempt for each task. Conflicts require a revised dependency or path split. Sequential missions continue to share one worktree.
 
 **Exit demo** Combine two independent edits. Introduce a same-file conflict and show that integration pauses, both results remain available and the user's checkout is unchanged.
 
@@ -116,8 +116,9 @@ Today [AgentsPane](../../../apps/desktop/src/components/AgentsPane.tsx) launches
 - [x] Separate preparing tests from running them. Require integration before final checks. Provide a prepared check list and actual check runner. Distinguish passed, failed, skipped and unrun checks. Commands run in the candidate directory without a shell, with a 600-second maximum and output capped/redacted before persistence. Windows batch files and known shell executables are rejected. Use a native executable for checks such as npm.
 - [x] Recover candidate assembly interrupted by a runtime restart. Concurrent candidate requests reuse a ready candidate and do not create orphan worktrees.
 - [x] Remove secret-bearing environment variables from check subprocesses while preserving `PATH` and ordinary build variables.
-- [ ] Add a user cancel control when IPC exposes an operation-scoped cancellation handle. The current UI has a 120-second default and 600-second maximum, with no direct cancel button.
+- [x] Cancel a prepared check by operation ID while the local IPC connection remains available for status requests. Reject stale candidate IDs before launch.
 - [ ] Give the independent reviewer the actual base-to-candidate diff and acceptance criteria. Include committed and new files. Page large diffs and disclose incomplete coverage. Separate findings from automated check results.
+  - [x] Review a candidate in the Review tab with task ownership, verification summary, bounded unified overview and per-file Monaco diffs in unified or side-by-side mode.
 - [ ] Provide file grouping by task, unified and side-by-side diffs, inline feedback, severity filters and a verification summary. Request targeted fixes. Changing the candidate invalidates affected evidence and prior approval.
 - [ ] Route decisions through the shared Inbox. Show reason, scope, consequences and expiry. Reconcile desktop, CLI and enabled messaging surfaces immediately. Recheck the destination before applying approved changes. Keep push and PR creation separate.
 
@@ -135,7 +136,8 @@ Today [AgentsPane](../../../apps/desktop/src/components/AgentsPane.tsx) launches
 
 ### [ ] 7. Budgets and autonomous planning — `F-mission-autopilot`
 
-- [ ] Extend Usage with mission totals, provider limits, reset windows and consumption by attempt. Separate estimates from reported values. Unknown usage stays unknown. Enforce dispatch limits on turns, elapsed time and parallelism when precise token enforcement is unavailable.
+- [x] Show mission totals and per-attempt reported usage in Usage and retain provider limits and reset windows. Unknown usage stays unknown.
+- [ ] Enforce dispatch limits on turns and elapsed time alongside the worker limit.
 - [ ] Have a planner propose tasks, dependencies, file ownership, checks and estimated effort. Validate proposals deterministically. Preview the plan and allow editing before launch. Preserve completed tasks when replanning and require approval for scope or permission expansion.
 - [ ] Add Auto for choosing Solo or Team, Debate for bounded independent proposals, and Autopilot for running an approved plan through verification. Keep extra model calls opt-in until evaluation supports changing defaults.
 - [ ] Show budget warnings before further dispatch. At exhaustion, pause with choices to wait, reduce scope or select an allowed provider. Keep provider policy and approval rules intact.
@@ -154,7 +156,8 @@ Today [AgentsPane](../../../apps/desktop/src/components/AgentsPane.tsx) launches
 ### [ ] 9. Comparative evaluation and rollout — `F-mission-evaluation`
 
 - [x] Add offline manifest fixtures for a simple edit, multi-layer feature, conflicting edits, failing checks, interruption and provider exhaustion. Add a validator that checks the fixture pack without executing provider commands.
-  - [x] Extend the validator into a deterministic disposable-repository runner using fake scripted provider writes. The runner validates scenario ordering, conflict preservation, check-result gates, interruption recovery and quota pause without executing fixture command strings or PocketPilot's live runtime. Begin collecting comparable baseline fixtures and results in Phase 1 remains open.
+- [x] Run all six scripted scenarios in disposable Git repositories. This simulates provider writes and check outcomes offline.
+- [ ] Collect comparable baseline results using live runtime runs.
 - [ ] Compare existing PocketPilot, the new engine and standalone providers on matched revisions, instructions, model settings and budgets. Repeat runs. Score blinded diffs and independent checks. Report failures, sample size, median duration, human interventions and comparable usage per successful task.
 - [ ] Test first-time and returning users on starting work, locating blockers, resolving approvals and reviewing changes. Record completion rates and time without coaching.
 - [ ] Roll out behind an opt-in flag, then widen only after the gates below pass. Retain the legacy path until migration and rollback have been exercised.

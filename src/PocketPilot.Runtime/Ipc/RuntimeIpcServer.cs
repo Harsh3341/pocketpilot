@@ -110,6 +110,7 @@ public sealed class RuntimeIpcServer(PocketPilotRuntime runtime, string endpoint
         using CancellationTokenSource clientCts = CancellationTokenSource.CreateLinkedTokenSource(serverCt);
         SemaphoreSlim writeLock = new(1, 1);
         Task? subscriptionTask = null;
+        Task? checkResponse = null;
 
         try
         {
@@ -128,6 +129,16 @@ public sealed class RuntimeIpcServer(PocketPilotRuntime runtime, string endpoint
                 {
                     writeLock.Release();
                 }
+            }
+
+            // Keep reading the pipe for cancellation and status while a local check runs.
+            async Task RespondToCheckAsync(JsonElement id, JsonElement parameters)
+            {
+                object response;
+                try { response = ResultResponse(id, await DispatchAsync(IpcJson.MissionsVerificationRun, parameters, clientCts.Token)); }
+                catch (Exception ex) { response = ErrorResponse(id, -32000, ex.Message); }
+                try { await WriteLineAsync(response); }
+                catch (Exception ex) when (ex is OperationCanceledException or IOException or ObjectDisposedException) { }
             }
 
             while (!clientCts.IsCancellationRequested)
@@ -186,6 +197,14 @@ public sealed class RuntimeIpcServer(PocketPilotRuntime runtime, string endpoint
                         continue;
                     }
 
+                    if (method == IpcJson.MissionsVerificationRun)
+                    {
+                        if (idElement is null) continue;
+                        if (checkResponse is { IsCompleted: false })
+                            throw new InvalidOperationException("A local check is already running on this connection.");
+                        checkResponse = RespondToCheckAsync(idElement.Value, @params);
+                        continue;
+                    }
                     object? result = await DispatchAsync(method, @params, clientCts.Token);
                     if (idElement is not null)
                         await WriteLineAsync(ResultResponse(idElement.Value, result));
@@ -209,6 +228,7 @@ public sealed class RuntimeIpcServer(PocketPilotRuntime runtime, string endpoint
         finally
         {
             clientCts.Cancel();
+            if (checkResponse is not null) await checkResponse;
             if (subscriptionTask is not null)
             {
                 try { await subscriptionTask; } catch { }
@@ -255,6 +275,9 @@ public sealed class RuntimeIpcServer(PocketPilotRuntime runtime, string endpoint
             case IpcJson.MissionsVerificationRecord:
                 return await runtime.RecordMissionVerificationCheckAsync(p.Deserialize<RecordMissionVerificationCheckRequest>(IpcJson.Options)
                     ?? throw new InvalidOperationException("Invalid mission verification request."), ct);
+            case IpcJson.MissionsVerificationCancel:
+                return await runtime.CancelMissionVerificationAsync(new CancelMissionVerificationRequest(
+                    RequireString(p, "missionId"), RequireString(p, "operationId")), ct);
             case IpcJson.MissionsVerificationRun:
                 return await runtime.RunMissionVerificationCheckAsync(p.Deserialize<RunMissionVerificationCheckRequest>(IpcJson.Options)
                     ?? throw new InvalidOperationException("Invalid mission verification run request."), ct);
