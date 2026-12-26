@@ -16,6 +16,10 @@
     "outcome": { "enum": ["completed", "failed", "interrupted"] },
     "qualityScore": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
     "qualityNotes": { "type": ["string", "null"] },
+    "failureClass": { "type": ["string", "null"] },
+    "expectedBehavior": { "type": ["string", "null"] },
+    "acceptanceCriteria": { "type": ["array", "null"], "items": { "type": "string" } },
+    "assistantText": { "type": ["string", "null"], "description": "Only populated when --include-assistant-text true was explicitly supplied. May contain sensitive workspace content." },
     "usage": {
       "type": ["object", "null"],
       "required": ["inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens"],

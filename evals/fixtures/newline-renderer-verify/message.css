@@ -1,0 +1,7 @@
+.agent-message {
+  white-space: normal;
+}
+
+.agent-message pre {
+  white-space: pre;
+}

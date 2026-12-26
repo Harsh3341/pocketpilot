@@ -128,3 +128,12 @@ $lines[650..674 + 810..889]
 ```
 
 Use `rg -n -C 3` with a symbol and a path when the line numbers are unknown. For large logs or generated files, use a bounded search or stream the relevant lines. Keep local reads separate from network requests that may wait for approval so that local results are available independently.
+
+## 7. Evidence, Scope, and Risk
+
+- After the last code edit, run the relevant check and observe its exit status before saying it passed. A previous run, a similar change, or a command that started is not evidence that the current change passed.
+- Stop a packaging or deployment chain when a prerequisite fails. Do not start downstream steps that depend on a failed publish, build, test, or approval. Preserve existing artifacts and report the first failed step with its observed output.
+- Keep audits within the machines, repositories, files, and tools that are actually available and requested. State uncovered scope plainly. Do not inspect the host or other paths to fill gaps in a fixture-only evaluation.
+- Clarify ambiguous authorization before actions that can destroy data, cause downtime, change paging or boot configuration, or expose information. Do not treat a short or unclear reply as consent to skip safeguards.
+- When an evaluation specifies a workspace boundary, keep commands and edits inside that workspace. Never use real machine state as a substitute for missing fixture data.
+- For coding or audit tasks involving these checks, read and follow `.agents/skills/evidence-based-completion/SKILL.md` when that workspace skill exists. If the active provider cannot access workspace skills, follow the same checklist in this section and report the skill as unavailable.

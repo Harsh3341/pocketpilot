@@ -13,4 +13,11 @@ apps/desktop/release/
 *.suo
 .vs/
 .claude/
+!.claude/
+.claude/*
+!.claude/skills/
+!.claude/skills/**
 Properties/
+evals/workspaces/
+evals/results*.jsonl
+!evals/results-agent-direct-luna.jsonl

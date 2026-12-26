@@ -49,6 +49,8 @@ internal static class EvalCommand
             Console.Error.WriteLine("--timeout-seconds must be a positive integer.");
             return Usage();
         }
+        bool includeAssistantText = options.TryGetValue("include-assistant-text", out string? includeText) &&
+            bool.TryParse(includeText, out bool parsedIncludeText) && parsedIncludeText;
         string fullOutputPath = Path.GetFullPath(outputPath);
 
         EvalCaseFile caseFile;
@@ -151,6 +153,11 @@ internal static class EvalCommand
                     };
                 if (turn is not null && outcome != "completed") failedCases++;
 
+                IReadOnlyList<string> acceptanceCriteria = evalCase.AcceptanceCriteria ?? Array.Empty<string>();
+                if (evalCase.VariantAcceptanceCriteria is not null &&
+                    evalCase.VariantAcceptanceCriteria.TryGetValue(variant, out IReadOnlyList<string>? variantCriteria))
+                    acceptanceCriteria = acceptanceCriteria.Concat(variantCriteria).ToArray();
+
                 EvalResult result = new(
                     1,
                     runId,
@@ -172,7 +179,11 @@ internal static class EvalCommand
                             turn.Usage.CacheWriteTokens,
                             turn.Usage.CostUsd,
                             turn.Usage.ContextUsedTokens,
-                            turn.Usage.ContextWindowTokens));
+                            turn.Usage.ContextWindowTokens),
+                    evalCase.FailureClass,
+                    evalCase.ExpectedBehavior,
+                    acceptanceCriteria,
+                    includeAssistantText ? turn?.AssistantText : null);
 
                 await File.AppendAllTextAsync(
                     fullOutputPath,
@@ -263,8 +274,8 @@ internal static class EvalCommand
     private static int Usage()
     {
         Console.Error.WriteLine("Usage:");
-        Console.Error.WriteLine("  PocketPilot eval run <provider> <cases.json> --variant <baseline|candidate> --run-id <id> --output <results.jsonl> [--timeout-seconds <n>]");
-        Console.Error.WriteLine("  PocketPilot eval compare <results.jsonl> [--max-token-increase-percent <n>] [--max-quality-drop <0..1>]");
+        Console.Error.WriteLine("  PocketPilot eval run <provider> <cases.json> --variant <baseline|candidate> --run-id <id> --output <results.jsonl> [--timeout-seconds <n>] [--include-assistant-text <true|false>]");
+        Console.Error.WriteLine("  PocketPilot eval compare <results.jsonl> [--baseline-run-id <id> --candidate-run-id <id>] [--max-token-increase-percent <n>] [--max-quality-drop <0..1>]");
         return 2;
     }
 
@@ -280,6 +291,15 @@ internal static class EvalCommand
         catch (ArgumentException ex)
         {
             Console.Error.WriteLine(ex.Message);
+            return Usage();
+        }
+
+        bool hasBaselineRunId = options.TryGetValue("baseline-run-id", out string? baselineRunId);
+        bool hasCandidateRunId = options.TryGetValue("candidate-run-id", out string? candidateRunId);
+        if (hasBaselineRunId != hasCandidateRunId ||
+            (hasBaselineRunId && (string.IsNullOrWhiteSpace(baselineRunId) || string.IsNullOrWhiteSpace(candidateRunId))))
+        {
+            Console.Error.WriteLine("Specify both --baseline-run-id and --candidate-run-id, or neither.");
             return Usage();
         }
 
@@ -324,6 +344,25 @@ internal static class EvalCommand
         if (records.Count == 0)
         {
             Console.Error.WriteLine("Results file has no JSONL records.");
+            return 2;
+        }
+
+        if (hasBaselineRunId && hasCandidateRunId)
+        {
+            records = records.Where(record =>
+                (record.Variant == "baseline" && record.RunId == baselineRunId) ||
+                (record.Variant == "candidate" && record.RunId == candidateRunId)).ToList();
+            if (!records.Any(record => record.Variant == "baseline") ||
+                !records.Any(record => record.Variant == "candidate"))
+            {
+                Console.Error.WriteLine("The selected run IDs do not contain both baseline and candidate records.");
+                return 2;
+            }
+        }
+        else if (records.GroupBy(record => (record.CaseId, record.Variant))
+                     .Any(group => group.Count() > 1))
+        {
+            Console.Error.WriteLine("Results contain multiple runs. Select a pair with --baseline-run-id and --candidate-run-id.");
             return 2;
         }
 
@@ -401,7 +440,12 @@ internal static class EvalCommand
         IReadOnlyDictionary<string, string> Workspaces,
         string Prompt,
         string? Model = null,
-        string? Effort = null);
+        string? Effort = null,
+        string? FailureClass = null,
+        string? SourceEvidence = null,
+        string? ExpectedBehavior = null,
+        IReadOnlyList<string>? AcceptanceCriteria = null,
+        IReadOnlyDictionary<string, IReadOnlyList<string>>? VariantAcceptanceCriteria = null);
     private sealed record EvalUsage(
         long InputTokens,
         long OutputTokens,
@@ -422,5 +466,9 @@ internal static class EvalCommand
         string Outcome,
         double? QualityScore,
         string? QualityNotes,
-        EvalUsage? Usage);
+        EvalUsage? Usage,
+        string? FailureClass = null,
+        string? ExpectedBehavior = null,
+        IReadOnlyList<string>? AcceptanceCriteria = null,
+        string? AssistantText = null);
 }
