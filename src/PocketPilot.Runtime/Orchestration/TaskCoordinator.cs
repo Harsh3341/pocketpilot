@@ -23,16 +23,18 @@ public sealed class TaskCoordinator(PocketPilotRuntime runtime, WorkspaceFileGit
         MissionDto? mission = request.MissionId is null ? null
             : await runtime.GetMissionAsync(request.MissionId, ct)
                 ?? throw new InvalidOperationException("Mission was not found.");
-        if (mission is not null && !string.Equals(mission.SourceSessionId, source.Id, StringComparison.Ordinal))
+        if (mission is not null && !string.Equals(mission.SourceSessionId, source.Id, StringComparison.Ordinal) &&
+            !mission.Tasks.SelectMany(task => task.Attempts).Any(attempt => attempt.SessionId == source.Id))
             throw new InvalidOperationException("The source session does not belong to this mission.");
-        if (mission is not null && string.Equals(source.Provider, request.ReviewerProvider, StringComparison.OrdinalIgnoreCase))
+        if (mission is not null && (string.Equals(source.Provider, request.ReviewerProvider, StringComparison.OrdinalIgnoreCase) ||
+            mission.Tasks.SelectMany(task => task.Attempts).Any(attempt => string.Equals(attempt.Provider, request.ReviewerProvider, StringComparison.OrdinalIgnoreCase))))
             throw new InvalidOperationException("Choose a different provider for independent review.");
         if (mission is not null && mission.CurrentCandidate?.ExecutionTarget != "IntegrationCandidate")
             throw new InvalidOperationException("Build a current integration candidate before requesting review.");
         string reviewDirectory = mission?.IntegrationCandidate?.WorkingDirectory ?? source.Cwd;
         string diffSummary = mission is null
             ? await fileGit.GetUnifiedDiffSummaryAsync(source.Cwd, maxChars: 24000, ct)
-            : await new MissionReviewContext(fileGit).BuildAsync(mission, ct: ct);
+            : await new MissionReviewContext(fileGit).BuildAsync(mission, ct: ct, page: request.ReviewPage);
         string title = $"Review: {source.Title} ({request.ReviewerProvider})";
 
         SessionDto reviewer = await runtime.CreateSessionAsync(

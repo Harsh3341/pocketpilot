@@ -842,6 +842,14 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
         }
 
         ct.ThrowIfCancellationRequested();
+        MissionCandidateDto? afterCheck = await BuildCurrentMissionCandidateAsync(mission, ct);
+        ct.ThrowIfCancellationRequested();
+        if (afterCheck?.CandidateId != candidate.CandidateId)
+        {
+            _store.AppendMissionEvent(mission.Id, "VerificationStale", "Stale",
+                "Candidate changed during the check. No verification evidence was recorded.");
+            throw new InvalidOperationException("The candidate changed during verification. Review it and run the check again.");
+        }
         string status = result.TimedOut || result.ExitCode != 0 ? "Failed" : "Passed";
         MissionVerificationCheckDto check = _store.AddMissionVerificationCheck(new AddMissionVerificationCheckRequest(
             mission.Id,
