@@ -1018,6 +1018,43 @@ public sealed class SqliteSessionStore : IDisposable
         }
     }
 
+    internal IReadOnlyList<(string Prompt, string? AssistantText, bool IsRecent)> ReadHandoffTurns(
+        string sessionId, int recentLimit, int messageLimit)
+    {
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            using SqliteCommand cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                WITH first_turn AS (
+                    SELECT rowid FROM turns WHERE session_id = $sessionId
+                    ORDER BY started_at, rowid LIMIT 1
+                ), recent_turns AS (
+                    SELECT rowid FROM turns WHERE session_id = $sessionId
+                    ORDER BY started_at DESC, rowid DESC LIMIT $recentLimit
+                ), handoff_turns AS (
+                    SELECT rowid FROM first_turn
+                    UNION
+                    SELECT rowid FROM recent_turns
+                )
+                SELECT substr(t.prompt, 1, $readLimit),
+                       substr(t.assistant_text, 1, $readLimit),
+                       t.rowid IN (SELECT rowid FROM recent_turns)
+                FROM handoff_turns h JOIN turns t ON t.rowid = h.rowid
+                ORDER BY t.started_at, t.rowid;
+                """;
+            cmd.Parameters.AddWithValue("$sessionId", sessionId);
+            cmd.Parameters.AddWithValue("$recentLimit", recentLimit);
+            // One extra character lets the handoff mark a shortened message.
+            cmd.Parameters.AddWithValue("$readLimit", messageLimit + 1);
+            using SqliteDataReader reader = cmd.ExecuteReader();
+            List<(string Prompt, string? AssistantText, bool IsRecent)> turns = [];
+            while (reader.Read())
+                turns.Add((reader.GetString(0), reader.IsDBNull(1) ? null : reader.GetString(1), reader.GetBoolean(2)));
+            return turns;
+        }
+    }
+
     private sealed class UsageAccumulator
     {
         /// <summary>
