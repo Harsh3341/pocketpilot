@@ -101,6 +101,63 @@ public sealed class MissionIntegrationCandidateTests : IDisposable
     }
 
     [Fact]
+    public async Task ConcurrentIntegrationRequests_ReuseOneCandidateWorktree()
+    {
+        string workspace = Path.Combine(_directory, "concurrent-repo");
+        Directory.CreateDirectory(workspace);
+        RunGit(workspace, "init");
+        RunGit(workspace, "config", "user.email", "test@pocketpilot.local");
+        RunGit(workspace, "config", "user.name", "PocketPilotTest");
+        await File.WriteAllTextAsync(Path.Combine(workspace, "tracked.txt"), "baseline\n");
+        RunGit(workspace, "add", "tracked.txt");
+        RunGit(workspace, "commit", "-m", "baseline");
+
+        AppConfig config = new() { AllowedRoots = [workspace], DataDir = Path.Combine(_directory, "concurrent-data") };
+        using SqliteSessionStore store = new(config.DataDir);
+        RuntimeEventBus bus = new();
+        ApprovalManager approvals = new(store, bus, 30);
+        await using PocketPilotRuntime runtime = new(config, store, bus, approvals, [new FileEditingProvider()]);
+        MissionDto mission = await runtime.CreateMissionAsync(new CreateMissionRequest(workspace, "Build candidate once"));
+        MissionTaskDto task = await runtime.AddMissionTaskAsync(new AddMissionTaskRequest(mission.Id, "Edit source", "implementer"));
+        await runtime.StartMissionTaskAsync(new StartMissionTaskRequest(mission.Id, task.Id, UseWorktree: true));
+        for (int index = 0; index < 150 && (await runtime.GetMissionAsync(mission.Id))!.Tasks.Single().Status != "Completed"; index++)
+            await Task.Delay(20);
+
+        MissionIntegrationCandidateDto[] candidates = await Task.WhenAll(
+            runtime.CreateMissionIntegrationCandidateAsync(mission.Id),
+            runtime.CreateMissionIntegrationCandidateAsync(mission.Id));
+
+        Assert.Equal(candidates[0].WorkingDirectory, candidates[1].WorkingDirectory);
+        Assert.Equal(3, (await runtime.ListWorktreesAsync(workspace)).Count);
+    }
+
+    [Fact]
+    public void StartupRecovery_BlocksInterruptedPreparingCandidateAndRecordsEvent()
+    {
+        string workspace = Path.Combine(_directory, "recovery-workspace");
+        Directory.CreateDirectory(workspace);
+        string dataDirectory = Path.Combine(_directory, "recovery-data");
+        AppConfig config = new() { AllowedRoots = [workspace], DataDir = dataDirectory };
+        string missionId;
+        using (SqliteSessionStore initial = new(dataDirectory))
+        {
+            MissionDto mission = initial.CreateMission(workspace, "Recover candidate assembly", "Auto", null);
+            missionId = mission.Id;
+            initial.SetMissionIntegrationCandidate(new MissionIntegrationCandidateDto(
+                mission.Id, Path.Combine(workspace, ".pocketpilot-worktrees", "candidate-in-progress"), "Preparing",
+                DateTimeOffset.UtcNow, []));
+        }
+
+        using SqliteSessionStore restarted = new(dataDirectory);
+        restarted.RecoverInterruptedState();
+        MissionIntegrationCandidateDto recovered = restarted.GetMission(missionId)!.IntegrationCandidate!;
+
+        Assert.Equal("Blocked", recovered.Status);
+        Assert.Contains("Runtime restarted", recovered.Error, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(restarted.GetMission(missionId)!.Events, item => item.Kind == "IntegrationCandidateBlocked");
+    }
+
+    [Fact]
     public async Task MainWorkspaceIntegrationCandidate_BlocksPreExistingDirtyPathWithoutChangingItsContent()
     {
         string workspace = Path.Combine(_directory, "dirty-repo");

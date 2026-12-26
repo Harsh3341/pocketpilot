@@ -5,6 +5,7 @@ using PocketPilot.Runtime;
 using PocketPilot.Runtime.Approvals;
 using PocketPilot.Runtime.Events;
 using PocketPilot.Runtime.Ipc;
+using PocketPilot.Runtime.Orchestration;
 using PocketPilot.Runtime.Persistence;
 using Xunit;
 
@@ -12,7 +13,7 @@ namespace PocketPilot.Runtime.Tests;
 
 public sealed class MissionVerificationRuntimeTests : IDisposable
 {
-    private readonly string _directory = Path.Combine(Path.GetTempPath(), "pp-mission-verification-runtime-" + Guid.NewGuid().ToString("N"));
+    private readonly string _directory = Path.Combine(Path.GetTempPath(), "pv-" + Guid.NewGuid().ToString("N")[..8]);
 
     private sealed class CompletingProvider : IAgentProvider
     {
@@ -99,6 +100,98 @@ public sealed class MissionVerificationRuntimeTests : IDisposable
         Assert.DoesNotContain("output-bearer", check.SanitizedOutput, StringComparison.Ordinal);
         Assert.True(check.SanitizedOutput!.Length <= 8192);
         Assert.True(check.SanitizedOutput.EndsWith("[output truncated]", StringComparison.Ordinal), check.SanitizedOutput[^30..]);
+    }
+
+    [Fact]
+    public async Task RunPreparedCheck_ExecutesInReadyCandidateAndPersistsBoundedEvidence()
+    {
+        string workspace = CreateGitWorkspace("candidate for local check\n");
+        AppConfig config = new() { AllowedRoots = [_directory], DataDir = Path.Combine(_directory, "run-check-data") };
+        using SqliteSessionStore store = new(config.DataDir);
+        RuntimeEventBus bus = new();
+        ApprovalManager approvals = new(store, bus, 30);
+        await using PocketPilotRuntime runtime = new(config, store, bus, approvals, [new CompletingProvider()]);
+        MissionDto mission = await runtime.CreateMissionAsync(new CreateMissionRequest(workspace, "Run a prepared check", "Manual"));
+        MissionTaskDto task = await runtime.AddMissionTaskAsync(new AddMissionTaskRequest(
+            mission.Id, "Prepare the candidate", "implementer", RequiredChecks: ["dotnet --version"]));
+        await runtime.StartMissionTaskAsync(new StartMissionTaskRequest(mission.Id, task.Id, "mock", UseWorktree: true));
+        for (int index = 0; index < 100 && (await runtime.GetMissionAsync(mission.Id))!.Tasks.Single().Status != "Completed"; index++)
+            await Task.Delay(20);
+        await runtime.CreateMissionIntegrationCandidateAsync(mission.Id);
+
+        MissionVerificationCheckDto check = await runtime.RunMissionVerificationCheckAsync(
+            new RunMissionVerificationCheckRequest(mission.Id, "dotnet --version"));
+
+        Assert.Equal("Passed", check.Status);
+        Assert.Equal(0, check.ExitCode);
+        Assert.NotEqual(Path.GetFullPath(workspace), check.WorkingDirectory);
+        Assert.False(string.IsNullOrWhiteSpace(check.SanitizedOutput));
+        Assert.True(check.SanitizedOutput!.Length <= MissionCheckCommandRunner.MaximumOutputCharacters);
+        MissionDto stored = (await runtime.GetMissionAsync(mission.Id))!;
+        Assert.Equal(check.Id, Assert.Single(stored.VerificationChecks).Id);
+        Assert.Equal("VerificationRecorded", stored.Events.Last().Kind);
+    }
+
+    [Fact]
+    public async Task RunPreparedCheck_RejectsCommandThatWasNotDeclaredOnAnyTask()
+    {
+        string workspace = CreateGitWorkspace("candidate for local check\n");
+        AppConfig config = new() { AllowedRoots = [_directory], DataDir = Path.Combine(_directory, "reject-check-data") };
+        using SqliteSessionStore store = new(config.DataDir);
+        RuntimeEventBus bus = new();
+        ApprovalManager approvals = new(store, bus, 30);
+        await using PocketPilotRuntime runtime = new(config, store, bus, approvals, [new CompletingProvider()]);
+        MissionDto mission = await runtime.CreateMissionAsync(new CreateMissionRequest(workspace, "Reject unprepared command", "Manual"));
+        MissionTaskDto task = await runtime.AddMissionTaskAsync(new AddMissionTaskRequest(
+            mission.Id, "Prepare the candidate", "implementer", RequiredChecks: ["dotnet --version"]));
+        await runtime.StartMissionTaskAsync(new StartMissionTaskRequest(mission.Id, task.Id, "mock", UseWorktree: true));
+        for (int index = 0; index < 100 && (await runtime.GetMissionAsync(mission.Id))!.Tasks.Single().Status != "Completed"; index++)
+            await Task.Delay(20);
+        await runtime.CreateMissionIntegrationCandidateAsync(mission.Id);
+
+        InvalidOperationException error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            runtime.RunMissionVerificationCheckAsync(new RunMissionVerificationCheckRequest(mission.Id, "whoami")));
+
+        Assert.Contains("exactly match", error.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty((await runtime.GetMissionAsync(mission.Id))!.VerificationChecks);
+    }
+
+    [Fact]
+    public void CheckCommandParser_PreservesQuotedArgumentsWithoutShellExpansion()
+    {
+        IReadOnlyList<string> arguments = MissionCheckCommandRunner.ParseCommand("dotnet test \"Project With Space.csproj\" && whoami");
+
+        Assert.Equal(new[] { "dotnet", "test", "Project With Space.csproj", "&&", "whoami" }, arguments);
+        Assert.Throws<InvalidOperationException>(() => MissionCheckCommandRunner.ValidateExecutable("powershell.exe"));
+        if (OperatingSystem.IsWindows())
+            Assert.Throws<InvalidOperationException>(() => MissionCheckCommandRunner.ValidateExecutable("npm.cmd"));
+    }
+
+    [Fact]
+    public void CheckEnvironmentScrubber_RemovesSecretsAndPreservesPathAndBuildSettings()
+    {
+        Dictionary<string, string?> environment = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["PATH"] = "native-tool-path",
+            ["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1",
+            ["SERVICE_API_KEY"] = "api-secret",
+            ["GITHUB_TOKEN"] = "token-secret",
+            ["CLIENT_SECRET"] = "client-secret",
+            ["DB_PASSWORD"] = "password-secret",
+            ["AWS_ACCESS_KEY_ID"] = "access-key-secret",
+            ["AUTHORIZATION"] = "bearer-secret",
+        };
+
+        MissionCheckCommandRunner.RemoveSecretEnvironmentVariables(environment);
+
+        Assert.Equal("native-tool-path", environment["PATH"]);
+        Assert.Equal("1", environment["DOTNET_CLI_TELEMETRY_OPTOUT"]);
+        Assert.DoesNotContain(environment.Keys, name => name.Contains("API_KEY", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(environment.Keys, name => name.Contains("TOKEN", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(environment.Keys, name => name.Contains("SECRET", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(environment.Keys, name => name.Contains("PASSWORD", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(environment.Keys, name => name.Contains("ACCESS_KEY", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(environment.Keys, name => name.Contains("AUTHORIZATION", StringComparison.OrdinalIgnoreCase));
     }
 
     [Fact]

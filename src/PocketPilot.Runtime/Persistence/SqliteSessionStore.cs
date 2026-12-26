@@ -967,6 +967,21 @@ public sealed class SqliteSessionStore : IDisposable
                 while (reader.Read()) recoveredAttempts.Add((reader.GetString(0), reader.GetString(1), reader.GetString(2)));
             }
 
+            List<string> interruptedCandidates = [];
+            using (SqliteCommand cmd = conn.CreateCommand())
+            {
+                cmd.Transaction = tx;
+                cmd.CommandText = "SELECT mission_id FROM mission_integration_candidates WHERE status='Preparing';";
+                using SqliteDataReader reader = cmd.ExecuteReader();
+                while (reader.Read()) interruptedCandidates.Add(reader.GetString(0));
+            }
+            using (SqliteCommand cmd = conn.CreateCommand())
+            {
+                cmd.Transaction = tx;
+                cmd.CommandText = "UPDATE mission_integration_candidates SET status='Blocked',error=COALESCE(error,'Runtime restarted while the integration candidate was being assembled. The task outputs remain available. Build a new candidate to retry.') WHERE status='Preparing';";
+                cmd.ExecuteNonQuery();
+            }
+
             int turns;
             using (SqliteCommand cmd = conn.CreateCommand())
             {
@@ -1045,6 +1060,10 @@ public sealed class SqliteSessionStore : IDisposable
                 string message = status == "Completed" ? "Task completed during startup recovery." : "Runtime restarted during agent execution. Inspect the worktree before retrying.";
                 InsertMissionEvent(conn, tx, missionId, kind, status, message, taskId, DateTimeOffset.Parse(now));
             }
+            foreach (string missionId in interruptedCandidates)
+                InsertMissionEvent(conn, tx, missionId, "IntegrationCandidateBlocked", "Blocked",
+                    "Runtime restarted while the integration candidate was being assembled. The task outputs remain available. Build a new candidate to retry.",
+                    null, DateTimeOffset.Parse(now));
 
             tx.Commit();
             return (turns, decisions);

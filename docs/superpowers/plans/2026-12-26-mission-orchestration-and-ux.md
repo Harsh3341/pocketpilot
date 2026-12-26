@@ -1,6 +1,6 @@
 # PocketPilot implementation plan for orchestration and desktop UX
 
-**Status** In progress · **Next** Isolated integration candidate and check execution · **First usable release** Phase 5
+**Status** In progress · **Next** Independent worktree integration, review approval and multi-mission UX · **First usable release** Phase 5
 
 One mission owns a user goal, the work required to achieve it, the evidence behind the result and the final decision. A user opening any mission should immediately see what is happening, what needs their attention and which changes have been verified.
 
@@ -98,26 +98,32 @@ Today [AgentsPane](../../../apps/desktop/src/components/AgentsPane.tsx) launches
 - [x] Display captured per-attempt changed-file manifests in the task inspector, including status and available line counts.
   - [ ] Capture each task's changed files, including new files, and produce an integration candidate in a separate worktree. Apply changes in dependency order. Stop on conflicts and show affected files, responsible tasks and recovery options.
     - [x] Persist changed-file manifests per attempt and expose them in the task inspector, including staged-only changes and unknown line counts for untracked files.
-    - [x] Build a separate candidate worktree from the pinned mission baseline and copy the serialized task output into it, preserving the main checkout and original task worktree.
+    - [x] Build a separate candidate worktree from the pinned mission baseline and copy the serialized task output into it, preserving the main checkout and original task worktree. Candidate builds are serialized per mission and concurrent requests reuse one ready candidate.
     - [x] Block main-workspace candidate creation when attempt paths overlap pre-existing dirty paths, preserving the checkout and showing a recovery message.
+    - [x] Convert persisted `Preparing` candidates to a recoverable `Blocked` state with a durable event after runtime restart.
     - [ ] Merge independently executed task worktrees in dependency order and stop on conflicts with affected tasks and recovery options. Current sequential scheduling does not provide separate task outputs to merge.
 - [x] Add a live mission/task list, polling attempt activity, task start/stop/retry controls and a keyboard-operable diff summary inspection action.
 - [ ] Add a selectable dependency graph and contextual inspector with files, elapsed time and usage.
 
-**Candidate verification** The focused changed-file and integration-candidate tests passed 4/4. The desktop typecheck and production build passed. `git diff --check` passed. The current candidate copies the final serialized task output because sequential tasks share one worktree. Independent worker-worktree merging and conflict resolution remain open.
+**Candidate verification** Focused candidate and changed-file tests passed, including concurrent build reuse, interrupted `Preparing` recovery and pre-existing dirty-path protection. The candidate copies the final serialized task output because sequential tasks share one worktree. Independent worker-worktree merging and conflict resolution remain open.
 
 **Exit demo** Combine two independent edits. Introduce a same-file conflict and show that integration pauses, both results remain available and the user's checkout is unchanged.
 
 ### [ ] 5. Verified review and approval — `F-mission-verification`
 
-- [x] Persist candidate-linked check evidence with command, working directory, status, exit code, timestamps and output fields. Runtime/IPC recording computes candidate identity from execution target, Git revision, diff and changed file contents. Prior-candidate results appear stale. Commands and output are redacted and output is capped at 8,192 characters. The API records manual results and does not execute commands.
-- [ ] Add policy-controlled check execution after candidate integration and retain manual checks as an explicit path.
-- [ ] Separate preparing tests from running them. Require integration before final checks. Provide a prepared check list and actual check runner. Distinguish passed, failed, skipped and unrun checks.
+- [x] Persist candidate-linked check evidence with command, working directory, status, exit code, timestamps and output fields. Runtime/IPC recording computes candidate identity from execution target, Git revision, diff and changed file contents. Prior-candidate results appear stale. Commands and output are redacted and output is capped at 8,192 characters. Manual evidence remains available alongside prepared-check execution.
+- [x] Add policy-controlled check execution after candidate integration and retain manual checks as an explicit path. Execution requires a user click and an exact match with a task's prepared check command.
+- [x] Separate preparing tests from running them. Require integration before final checks. Provide a prepared check list and actual check runner. Distinguish passed, failed, skipped and unrun checks. Commands run in the candidate directory without a shell, with a 600-second maximum and output capped/redacted before persistence. Windows batch files and known shell executables are rejected. Use a native executable for checks such as npm.
+- [x] Recover candidate assembly interrupted by a runtime restart. Concurrent candidate requests reuse a ready candidate and do not create orphan worktrees.
+- [x] Remove secret-bearing environment variables from check subprocesses while preserving `PATH` and ordinary build variables.
+- [ ] Add a user cancel control when IPC exposes an operation-scoped cancellation handle. The current UI has a 120-second default and 600-second maximum, with no direct cancel button.
 - [ ] Give the independent reviewer the actual base-to-candidate diff and acceptance criteria. Include committed and new files. Page large diffs and disclose incomplete coverage. Separate findings from automated check results.
 - [ ] Provide file grouping by task, unified and side-by-side diffs, inline feedback, severity filters and a verification summary. Request targeted fixes. Changing the candidate invalidates affected evidence and prior approval.
 - [ ] Route decisions through the shared Inbox. Show reason, scope, consequences and expiry. Reconcile desktop, CLI and enabled messaging surfaces immediately. Recheck the destination before applying approved changes. Keep push and PR creation separate.
 
 **Release gate** Run the first release demo above. Prove a failed test prevents completion, a stale approval cannot apply a changed candidate and competing approval responses resolve once. Preview checkpoint restoration before making changes.
+
+**Latest verification** `dotnet build PocketPilot.sln -c Release -m:1 /nodeReuse:false` passed with 0 warnings and 0 errors. `dotnet test PocketPilot.sln -c Release --no-build -m:1 /nodeReuse:false` passed 133 tests with 3 platform skips. The tests used a short workspace temp directory and bounded Git repository discovery so local IPC tests could run in this environment. Desktop typecheck and production build passed.
 
 ### [ ] 6. Shared context and recovery — `F-agent-handoffs`
 
@@ -140,6 +146,7 @@ Today [AgentsPane](../../../apps/desktop/src/components/AgentsPane.tsx) launches
 
 - [ ] Add Focus mode, a cross-mission board, split editor, file tree, terminal, Git tools and attachment previews using existing Monaco and xterm.js integrations. Restore layouts without duplicating terminal processes.
 - [ ] Add quick file search, mission switching and shortcuts for Inbox, Review and inspectors. Respect platform conventions and editor bindings. Bundle low-priority notifications and preserve urgent decisions.
+  - [x] Add an accessible Ctrl/Cmd+K command palette for core views and workspace search. It ignores typing targets, supports keyboard navigation, Escape, and focus return.
 - [ ] Audit text contrast, focus order, screen reader labels, reduced motion, zoom and narrow layouts against WCAG 2.2 AA. Virtualize long timelines. Test large diffs, many missions, no Git, missing providers and disconnected runtime.
 
 **Exit demo** Complete a mission and inspect its changes by keyboard alone. Switch projects, return and confirm drafts, selections and panels are restored.

@@ -91,6 +91,8 @@ public sealed class RuntimeIpcClient(string endpoint) : IRuntimeClient, IAsyncDi
         => CallAsync<MissionIntegrationCandidateDto>(IpcJson.MissionsIntegrationCreate, new { missionId }, ct);
     public Task<MissionVerificationCheckDto> RecordMissionVerificationCheckAsync(RecordMissionVerificationCheckRequest request, CancellationToken ct = default)
         => CallAsync<MissionVerificationCheckDto>(IpcJson.MissionsVerificationRecord, request, ct);
+    public Task<MissionVerificationCheckDto> RunMissionVerificationCheckAsync(RunMissionVerificationCheckRequest request, CancellationToken ct = default)
+        => CallAsync<MissionVerificationCheckDto>(IpcJson.MissionsVerificationRun, request, ct);
     public Task<MissionTaskDto> AddMissionTaskAsync(AddMissionTaskRequest request, CancellationToken ct = default)
         => CallAsync<MissionTaskDto>(IpcJson.MissionsTasksAdd, request, ct);
     public Task<MissionAttemptDto> StartMissionTaskAsync(StartMissionTaskRequest request, CancellationToken ct = default)

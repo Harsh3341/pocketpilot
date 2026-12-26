@@ -155,3 +155,9 @@ public sealed record RecordMissionVerificationCheckRequest(
     DateTimeOffset? StartedAt = null,
     DateTimeOffset? CompletedAt = null,
     string? Output = null);
+
+/// <summary>Runs one prepared check locally against the ready integration candidate.</summary>
+public sealed record RunMissionVerificationCheckRequest(
+    string MissionId,
+    string Command,
+    int TimeoutSeconds = 120);

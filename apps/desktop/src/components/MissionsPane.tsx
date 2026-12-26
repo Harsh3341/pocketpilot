@@ -151,6 +151,7 @@ export function MissionsPane() {
   const [busy, setBusy] = useState(false);
   const [missionActionId, setMissionActionId] = useState<string | null>(null);
   const [verificationSavingId, setVerificationSavingId] = useState<string | null>(null);
+  const [runningVerification, setRunningVerification] = useState<{ missionId: string; command: string } | null>(null);
   const [integrationSavingId, setIntegrationSavingId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -160,7 +161,7 @@ export function MissionsPane() {
   const [providerOverrideByTask, setProviderOverrideByTask] = useState<Record<string, string>>({});
   const [selectedTaskByMission, setSelectedTaskByMission] = useState<Record<string, string>>({});
   const [verificationDraftByMission, setVerificationDraftByMission] = useState<Record<string, { command: string; status: VerificationCheck['status']; exitCode: string; output: string }>>({});
-  const [taskDraft, setTaskDraft] = useState({ missionId: '', name: '', role: 'implementer', dependsOn: '' });
+  const [taskDraft, setTaskDraft] = useState({ missionId: '', name: '', role: 'implementer', dependsOn: '', requiredChecks: '' });
   const activeSession = sessions.find((session) => session.id === activeSessionId);
   const missionGroups = useMemo(() => {
     const groups = new Map<string, { path: string; label: string; missions: Mission[] }>();
@@ -559,8 +560,9 @@ export function MissionsPane() {
                     name: taskDraft.name.trim(),
                     role: taskDraft.role,
                     dependsOn: taskDraft.dependsOn ? [taskDraft.dependsOn] : [],
+                    requiredChecks: taskDraft.requiredChecks.split(/\r?\n/).map((check) => check.trim()).filter(Boolean),
                   });
-                  setTaskDraft({ missionId: '', name: '', role: 'implementer', dependsOn: '' });
+                  setTaskDraft({ missionId: '', name: '', role: 'implementer', dependsOn: '', requiredChecks: '' });
                   await refresh();
                 } catch (err) { setError(err instanceof Error ? err.message : String(err)); }
               }}>
@@ -579,6 +581,10 @@ export function MissionsPane() {
                   className="rounded border border-[var(--border-subtle)] bg-[var(--surface-base)] px-2 py-1.5 text-xs">
                   <option value="">No dependency</option>{mission.tasks.map((task) => <option key={task.id} value={task.id}>{task.name}</option>)}
                 </select>}
+                <label className="sr-only" htmlFor={`task-checks-${mission.id}`}>Prepared verification checks, one command per line</label>
+                <textarea id={`task-checks-${mission.id}`} rows={2} value={taskDraft.missionId === mission.id ? taskDraft.requiredChecks : ''}
+                  onChange={(event) => setTaskDraft((current) => ({ ...current, missionId: mission.id, requiredChecks: event.target.value }))}
+                  placeholder="Optional prepared checks, one command per line" className="min-w-48 flex-1 resize-y rounded border border-[var(--border-subtle)] bg-[var(--surface-base)] px-2 py-1.5 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" />
                 <button type="submit" disabled={!taskDraft.name.trim() || busy} className="rounded bg-[var(--surface-overlay)] px-3 py-1.5 text-xs font-medium disabled:opacity-50">Add task</button>
               </form>
             </details>
@@ -658,6 +664,29 @@ export function MissionsPane() {
                   </li>;
                 })}
               </ul>}
+              {Array.from(new Set(mission.tasks.flatMap((task) => task.requiredChecks ?? []))).length > 0 && <section aria-label={`Prepared local checks for ${mission.goal}`} className="mt-3 rounded-md border border-[var(--border-subtle)] bg-[var(--surface-raised)] p-2">
+                <p className="text-[10px] font-semibold text-[var(--content-primary)]">Prepared local checks</p>
+                <p className="mt-1 text-[10px] text-[var(--content-secondary)]">A button runs the exact task check in the isolated integration candidate without a shell. Native executables are supported. Windows batch files and shell executables are rejected. Each run times out after 120 seconds by default. Output is capped and redacted before it is saved.</p>
+                <ul className="mt-2 space-y-1">{Array.from(new Set(mission.tasks.flatMap((task) => task.requiredChecks ?? []))).map((command) => <li key={command} className="flex flex-wrap items-center gap-2">
+                  <code className="min-w-0 flex-1 break-all text-[10px] text-[var(--content-secondary)]">{command}</code>
+                  <button type="button" aria-label={`Run prepared check ${command}`} disabled={!mission.currentCandidate || mission.currentCandidate.executionTarget !== 'IntegrationCandidate' || runningVerification !== null || verificationSavingId !== null}
+                    onClick={async () => {
+                      if (!window.pocketpilot || !mission.currentCandidate || mission.currentCandidate.executionTarget !== 'IntegrationCandidate') return;
+                      if (!window.confirm(`Run this prepared check locally in the integration candidate?\n\n${command}\n\nWorking directory\n${mission.currentCandidate.workingDirectory}`)) return;
+                      setRunningVerification({ missionId: mission.id, command });
+                      setError(null);
+                      try {
+                        await window.pocketpilot.call('missions.verification.run', { missionId: mission.id, command, timeoutSeconds: 120 });
+                        await refresh();
+                      } catch (err) { setError(err instanceof Error ? err.message : String(err)); }
+                      finally { setRunningVerification(null); }
+                    }}
+                    className="shrink-0 rounded border border-[var(--border-subtle)] bg-[var(--surface-overlay)] px-2.5 py-1.5 text-[10px] font-semibold disabled:opacity-50">
+                    {runningVerification?.missionId === mission.id && runningVerification.command === command ? 'Running…' : 'Run locally'}
+                  </button>
+                </li>)}</ul>
+                {mission.currentCandidate?.executionTarget !== 'IntegrationCandidate' && <p role="status" className="mt-1 text-[10px] text-amber-200">Build a ready isolated integration candidate before running prepared checks.</p>}
+              </section>}
               <form className="mt-3 grid gap-2 rounded-md border border-[var(--border-subtle)] p-2" onSubmit={async (event) => {
                 event.preventDefault();
                 const draft = verificationDraftByMission[mission.id] ?? { command: '', status: 'Unrun' as const, exitCode: '', output: '' };

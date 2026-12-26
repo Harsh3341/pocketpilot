@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
@@ -20,6 +21,7 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
 {
     private const int MaximumMissionVerificationOutputLength = 8192;
     private const int MaximumMissionVerificationCommandLength = 2048;
+    private readonly ConcurrentDictionary<string, SemaphoreSlim> _missionIntegrationCandidateGates = new(StringComparer.Ordinal);
     /// <summary>
     /// Version string returned in runtime status responses.
     /// </summary>
@@ -534,6 +536,22 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
     public async Task<MissionIntegrationCandidateDto> CreateMissionIntegrationCandidateAsync(string missionId, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
+        if (string.IsNullOrWhiteSpace(missionId)) throw new ArgumentException("Mission ID is required.", nameof(missionId));
+        SemaphoreSlim gate = _missionIntegrationCandidateGates.GetOrAdd(missionId, static _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            MissionDto current = _store.GetMission(missionId) ?? throw new InvalidOperationException("Mission was not found.");
+            if (current.IntegrationCandidate is { Status: "Ready" } ready &&
+                await BuildCurrentMissionCandidateAsync(current, ct).ConfigureAwait(false) is not null)
+                return ready;
+            return await CreateMissionIntegrationCandidateCoreAsync(missionId, ct).ConfigureAwait(false);
+        }
+        finally { gate.Release(); }
+    }
+
+    private async Task<MissionIntegrationCandidateDto> CreateMissionIntegrationCandidateCoreAsync(string missionId, CancellationToken ct)
+    {
         MissionDto mission = _store.GetMission(missionId) ?? throw new InvalidOperationException("Mission was not found.");
         if (mission.Tasks.Count == 0 || mission.Tasks.Any(task => !task.Status.Equals("Completed", StringComparison.OrdinalIgnoreCase)))
             throw new InvalidOperationException("An integration candidate can be built after every mission task has completed successfully. Failed or cancelled task results remain available for recovery.");
@@ -612,6 +630,55 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
             request.CompletedAt,
             sanitizedOutput));
         _store.AppendMissionEvent(mission.Id, "VerificationRecorded", check.Status, $"Verification check recorded for candidate {candidate.CandidateId[..Math.Min(12, candidate.CandidateId.Length)]}.");
+        return check;
+    }
+
+    public async Task<MissionVerificationCheckDto> RunMissionVerificationCheckAsync(RunMissionVerificationCheckRequest request, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ct.ThrowIfCancellationRequested();
+        MissionDto mission = _store.GetMission(request.MissionId) ?? throw new InvalidOperationException("Mission was not found.");
+        string command = request.Command?.Trim() ?? string.Empty;
+        if (command.Length == 0) throw new ArgumentException("A prepared check command is required.", nameof(request));
+        if (request.TimeoutSeconds is < 1 or > MissionCheckCommandRunner.MaximumTimeoutSeconds)
+            throw new ArgumentOutOfRangeException(nameof(request), $"Check timeout must be between 1 and {MissionCheckCommandRunner.MaximumTimeoutSeconds} seconds.");
+        if (!mission.Tasks.Any(task => task.RequiredChecks.Any(prepared => prepared.Equals(command, StringComparison.Ordinal))))
+            throw new InvalidOperationException("The command does not exactly match a check prepared on this mission.");
+        if (mission.IntegrationCandidate?.Status.Equals("Ready", StringComparison.OrdinalIgnoreCase) != true)
+            throw new InvalidOperationException("Build a ready isolated integration candidate before running checks.");
+
+        MissionCandidateDto candidate = await BuildCurrentMissionCandidateAsync(mission, ct)
+            ?? throw new InvalidOperationException("The ready integration candidate could not be identified.");
+        if (!candidate.ExecutionTarget.Equals("IntegrationCandidate", StringComparison.Ordinal))
+            throw new InvalidOperationException("Prepared checks can run only against the isolated integration candidate.");
+
+        MissionCheckCommandRunner.Result result;
+        try
+        {
+            result = await MissionCheckCommandRunner.RunAsync(candidate.WorkingDirectory, command,
+                TimeSpan.FromSeconds(request.TimeoutSeconds), ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+        {
+            DateTimeOffset now = DateTimeOffset.UtcNow;
+            string error = SanitizeMissionVerificationOutput($"Could not start check: {ex.Message}") ?? "Could not start check.";
+            result = new MissionCheckCommandRunner.Result(null, error, false, now, now);
+        }
+
+        string status = result.TimedOut || result.ExitCode != 0 ? "Failed" : "Passed";
+        MissionVerificationCheckDto check = _store.AddMissionVerificationCheck(new AddMissionVerificationCheckRequest(
+            mission.Id,
+            candidate.CandidateId,
+            SanitizeMissionVerificationText(command, MaximumMissionVerificationCommandLength, "command"),
+            candidate.WorkingDirectory,
+            status,
+            result.ExitCode,
+            result.StartedAt,
+            result.CompletedAt,
+            SanitizeMissionVerificationOutput(result.Output)));
+        _store.AppendMissionEvent(mission.Id, "VerificationRecorded", check.Status,
+            $"Prepared check finished with status {check.Status} for candidate {candidate.CandidateId[..Math.Min(12, candidate.CandidateId.Length)]}.");
         return check;
     }
 
