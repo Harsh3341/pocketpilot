@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ArrowRight, FileDiff, GitBranch, MessageSquare, RefreshCw, Send, Trash2 } from 'lucide-react';
 import { useRuntimeStore } from '../store/useRuntimeStore';
+import { MissionCandidateReview } from './MissionCandidateReview';
 import type { PullRequestFeedbackDto } from '../types';
 
 export function ReviewPane() {
@@ -49,7 +50,10 @@ export function ReviewPane() {
   }, [session?.cwd]);
 
   if (!session) {
-    return <div className="flex h-full items-center justify-center text-xs text-zinc-500">Open a session to review workspace changes.</div>;
+    return <div className="h-full overflow-y-auto p-4 md:p-5">
+      <MissionCandidateReview />
+      <div className="mt-4 flex items-center justify-center rounded-lg border border-dashed border-zinc-800 px-4 py-8 text-xs text-zinc-500">Open a session to review workspace changes.</div>
+    </div>;
   }
 
   const sendComments = async () => {
@@ -91,6 +95,9 @@ export function ReviewPane() {
 
   return (
     <div className="h-full overflow-y-auto">
+      <div className="mx-auto w-full max-w-6xl px-5 pt-5">
+        <MissionCandidateReview />
+      </div>
       <div className="sticky top-0 z-10 flex items-center justify-between border-b border-zinc-800 bg-zinc-950/95 px-5 py-4 backdrop-blur">
         <div>
           <div className="flex items-center gap-2">
