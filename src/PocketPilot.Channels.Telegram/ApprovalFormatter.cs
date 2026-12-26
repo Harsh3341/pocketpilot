@@ -10,8 +10,9 @@ public static class ApprovalFormatter
 {
     private const int MaxSummary = 2600;
     /// <summary>
-    /// Performs the BuildHtml operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Builds the approval heading with source, project, optional session, and tool information.
+    /// Dynamic text is HTML-escaped before being placed in Telegram markup.
+    /// The tool-input preview is bounded to fit the message body.
     /// </summary>
     public static string BuildHtml(
         string source, string cwd, string toolName, JsonElement input, string? sessionLabel)
@@ -34,14 +35,16 @@ public static class ApprovalFormatter
         return string.Join('\n', lines);
     }
     /// <summary>
-    /// Performs the WithDecision operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Appends decision status to the original approval card.
+    /// The caller supplies already-formatted status markup.
+    /// The base card is preserved byte-for-byte before the separator.
     /// </summary>
     public static string WithDecision(string baseHtml, string statusHtml)
         => $"{baseHtml}\n\n{statusHtml}";
     /// <summary>
-    /// Performs the Summary operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Extracts a compact preview from command, file, change, and question inputs.
+    /// Unrecognized input falls back to formatted JSON when possible.
+    /// Preview text is capped at the Telegram-safe summary length.
     /// </summary>
     public static string Summary(string toolName, JsonElement input)
     {

@@ -10,14 +10,14 @@ public static class CodexSkill
     private const string Marker = "<!-- pocketpilot:handoff -->";
     private const string SkillName = "to-telegram";
     /// <summary>
-    /// Performs the PathFor operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Returns the destination path for PocketPilot's Codex handoff skill.
     /// </summary>
     public static string PathFor()
         => Path.Combine(CodexHome(), "skills", SkillName, "SKILL.md");
     /// <summary>
-    /// Provides the documented public member of this PocketPilot type.
-    /// Callers use it as part of the application API.
+    /// Writes PocketPilot's Telegram handoff skill into the active Codex home.
+    /// Existing user-owned files are left untouched unless they carry PocketPilot's marker.
+    /// Returns the installed path, or null when installation is skipped or fails.
     /// </summary>
     public static string? EnsureInstalled(AppConfig config)
     {
@@ -58,8 +58,7 @@ public static class CodexSkill
         }
     }
     /// <summary>
-    /// Performs the CodexHome operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Resolves the Codex home from <c>CODEX_HOME</c> or the user's profile directory.
     /// </summary>
     public static string CodexHome()
     {

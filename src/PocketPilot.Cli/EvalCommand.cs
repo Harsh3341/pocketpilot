@@ -13,8 +13,9 @@ internal static class EvalCommand
         WriteIndented = false,
     };
     /// <summary>
-    /// Performs the RunAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Runs an evaluation case set or compares persisted evaluation results.
+    /// Run mode records case outcomes as JSONL, while compare mode reports score changes between selections.
+    /// Invalid options, unavailable runtime connections, and failed cases are surfaced through the exit code.
     /// </summary>
     public static async Task<int> RunAsync(string[] args)
     {

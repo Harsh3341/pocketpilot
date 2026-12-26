@@ -8,9 +8,11 @@ namespace PocketPilot.Core;
 public static class SelfCommand
 {
     /// <summary>
-    /// Performs the Build operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Builds a command prefix for invoking the currently running PocketPilot executable again.
+    /// Executable and assembly paths are quoted to keep spaces within each path argument.
+    /// When hosted by <c>dotnet</c>, the entry assembly is included so the command can be rerun.
     /// </summary>
+    /// <param name="arguments">Arguments appended to the executable prefix.</param>
     public static string Build(params string[] arguments)
     {
         string exe = Environment.ProcessPath ?? "PocketPilot";

@@ -9,9 +9,12 @@ namespace PocketPilot.Core;
 public static class QuestionParser
 {
     /// <summary>
-    /// Performs the Parse operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Reads supported question and option fields from a provider tool-input object.
+    /// Handles the question shapes used by Claude and Codex and normalizes them to shared DTOs.
+    /// Missing or malformed question arrays produce an empty result, and secret metadata is preserved.
     /// </summary>
+    /// <param name="toolInput">The JSON tool input containing an optional <c>questions</c> array.</param>
+    /// <returns>Questions normalized for the shared runtime contract.</returns>
     public static List<QuestionItemDto> Parse(JsonElement toolInput)
     {
         List<QuestionItemDto> questions = new();

@@ -23,28 +23,23 @@ public sealed class WorkspaceWatcher(
     private sealed class WatchedRoot : IDisposable
     {
         /// <summary>
-        /// Gets, sets, or exposes the init member value.
-        /// Callers use this member to access the containing type state.
+        /// Normalized root path used for Git status refreshes and event filtering.
         /// </summary>
         public required string Cwd { get; init; }
         /// <summary>
-        /// Gets, sets, or exposes the init member value.
-        /// Callers use this member to access the containing type state.
+        /// Recursive filesystem watcher associated with this root.
         /// </summary>
         public required FileSystemWatcher Watcher { get; init; }
         /// <summary>
-        /// Gets, sets, or exposes the TimerLock member value.
-        /// Callers use this member to access the containing type state.
+        /// Serializes replacement and disposal of the pending debounce token.
         /// </summary>
         public readonly object TimerLock = new();
         /// <summary>
-        /// Gets, sets, or exposes the PendingDebounce member value.
-        /// Callers use this member to access the containing type state.
+        /// Cancellation token source for the newest pending file-change refresh.
         /// </summary>
         public CancellationTokenSource? PendingDebounce;
         /// <summary>
-        /// Performs the Dispose operation.
-        /// It exposes this behavior to callers of the containing type.
+        /// Stops filesystem notifications and cancels a queued refresh.
         /// </summary>
         public void Dispose()
         {
@@ -63,8 +58,8 @@ public sealed class WorkspaceWatcher(
         OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
     private volatile bool _disposed;
     /// <summary>
-    /// Performs the Watch operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Begins watching an existing workspace once, ignoring generated and dependency trees.
+    /// File and selected Git ref changes are debounced before publishing refreshed status.
     /// </summary>
     public void Watch(string cwd)
     {
@@ -166,8 +161,8 @@ public sealed class WorkspaceWatcher(
         return false;
     }
     /// <summary>
-    /// Performs the Dispose operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Stops all filesystem watchers and cancels pending debounce tasks.
+    /// Repeated disposal is safe.
     /// </summary>
     public void Dispose()
     {

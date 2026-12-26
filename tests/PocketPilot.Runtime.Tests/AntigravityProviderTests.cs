@@ -9,15 +9,16 @@ using Xunit;
 
 namespace PocketPilot.Runtime.Tests;
 /// <summary>
-/// Represents the AntigravityProviderTests type in PocketPilot.
-/// It groups related behavior and data used by the application.
+/// Checks Antigravity provider configuration and runtime registration.
+/// The tests cover executable path resolution and session creation through runtime composition.
+/// This guards provider setup behavior users configure before a turn begins.
 /// </summary>
 public sealed class AntigravityProviderTests : IDisposable
 {
     private readonly string _tempDir;
     /// <summary>
-    /// Provides the documented public member of this PocketPilot type.
-    /// Callers use it as part of the application API.
+    /// Creates an isolated temporary directory for Antigravity provider tests.
+    /// Test teardown removes the directory used for configuration and runtime state.
     /// </summary>
     public AntigravityProviderTests()
     {
@@ -25,16 +26,14 @@ public sealed class AntigravityProviderTests : IDisposable
         Directory.CreateDirectory(_tempDir);
     }
     /// <summary>
-    /// Performs the Dispose operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Releases the temporary files and resources owned by this test fixture.
     /// </summary>
     public void Dispose()
     {
         try { Directory.Delete(_tempDir, recursive: true); } catch { }
     }
     /// <summary>
-    /// Performs the ResolveCliPath_RespectsExplicitAbsolutePath operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Exercises ResolveCliPath RespectsExplicitAbsolutePath through the test fixture's observable contract.
     /// </summary>
     [Fact]
     public void ResolveCliPath_RespectsExplicitAbsolutePath()
@@ -44,8 +43,7 @@ public sealed class AntigravityProviderTests : IDisposable
         Assert.Equal(Path.GetFullPath(fakeBin), resolved);
     }
     /// <summary>
-    /// Performs the ResolveCliPath_RespectsCustomCommandName operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Exercises ResolveCliPath RespectsCustomCommandName through the test fixture's observable contract.
     /// </summary>
     [Fact]
     public void ResolveCliPath_RespectsCustomCommandName()
@@ -54,8 +52,7 @@ public sealed class AntigravityProviderTests : IDisposable
         Assert.Equal("my-agy-wrapper", resolved);
     }
     /// <summary>
-    /// Performs the Runtime_RegistersAntigravityProvider_AndCreatesSession operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Verifies Runtime RegistersAntigravityProvider AndCreatesSession.
     /// </summary>
     [Fact]
     public async Task Runtime_RegistersAntigravityProvider_AndCreatesSession()

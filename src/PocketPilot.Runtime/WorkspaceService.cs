@@ -10,23 +10,20 @@ namespace PocketPilot.Runtime;
 public sealed class WorkspaceService(AppConfig config, SqliteSessionStore store) : IWorkspaceService
 {
     /// <summary>
-    /// Gets, sets, or exposes the AllowedRoots member value.
-    /// Callers use this member to access the containing type state.
+    /// Returns the configured roots that bound workspace access.
     /// </summary>
     public IReadOnlyList<string> AllowedRoots => config.AllowedRoots;
     /// <summary>
-    /// Performs the ResolveProjectPath operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Resolves a project path according to the configured workspace policy.
     /// </summary>
     public string ResolveProjectPath(string input) => config.ResolveProjectPath(input);
     /// <summary>
-    /// Performs the IsPathAllowed operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Reports whether a path is inside one of the configured allowed roots.
     /// </summary>
     public bool IsPathAllowed(string path) => config.IsPathAllowed(path);
     /// <summary>
-    /// Performs the DiscoverProjectDirectories operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Finds immediate project directories beneath allowed roots.
+    /// Falls back to existing roots when none of them contain child directories.
     /// </summary>
     public IReadOnlyList<string> DiscoverProjectDirectories(int max = 20)
     {
@@ -53,8 +50,8 @@ public sealed class WorkspaceService(AppConfig config, SqliteSessionStore store)
         return list;
     }
     /// <summary>
-    /// Performs the EnsureWorkspaceAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Registers a workspace after resolving it under the allowed-root policy.
+    /// When roots were not explicitly configured, the first path establishes an allowed root.
     /// </summary>
     public Task<WorkspaceDto> EnsureWorkspaceAsync(string path, CancellationToken ct = default)
     {
@@ -65,8 +62,7 @@ public sealed class WorkspaceService(AppConfig config, SqliteSessionStore store)
         return Task.FromResult(store.EnsureWorkspace(resolved));
     }
     /// <summary>
-    /// Gets, sets, or exposes the ct member value.
-    /// Callers use this member to access the containing type state.
+    /// Returns persisted workspace records in store-defined order.
     /// </summary>
     public Task<IReadOnlyList<WorkspaceDto>> ListWorkspacesAsync(CancellationToken ct = default)
         => Task.FromResult(store.ListWorkspaces());

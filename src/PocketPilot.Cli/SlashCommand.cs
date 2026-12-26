@@ -10,8 +10,7 @@ public static class SlashCommand
     private const string Marker = "<!-- pocketpilot:handoff -->";
     private const string FileName = "to-telegram.md";
     /// <summary>
-    /// Performs the PathFor operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Returns the user-level Claude Code command path used for the Telegram handoff.
     /// </summary>
     public static string PathFor()
     {
@@ -21,8 +20,9 @@ public static class SlashCommand
         return Path.Combine(configDir, "commands", FileName);
     }
     /// <summary>
-    /// Provides the documented public member of this PocketPilot type.
-    /// Callers use it as part of the application API.
+    /// Installs the Claude Code command that hands the current session to Telegram.
+    /// Existing user-owned command files are preserved unless they contain PocketPilot's marker.
+    /// Returns the installed path, or null when installation is skipped or fails.
     /// </summary>
     public static string? EnsureInstalled(AppConfig config)
     {

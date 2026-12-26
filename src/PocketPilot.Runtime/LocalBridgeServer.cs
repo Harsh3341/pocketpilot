@@ -11,6 +11,7 @@ namespace PocketPilot.Runtime;
 
 /// <summary>
 /// Request body sent by the Claude permission hook shim.
+/// Fields mirror the hook payload names and preserve tool input as JSON.
 /// </summary>
 public sealed class ApprovalPayload
 {
@@ -23,13 +24,15 @@ public sealed class ApprovalPayload
 }
 
 /// <summary>
-/// Loopback HTTP bridge (127.0.0.1) for Claude permission hooks and PC handoffs.
+/// Loopback HTTP bridge for Claude permission hooks and PC handoffs.
+/// The host comes from runtime configuration and should remain a loopback address.
+/// Routes coordinate approval decisions through the runtime's shared manager.
 /// </summary>
 public static class LocalBridgeServer
 {
     /// <summary>
-    /// Performs the StartAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Builds and starts the local bridge routes under the supplied cancellation token.
+    /// Returns the running application so the caller can own its shutdown lifetime.
     /// </summary>
     public static async Task<WebApplication> StartAsync(
         PocketPilotRuntime runtime,

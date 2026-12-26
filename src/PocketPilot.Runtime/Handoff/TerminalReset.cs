@@ -8,14 +8,16 @@ namespace PocketPilot.Runtime.Handoff;
 
 /// <summary>
 /// Closes a PC agent process and restores the terminal modes its TUI enabled.
+/// Uses a detached Windows helper or Unix process signaling as appropriate.
+/// Failures are logged because terminal recovery is best-effort cleanup.
 /// </summary>
 public static class TerminalReset
 {
     private const string Sequence =
         "\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1015l\x1b[?1004l\x1b[?2004l\x1b[?25h";
     /// <summary>
-    /// Performs the CloseProcess operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Closes the requested process using platform-specific shutdown behavior.
+    /// Errors are logged and suppressed to keep handoff cleanup non-fatal.
     /// </summary>
     public static void CloseProcess(int pid)
     {
@@ -30,8 +32,8 @@ public static class TerminalReset
         }
     }
     /// <summary>
-    /// Performs the RunHelper operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Runs the detached Windows console helper that restores terminal modes after exit.
+    /// Returns zero on successful recovery and one when the target console cannot be attached.
     /// </summary>
     public static int RunHelper(string[] args)
     {

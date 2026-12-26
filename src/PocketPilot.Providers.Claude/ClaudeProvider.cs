@@ -24,19 +24,16 @@ public sealed class ClaudeProvider(AppConfig config, string settingsPath) : IAge
         new("haiku", "Haiku", Efforts),
     ];
     /// <summary>
-    /// Gets, sets, or exposes the Name member value.
-    /// Callers use this member to access the containing type state.
+    /// Stable provider identifier used in session records.
     /// </summary>
     public string Name => "claude";
     /// <summary>
-    /// Gets, sets, or exposes the ct member value.
-    /// Callers use this member to access the containing type state.
+    /// Returns supported Claude model choices without starting the CLI.
     /// </summary>
     public Task<IReadOnlyList<ProviderModelDto>> ListModelsAsync(CancellationToken ct = default)
         => Task.FromResult(Models);
     /// <summary>
-    /// Performs the GetUsageLimitsAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Returns the latest rate-limit observation, or an explanatory unavailable state.
     /// </summary>
     public Task<ProviderLimitsDto?> GetUsageLimitsAsync(CancellationToken ct = default)
     {
@@ -45,8 +42,7 @@ public sealed class ClaudeProvider(AppConfig config, string settingsPath) : IAge
                 "Claude quota data appears after Claude Code reports a rate-limit event during a turn."));
     }
     /// <summary>
-    /// Performs the RunTurnAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Runs Claude Code in stream-json mode and publishes translated turn events.
     /// </summary>
     public async Task RunTurnAsync(ProviderTurnContext context, ITurnEventSink sink, CancellationToken ct)
     {
@@ -302,8 +298,7 @@ public sealed class ClaudeProvider(AppConfig config, string settingsPath) : IAge
     private static string? StringValue(JsonElement obj, string property)
         => obj.TryGetProperty(property, out JsonElement value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
     /// <summary>
-    /// Performs the InterruptAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Terminates the Claude process associated with the given session.
     /// </summary>
     public Task InterruptAsync(SessionDto session, string? providerTurnId, CancellationToken ct = default)
     {
@@ -312,20 +307,17 @@ public sealed class ClaudeProvider(AppConfig config, string settingsPath) : IAge
         return Task.CompletedTask;
     }
     /// <summary>
-    /// Gets, sets, or exposes the ct member value.
-    /// Callers use this member to access the containing type state.
+    /// Lists saved Claude transcripts after enforcing the configured workspace roots.
     /// </summary>
     public Task<IReadOnlyList<SavedSessionInfoDto>> ListSavedSessionsAsync(int limit = 10, CancellationToken ct = default)
         => Task.FromResult(ClaudeHistory.List(config, limit));
     /// <summary>
-    /// Performs the FindSavedSessionAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Looks up a saved Claude transcript by its engine session ID.
     /// </summary>
     public Task<SavedSessionInfoDto?> FindSavedSessionAsync(string engineSessionId, CancellationToken ct = default)
         => Task.FromResult(ClaudeHistory.Find(engineSessionId, config));
     /// <summary>
-    /// Performs the DisposeAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Terminates child processes still owned by this provider.
     /// </summary>
     public ValueTask DisposeAsync()
     {

@@ -8,26 +8,24 @@ using Xunit;
 
 namespace PocketPilot.Runtime.Tests;
 /// <summary>
-/// Represents the ExtensionManagementTests type in PocketPilot.
-/// It groups related behavior and data used by the application.
+/// Covers plugin, skill, and workflow lifecycle behavior.
+/// The suite checks disabled-by-default installation, preservation of user edits, native skill locations, validation, versioning, and workflow failure handling.
+/// These contracts let users manage extensions as data without implicitly executing imported code.
 /// </summary>
 public sealed class ExtensionManagementTests : IDisposable
 {
     private sealed class PromptRecordingProvider(bool fail) : IAgentProvider
     {
         /// <summary>
-        /// Gets, sets, or exposes the Name member value.
-        /// Callers use this member to access the containing type state.
+        /// Returns the provider identifier used by the runtime when routing this fixture.
         /// </summary>
         public string Name => "test";
         /// <summary>
-        /// Gets, sets, or exposes the get member value.
-        /// Callers use this member to access the containing type state.
+        /// Provides the Prompts fixture behavior required by the surrounding tests.
         /// </summary>
         public List<string> Prompts { get; } = [];
         /// <summary>
-        /// Performs the RunTurnAsync operation.
-        /// It exposes this behavior to callers of the containing type.
+        /// Verifies RunTurnAsync.
         /// </summary>
         public Task RunTurnAsync(ProviderTurnContext context, ITurnEventSink sink, CancellationToken ct)
         {
@@ -37,23 +35,19 @@ public sealed class ExtensionManagementTests : IDisposable
             return Task.CompletedTask;
         }
         /// <summary>
-        /// Performs the InterruptAsync operation.
-        /// It exposes this behavior to callers of the containing type.
+        /// Exercises InterruptAsync through the test fixture's observable contract.
         /// </summary>
         public Task InterruptAsync(SessionDto session, string? providerTurnId, CancellationToken ct = default) => Task.CompletedTask;
         /// <summary>
-        /// Gets, sets, or exposes the ct member value.
-        /// Callers use this member to access the containing type state.
+        /// Provides the ListSavedSessionsAsync fixture value used by the surrounding integration test.
         /// </summary>
         public Task<IReadOnlyList<SavedSessionInfoDto>> ListSavedSessionsAsync(int limit = 10, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<SavedSessionInfoDto>>([]);
         /// <summary>
-        /// Performs the FindSavedSessionAsync operation.
-        /// It exposes this behavior to callers of the containing type.
+        /// Provides the FindSavedSessionAsync fixture value used by the surrounding integration test.
         /// </summary>
         public Task<SavedSessionInfoDto?> FindSavedSessionAsync(string engineSessionId, CancellationToken ct = default) => Task.FromResult<SavedSessionInfoDto?>(null);
         /// <summary>
-        /// Performs the DisposeAsync operation.
-        /// It exposes this behavior to callers of the containing type.
+        /// Provides the DisposeAsync fixture value used by the surrounding integration test.
         /// </summary>
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
@@ -62,8 +56,8 @@ public sealed class ExtensionManagementTests : IDisposable
     private readonly AppConfig _config;
     private readonly SqliteSessionStore _store;
     /// <summary>
-    /// Provides the documented public member of this PocketPilot type.
-    /// Callers use it as part of the application API.
+    /// Creates a sandbox root and SQLite store for extension lifecycle tests.
+    /// All plugin, skill, and workflow files remain inside this per-instance tree.
     /// </summary>
     public ExtensionManagementTests()
     {
@@ -72,8 +66,7 @@ public sealed class ExtensionManagementTests : IDisposable
         _store = new SqliteSessionStore(_config.DataDir);
     }
     /// <summary>
-    /// Performs the InstallPlugin_ValidatesAndStoresDisabledPackage operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Verifies InstallPlugin ValidatesAndStoresDisabledPackage.
     /// </summary>
     [Fact]
     public async Task InstallPlugin_ValidatesAndStoresDisabledPackage()
@@ -113,8 +106,7 @@ public sealed class ExtensionManagementTests : IDisposable
         Assert.Single(service.ListPlugins());
     }
     /// <summary>
-    /// Performs the WorkflowDefinitions_AreValidatedVersionedAndPersisted operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Verifies WorkflowDefinitions AreValidatedVersionedAndPersisted.
     /// </summary>
     [Fact]
     public void WorkflowDefinitions_AreValidatedVersionedAndPersisted()
@@ -136,8 +128,7 @@ public sealed class ExtensionManagementTests : IDisposable
         Assert.Throws<InvalidOperationException>(() => service.SaveWorkflow(request with { Steps = [] }));
     }
     /// <summary>
-    /// Performs the SaveWorkspaceSkill_WritesClaudeAndCodexNativeLocations operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Verifies SaveWorkspaceSkill WritesClaudeAndCodexNativeLocations.
     /// </summary>
     [Fact]
     public void SaveWorkspaceSkill_WritesClaudeAndCodexNativeLocations()
@@ -158,8 +149,7 @@ public sealed class ExtensionManagementTests : IDisposable
         Assert.All(saved, skill => Assert.Contains("Review tests and release notes.", File.ReadAllText(skill.Path)));
     }
     /// <summary>
-    /// Performs the InstallClaudePlugin_ImportsItsSkillsWithoutExecutingPluginCode operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Verifies InstallClaudePlugin ImportsItsSkillsWithoutExecutingPluginCode.
     /// </summary>
     [Fact]
     public async Task InstallClaudePlugin_ImportsItsSkillsWithoutExecutingPluginCode()
@@ -218,12 +208,11 @@ public sealed class ExtensionManagementTests : IDisposable
         Assert.Equal("Completed", run.Status);
         Assert.Equal(2, provider.Prompts.Count);
         Assert.Contains("Output for 1", provider.Prompts[1]);
+        /// <summary>
+        /// Releases the temporary files and resources owned by this test fixture.
+        /// </summary>
         Assert.Equal("Output for 2", run.StepResults![1]);
     }
-    /// <summary>
-    /// Performs the Dispose operation.
-    /// It exposes this behavior to callers of the containing type.
-    /// </summary>
     public void Dispose()
     {
         _store.Dispose();

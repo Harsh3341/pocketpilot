@@ -19,23 +19,19 @@ public sealed class ApprovalManager(
     private sealed class PendingApproval
     {
         /// <summary>
-        /// Gets, sets, or exposes the init member value.
-        /// Callers use this member to access the containing type state.
+        /// Immutable approval details published to clients and persisted by the store.
         /// </summary>
         public required PendingDecisionDto Decision { get; init; }
         /// <summary>
-        /// Gets, sets, or exposes the init member value.
-        /// Callers use this member to access the containing type state.
+        /// Completes the provider's wait when a client resolves or the request expires.
         /// </summary>
         public required TaskCompletionSource<ApprovalDecision> Tcs { get; init; }
         /// <summary>
-        /// Gets, sets, or exposes the get member value.
-        /// Callers use this member to access the containing type state.
+        /// Cancels the timeout task after resolution.
         /// </summary>
         public CancellationTokenSource TimerCts { get; } = new();
         /// <summary>
-        /// Gets, sets, or exposes the set member value.
-        /// Callers use this member to access the containing type state.
+        /// Guards the single-resolution transition under the manager lock.
         /// </summary>
         public bool Resolved { get; set; }
     }
@@ -43,28 +39,23 @@ public sealed class ApprovalManager(
     private sealed class PendingQuestion
     {
         /// <summary>
-        /// Gets, sets, or exposes the init member value.
-        /// Callers use this member to access the containing type state.
+        /// Immutable question decision details published to clients and persisted by the store.
         /// </summary>
         public required PendingDecisionDto Decision { get; init; }
         /// <summary>
-        /// Gets, sets, or exposes the init member value.
-        /// Callers use this member to access the containing type state.
+        /// Question items presented to every connected client.
         /// </summary>
         public required IReadOnlyList<QuestionItemDto> Questions { get; init; }
         /// <summary>
-        /// Gets, sets, or exposes the init member value.
-        /// Callers use this member to access the containing type state.
+        /// Completes the provider's wait with answers, skip, cancellation, or timeout.
         /// </summary>
         public required TaskCompletionSource<IReadOnlyList<QuestionAnswerDto>?> Tcs { get; init; }
         /// <summary>
-        /// Gets, sets, or exposes the get member value.
-        /// Callers use this member to access the containing type state.
+        /// Cancels the timeout task after resolution.
         /// </summary>
         public CancellationTokenSource TimerCts { get; } = new();
         /// <summary>
-        /// Gets, sets, or exposes the set member value.
-        /// Callers use this member to access the containing type state.
+        /// Guards the single-resolution transition under the manager lock.
         /// </summary>
         public bool Resolved { get; set; }
     }
@@ -81,8 +72,9 @@ public sealed class ApprovalManager(
     private readonly Dictionary<string, PendingQuestion> _questions = new();
     private readonly HashSet<string> _resolvedIds = new();
     /// <summary>
-    /// Performs the RequestApprovalAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Requests approval, applying configured session and project auto-allow policies first.
+    /// Interactive requests persist and publish before waiting for one client to resolve them.
+    /// Cancellation and timeout both fail closed to denial.
     /// </summary>
     public async Task<ApprovalDecision> RequestApprovalAsync(
         ApprovalRequestContext request,
@@ -149,8 +141,9 @@ public sealed class ApprovalManager(
         return await pending.Tcs.Task;
     }
     /// <summary>
-    /// Provides the documented public member of this PocketPilot type.
-    /// Callers use it as part of the application API.
+    /// Publishes a structured question request and waits for a client response.
+    /// An empty question list returns null without creating a pending decision.
+    /// Cancellation and timeout resolve the request without answers.
     /// </summary>
     public async Task<IReadOnlyList<QuestionAnswerDto>?> AskQuestionsAsync(
         ApprovalRequestContext request,
@@ -193,8 +186,8 @@ public sealed class ApprovalManager(
         return await pending.Tcs.Task;
     }
     /// <summary>
-    /// Performs the ListPending operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Returns unresolved approvals and questions in creation order.
+    /// The result is a snapshot taken while holding the manager lock.
     /// </summary>
     public IReadOnlyList<PendingDecisionDto> ListPending()
     {
@@ -207,8 +200,9 @@ public sealed class ApprovalManager(
         }
     }
     /// <summary>
-    /// Provides the documented public member of this PocketPilot type.
-    /// Callers use it as part of the application API.
+    /// Attempts to resolve an active approval and reports whether this call won the race.
+    /// The first resolver completes the pending task and publishes the resolution event.
+    /// <paramref name="alwaysAllowInProject"/> stores a tool rule only for an allowed decision.
     /// </summary>
     public DecisionResolutionResult ResolveApproval(
         string decisionId,
@@ -253,14 +247,14 @@ public sealed class ApprovalManager(
             : new DecisionResolutionResult(DecisionResolutionStatus.AlreadyResolved, "Approval was already handled.");
     }
     /// <summary>
-    /// Performs the ListApprovalRules operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Lists persisted approval rules, optionally restricted to one workspace.
+    /// Patterned rules remain visible even though this manager only auto-matches exact tool rules.
     /// </summary>
     public IReadOnlyList<ApprovalRuleDto> ListApprovalRules(string? workspacePath = null)
         => store.ListApprovalRules(workspacePath);
     /// <summary>
-    /// Performs the DeleteApprovalRule operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Deletes one persisted project approval rule by identifier.
+    /// Returns false when the rule does not exist.
     /// </summary>
     public bool DeleteApprovalRule(string ruleId)
         => store.DeleteApprovalRule(ruleId);
@@ -297,8 +291,9 @@ public sealed class ApprovalManager(
         return lower.Contains("edit") || lower.Contains("write_file") || lower.Contains("patch");
     }
     /// <summary>
-    /// Provides the documented public member of this PocketPilot type.
-    /// Callers use it as part of the application API.
+    /// Attempts to resolve an active structured question and reports whether this call won.
+    /// An empty or null answer list records the question as skipped.
+    /// The first resolver publishes the resolution event to every client.
     /// </summary>
     public DecisionResolutionResult ResolveQuestion(
         string decisionId,
@@ -336,8 +331,8 @@ public sealed class ApprovalManager(
             : new DecisionResolutionResult(DecisionResolutionStatus.AlreadyResolved, "Question was already handled.");
     }
     /// <summary>
-    /// Performs the CancelForSession operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Denies pending approvals and cancels questions belonging to a stopped session.
+    /// Resolution is idempotent when another client has already handled an item.
     /// </summary>
     public void CancelForSession(string sessionId, string reason)
     {
@@ -359,8 +354,8 @@ public sealed class ApprovalManager(
             CompleteQuestion(q, null, "runtime", reason, "cancelled");
     }
     /// <summary>
-    /// Performs the CancelAll operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Fails all currently pending approvals and questions during runtime shutdown.
+    /// Concurrent resolutions that already won remain unchanged.
     /// </summary>
     public void CancelAll(string reason)
     {

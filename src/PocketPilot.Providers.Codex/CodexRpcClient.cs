@@ -18,23 +18,19 @@ public sealed class CodexRpcClient(AppConfig config) : IAsyncDisposable
     private int _nextId;
     private Task? _readLoop;
     /// <summary>
-    /// Gets, sets, or exposes the set member value.
-    /// Callers use this member to access the containing type state.
+    /// Handles JSON-RPC requests initiated by the Codex server.
     /// </summary>
     public Func<string, JsonElement, Task<JsonElement?>>? ServerRequestHandler { get; set; }
     /// <summary>
-    /// Gets, sets, or exposes the set member value.
-    /// Callers use this member to access the containing type state.
+    /// Receives server notifications from the app-server read loop.
     /// </summary>
     public Action<string, JsonElement>? NotificationHandler { get; set; }
     /// <summary>
-    /// Gets, sets, or exposes the Exited member value.
-    /// Callers use this member to access the containing type state.
+    /// Raised when the child app-server process exits.
     /// </summary>
     public event Action? Exited;
     /// <summary>
-    /// Performs the StartAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Starts the app-server subprocess and completes its initialize handshake.
     /// </summary>
     public async Task StartAsync(CancellationToken ct)
     {
@@ -103,8 +99,7 @@ public sealed class CodexRpcClient(AppConfig config) : IAsyncDisposable
         Log.Debug($"codex initialized: {init}");
     }
     /// <summary>
-    /// Performs the RequestAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Sends a JSON-RPC request and waits until its response, cancellation, or timeout.
     /// </summary>
     public async Task<JsonElement> RequestAsync(
         string method, object? @params, TimeSpan timeout, CancellationToken ct = default)
@@ -132,8 +127,7 @@ public sealed class CodexRpcClient(AppConfig config) : IAsyncDisposable
         return await tcs.Task;
     }
     /// <summary>
-    /// Performs the SendNotification operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Sends a JSON-RPC notification that does not expect a response.
     /// </summary>
     public void SendNotification(string method, object? @params)
         => SendRaw(new Dictionary<string, object?> { ["method"] = method, ["params"] = @params });
@@ -258,8 +252,7 @@ public sealed class CodexRpcClient(AppConfig config) : IAsyncDisposable
         }
     }
     /// <summary>
-    /// Performs the DisposeAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Closes stdin and terminates the app-server process owned by this client.
     /// </summary>
     public async ValueTask DisposeAsync()
     {

@@ -9,14 +9,16 @@ namespace PocketPilot.Runtime.Handoff;
 public static class TerminalLauncher
 {
     /// <summary>
-    /// Provides the documented public member of this PocketPilot type.
-    /// Callers use it as part of the application API.
+    /// Opens the configured terminal emulator with Claude Code resuming the supplied session.
+    /// The working directory is preserved so relative project paths resolve as before handoff.
+    /// Returns null when launch succeeds, or an error message when launch cannot be started.
     /// </summary>
     public static string? Launch(string cwd, string claudeBin, string sessionId)
         => Launch(cwd, claudeBin, new[] { "--resume", sessionId });
     /// <summary>
-    /// Provides the documented public member of this PocketPilot type.
-    /// Callers use it as part of the application API.
+    /// Opens the configured terminal emulator with Codex resuming the supplied thread.
+    /// The working directory is preserved so relative project paths resolve as before handoff.
+    /// Returns null when launch succeeds, or an error message when launch cannot be started.
     /// </summary>
     public static string? LaunchCodex(string cwd, string codexBin, string threadId)
         => Launch(cwd, codexBin, new[] { "resume", threadId });

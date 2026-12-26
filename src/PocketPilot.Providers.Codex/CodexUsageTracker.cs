@@ -22,19 +22,19 @@ public sealed class CodexUsageTracker
     private long? _contextWindow;
     private string? _model;
     /// <summary>
-    /// Gets, sets, or exposes the set member value.
-    /// Callers use this member to access the containing type state.
+    /// Most recent cumulative usage snapshot produced by <see cref="Observe"/>.
     /// </summary>
     public TurnUsageDto? Latest { get; private set; }
     /// <summary>
-    /// Gets, sets, or exposes the resumedThread member value.
-    /// Callers use this member to access the containing type state.
+    /// Creates a tracker and marks whether the first total notification belongs to earlier turns.
     /// </summary>
+    /// <param name="resumedThread">When true, the first cumulative total is excluded and the per-turn delta is used.</param>
     public CodexUsageTracker(bool resumedThread = false) => _resumedThread = resumedThread;
     /// <summary>
-    /// Provides the documented public member of this PocketPilot type.
-    /// Callers use it as part of the application API.
+    /// Accumulates usage from Codex notifications in either camel-case or snake-case form.
     /// </summary>
+    /// <remarks>Cumulative totals are converted to non-negative deltas; resumed threads use last-turn values until a delta is available.</remarks>
+    /// <returns>A normalized cumulative snapshot when numeric usage is present, otherwise <see langword="null"/>.</returns>
     public TurnUsageDto? Observe(JsonElement notificationParams, string? model)
     {
         if (notificationParams.ValueKind != JsonValueKind.Object) return null;

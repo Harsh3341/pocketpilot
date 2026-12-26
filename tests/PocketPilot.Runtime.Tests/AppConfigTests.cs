@@ -5,14 +5,14 @@ using Xunit;
 
 namespace PocketPilot.Runtime.Tests;
 /// <summary>
-/// Represents the AppConfigTests type in PocketPilot.
-/// It groups related behavior and data used by the application.
+/// Covers configuration loading and workspace trust decisions.
+/// The cases distinguish optional channel credentials, initial workspace trust, explicit allowed-root restrictions, and incomplete channel settings.
+/// These checks keep startup convenient while preserving the configured workspace boundary.
 /// </summary>
 public sealed class AppConfigTests
 {
     /// <summary>
-    /// Performs the Load_Succeeds_WithoutTelegramCredentials operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Exercises Load Succeeds WithoutTelegramCredentials through the test fixture's observable contract.
     /// </summary>
     [Fact]
     public void Load_Succeeds_WithoutTelegramCredentials()
@@ -40,8 +40,7 @@ public sealed class AppConfigTests
         }
     }
     /// <summary>
-    /// Performs the EnsureWorkspace_AutoTrustsDirectory_WhenAllowedRootsNotExplicit operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Exercises EnsureWorkspace AutoTrustsDirectory WhenAllowedRootsNotExplicit through the test fixture's observable contract.
     /// </summary>
     [Fact]
     public async Task EnsureWorkspace_AutoTrustsDirectory_WhenAllowedRootsNotExplicit()
@@ -79,8 +78,7 @@ public sealed class AppConfigTests
         }
     }
     /// <summary>
-    /// Performs the EnsureWorkspace_RejectsOutsidePath_WhenAllowedRootsExplicit operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Exercises EnsureWorkspace RejectsOutsidePath WhenAllowedRootsExplicit through the test fixture's observable contract.
     /// </summary>
     [Fact]
     public async Task EnsureWorkspace_RejectsOutsidePath_WhenAllowedRootsExplicit()
@@ -114,8 +112,7 @@ public sealed class AppConfigTests
         }
     }
     /// <summary>
-    /// Performs the Load_Throws_OnPartialTelegramConfiguration operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Exercises Load Throws OnPartialTelegramConfiguration through the test fixture's observable contract.
     /// </summary>
     [Fact]
     public void Load_Throws_OnPartialTelegramConfiguration()

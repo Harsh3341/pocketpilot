@@ -5,16 +5,17 @@ using Xunit;
 
 namespace PocketPilot.Runtime.Tests;
 /// <summary>
-/// Represents the SqliteAndMigrationTests type in PocketPilot.
-/// It groups related behavior and data used by the application.
+/// Covers SQLite migration, recovery, and usage aggregation behavior.
+/// The suite checks idempotent legacy import, interrupted-state recovery, nullable usage, schema upgrades, and session/workspace totals.
+/// These contracts preserve history and accounting across runtime restarts.
 /// </summary>
 public sealed class SqliteAndMigrationTests : IDisposable
 {
     private readonly string _tempDir = Path.Combine(Path.GetTempPath(), "pp-test-" + Guid.NewGuid().ToString("N"));
     private readonly string _projectDir;
     /// <summary>
-    /// Provides the documented public member of this PocketPilot type.
-    /// Callers use it as part of the application API.
+    /// Creates isolated data and project directories for migration and persistence tests.
+    /// The fixture prevents SQLite state from carrying over between test instances.
     /// </summary>
     public SqliteAndMigrationTests()
     {
@@ -23,8 +24,7 @@ public sealed class SqliteAndMigrationTests : IDisposable
         Directory.CreateDirectory(_projectDir);
     }
     /// <summary>
-    /// Performs the LegacyJsonMigrator_ImportsSessionsIdempotentlyAndCreatesBackup operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Verifies LegacyJsonMigrator ImportsSessionsIdempotentlyAndCreatesBackup.
     /// </summary>
     [Fact]
     public void LegacyJsonMigrator_ImportsSessionsIdempotentlyAndCreatesBackup()
@@ -87,8 +87,7 @@ public sealed class SqliteAndMigrationTests : IDisposable
         Assert.Equal(2, bound.Count);
     }
     /// <summary>
-    /// Performs the RecoverInterruptedState_MarksRunningTurnsInterruptedAndPendingDecisionsCancelled operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Verifies RecoverInterruptedState MarksRunningTurnsInterruptedAndPendingDecisionsCancelled.
     /// </summary>
     [Fact]
     public void RecoverInterruptedState_MarksRunningTurnsInterruptedAndPendingDecisionsCancelled()
@@ -128,8 +127,7 @@ public sealed class SqliteAndMigrationTests : IDisposable
         Assert.Equal("cancelled", store.GetDecisionStatus("dec001"));
     }
     /// <summary>
-    /// Performs the CompleteTurn_PersistsUsageAndListTurnsReturnsIt operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Verifies CompleteTurn PersistsUsageAndListTurnsReturnsIt.
     /// </summary>
     [Fact]
     public void CompleteTurn_PersistsUsageAndListTurnsReturnsIt()
@@ -172,8 +170,7 @@ public sealed class SqliteAndMigrationTests : IDisposable
         Assert.Null(store.GetTurnResult("missing-turn"));
     }
     /// <summary>
-    /// Performs the TurnWithoutUsage_ReadsUsageAsNull operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Verifies TurnWithoutUsage ReadsUsageAsNull.
     /// </summary>
     [Fact]
     public void TurnWithoutUsage_ReadsUsageAsNull()
@@ -187,8 +184,7 @@ public sealed class SqliteAndMigrationTests : IDisposable
         Assert.Null(Assert.Single(store.ListTurns(session.Id)).Usage);
     }
     /// <summary>
-    /// Performs the LegacyTurnsTable_GetsUsageColumnsOnStartup operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Verifies LegacyTurnsTable GetsUsageColumnsOnStartup.
     /// </summary>
     [Fact]
     public void LegacyTurnsTable_GetsUsageColumnsOnStartup()
@@ -220,8 +216,7 @@ public sealed class SqliteAndMigrationTests : IDisposable
         Assert.Null(stored.Usage.CostUsd);
     }
     /// <summary>
-    /// Performs the GetSessionUsage_SumsAllOutcomesAndUsesLatestTurnContext operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Verifies GetSessionUsage SumsAllOutcomesAndUsesLatestTurnContext.
     /// </summary>
     [Fact]
     public void GetSessionUsage_SumsAllOutcomesAndUsesLatestTurnContext()
@@ -250,8 +245,7 @@ public sealed class SqliteAndMigrationTests : IDisposable
         Assert.Null(store.GetSessionUsage("missing-session"));
     }
     /// <summary>
-    /// Performs the GetWorkspaceUsage_AggregatesAllTimeAndClampsDailyWindow operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Verifies GetWorkspaceUsage AggregatesAllTimeAndClampsDailyWindow.
     /// </summary>
     [Fact]
     public void GetWorkspaceUsage_AggregatesAllTimeAndClampsDailyWindow()
@@ -280,13 +274,12 @@ public sealed class SqliteAndMigrationTests : IDisposable
         Assert.Contains(usage.Models, m => m.Model == "claude-opus-5-5" && m.Provider == "claude");
         Assert.Contains(usage.Models, m => m.Model == "unknown" && m.Provider == "codex");
         Assert.Equal(300, usage.Daily[^1].Totals.InputTokens);
+        /// <summary>
+        /// Releases the temporary files and resources owned by this test fixture.
+        /// </summary>
         Assert.Equal(0, usage.Daily[0].Totals.TurnCount);
         Assert.Null(store.GetWorkspaceUsage("missing-workspace", 14));
     }
-    /// <summary>
-    /// Performs the Dispose operation.
-    /// It exposes this behavior to callers of the containing type.
-    /// </summary>
     public void Dispose()
     {
         try { Directory.Delete(_tempDir, recursive: true); } catch { }

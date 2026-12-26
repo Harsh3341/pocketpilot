@@ -17,13 +17,11 @@ public sealed class RuntimeIpcServer(PocketPilotRuntime runtime, string endpoint
     private Socket? _unixListener;
     private Task? _acceptLoop;
     /// <summary>
-    /// Gets, sets, or exposes the endpoint member value.
-    /// Callers use this member to access the containing type state.
+    /// Endpoint name or socket path used by local IPC clients.
     /// </summary>
     public string Endpoint { get; } = endpoint;
     /// <summary>
-    /// Performs the StartAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Starts the platform-local listener and begins accepting IPC clients.
     /// </summary>
     public Task StartAsync(CancellationToken ct = default)
     {
@@ -666,8 +664,7 @@ public sealed class RuntimeIpcServer(PocketPilotRuntime runtime, string endpoint
     private static object ErrorResponse(JsonElement id, int code, string message)
         => new { jsonrpc = "2.0", id, error = new { code, message } };
     /// <summary>
-    /// Performs the DisposeAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Stops the listener, cancels active client handling, and removes the Unix socket path when applicable.
     /// </summary>
     public async ValueTask DisposeAsync()
     {

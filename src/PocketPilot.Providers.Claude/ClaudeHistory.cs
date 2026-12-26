@@ -11,9 +11,11 @@ namespace PocketPilot.Providers.Claude;
 public static class ClaudeHistory
 {
     /// <summary>
-    /// Performs the List operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Lists recent readable Claude transcripts whose working directories are allowed.
     /// </summary>
+    /// <remarks>Only transcript headers are scanned for a short preview, and duplicate session IDs are omitted.</remarks>
+    /// <param name="config">Configuration used to enforce allowed workspace roots.</param>
+    /// <param name="limit">Maximum number of sessions to return.</param>
     public static IReadOnlyList<SavedSessionInfoDto> List(AppConfig config, int limit = 10)
     {
         string root = ProjectsRoot();
@@ -45,8 +47,7 @@ public static class ClaudeHistory
         return result;
     }
     /// <summary>
-    /// Provides the documented public member of this PocketPilot type.
-    /// Callers use it as part of the application API.
+    /// Finds a Claude transcript by session ID, subject to ID and workspace validation.
     /// </summary>
     public static SavedSessionInfoDto? Find(string id, AppConfig config)
     {
@@ -70,8 +71,7 @@ public static class ClaudeHistory
         return null;
     }
     /// <summary>
-    /// Performs the IsValidId operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Checks whether an ID is safe to use as a transcript filename.
     /// </summary>
     public static bool IsValidId(string id)
         => id.Length is >= 8 and <= 80 &&

@@ -16,14 +16,13 @@ public sealed class ClaudeUsageAccumulator
     private long? _contextUsed;
     private long? _contextWindow;
     /// <summary>
-    /// Gets, sets, or exposes the set member value.
-    /// Callers use this member to access the containing type state.
+    /// Latest normalized usage snapshot assembled from assistant and result events.
     /// </summary>
     public TurnUsageDto? Latest { get; private set; }
     /// <summary>
-    /// Provides the documented public member of this PocketPilot type.
-    /// Callers use it as part of the application API.
+    /// Accumulates usage from one assistant stream event and publishes a cumulative snapshot.
     /// </summary>
+    /// <returns>The latest normalized usage when numeric token data is present, otherwise <see langword="null"/>.</returns>
     public TurnUsageDto? ObserveAssistant(JsonElement root)
     {
         if (root.ValueKind != JsonValueKind.Object) return null;
@@ -56,9 +55,9 @@ public sealed class ClaudeUsageAccumulator
         return Latest;
     }
     /// <summary>
-    /// Provides the documented public member of this PocketPilot type.
-    /// Callers use it as part of the application API.
+    /// Reads final result usage, preferring per-model totals when the CLI provides them.
     /// </summary>
+    /// <returns>The latest normalized usage when the result contains numeric usage data, otherwise <see langword="null"/>.</returns>
     public TurnUsageDto? ObserveResult(JsonElement root)
     {
         if (root.ValueKind != JsonValueKind.Object) return null;

@@ -7,35 +7,32 @@ using PocketPilot.Core;
 namespace PocketPilot.Channels.Telegram;
 
 /// <summary>
-/// Error returned by the Telegram Bot API.
+/// Represents a failed Telegram API request and its optional numeric error code.
+/// Transport and parse failures use the same exception type with no code.
 /// </summary>
 public sealed class TelegramException(string message, int? code = null) : Exception(message)
 {
     /// <summary>
-    /// Gets, sets, or exposes the code member value.
-    /// Callers use this member to access the containing type state.
+    /// Telegram's numeric API error code, when the response included one.
     /// </summary>
     public int? Code { get; } = code;
 }
 /// <summary>
-/// Carries TelegramUser data between PocketPilot components.
-/// Its members form a serialized or in-process contract for callers.
+/// A Telegram user identity as returned by the Bot API.
 /// </summary>
 public sealed record TelegramUser(
     [property: JsonPropertyName("id")] long Id,
     [property: JsonPropertyName("username")] string? Username);
 
 /// <summary>
-/// Carries TelegramChat data between PocketPilot components.
-/// Its members form a serialized or in-process contract for callers.
+/// Identifies the chat associated with a Telegram update.
 /// </summary>
 public sealed record TelegramChat(
     [property: JsonPropertyName("id")] long Id,
     [property: JsonPropertyName("type")] string? Type);
 
 /// <summary>
-/// Carries TelegramPhotoSize data between PocketPilot components.
-/// Its members form a serialized or in-process contract for callers.
+/// Metadata for one Telegram photo resolution.
 /// </summary>
 public sealed record TelegramPhotoSize(
     [property: JsonPropertyName("file_id")] string FileId,
@@ -44,8 +41,7 @@ public sealed record TelegramPhotoSize(
     [property: JsonPropertyName("height")] int Height);
 
 /// <summary>
-/// Carries TelegramDocument data between PocketPilot components.
-/// Its members form a serialized or in-process contract for callers.
+/// Metadata for a Telegram document attachment.
 /// </summary>
 public sealed record TelegramDocument(
     [property: JsonPropertyName("file_id")] string FileId,
@@ -54,8 +50,7 @@ public sealed record TelegramDocument(
     [property: JsonPropertyName("file_size")] long? FileSize);
 
 /// <summary>
-/// Carries TelegramMessage data between PocketPilot components.
-/// Its members form a serialized or in-process contract for callers.
+/// Message fields consumed by the Telegram adapter, including supported image attachments.
 /// </summary>
 public sealed record TelegramMessage(
     [property: JsonPropertyName("message_id")] long MessageId,
@@ -67,13 +62,11 @@ public sealed record TelegramMessage(
     [property: JsonPropertyName("document")] TelegramDocument? Document = null);
 
 /// <summary>
-/// Carries TelegramFile data between PocketPilot components.
-/// Its members form a serialized or in-process contract for callers.
+/// Download path and size returned by Telegram's getFile endpoint.
 /// </summary>
 public sealed record TelegramFile(string FilePath, long FileSize);
 /// <summary>
-/// Represents the TelegramCallbackQuery type in PocketPilot.
-/// It groups related behavior and data used by the application.
+/// Callback data and originating message from an inline-keyboard interaction.
 /// </summary>
 public sealed class TelegramCallbackQuery
 {
@@ -83,8 +76,7 @@ public sealed class TelegramCallbackQuery
     [JsonPropertyName("data")] public string? Data { get; set; }
 }
 /// <summary>
-/// Represents the TelegramUpdate type in PocketPilot.
-/// It groups related behavior and data used by the application.
+/// One Telegram long-poll update, containing either a message or callback query.
 /// </summary>
 public sealed class TelegramUpdate
 {
@@ -93,14 +85,15 @@ public sealed class TelegramUpdate
     [JsonPropertyName("callback_query")] public TelegramCallbackQuery? CallbackQuery { get; set; }
 }
 /// <summary>
-/// Carries TelegramSentMessage data between PocketPilot components.
-/// Its members form a serialized or in-process contract for callers.
+/// Identifier of a message created by the Bot API.
 /// </summary>
 public sealed record TelegramSentMessage(
     [property: JsonPropertyName("message_id")] long MessageId);
 
 /// <summary>
-/// Minimal Telegram Bot API client with per-chat throttling.
+/// Calls Telegram Bot API methods and downloads files for the Telegram adapter.
+/// Outbound chat messages are serialized per chat to maintain a minimum request interval.
+/// Long-poll and file requests use explicit timeouts and cancellation tokens.
 /// </summary>
 public sealed class TelegramClient
 {
@@ -113,19 +106,18 @@ public sealed class TelegramClient
     private sealed class RateGate
     {
         /// <summary>
-        /// Gets, sets, or exposes the get member value.
-        /// Callers use this member to access the containing type state.
+        /// Serializes sends and edits for a single chat.
         /// </summary>
         public SemaphoreSlim Lock { get; } = new(1, 1);
         /// <summary>
-        /// Gets, sets, or exposes the MinValue member value.
-        /// Callers use this member to access the containing type state.
+        /// Timestamp of the most recent message operation for that chat.
         /// </summary>
         public DateTimeOffset Last { get; set; } = DateTimeOffset.MinValue;
     }
     /// <summary>
-    /// Gets, sets, or exposes the http member value.
-    /// Callers use this member to access the containing type state.
+    /// Creates a Bot API client for the configured endpoint.
+    /// An injected HTTP client remains caller-owned, while a created client is held by this instance.
+    /// The token is used only to authenticate requests to that endpoint.
     /// </summary>
     public TelegramClient(string token, string apiBase = "https://api.telegram.org", HttpClient? http = null)
     {
@@ -134,8 +126,9 @@ public sealed class TelegramClient
         _http = http ?? new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
     }
     /// <summary>
-    /// Performs the GetMeAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Validates the bot token and returns the bot identity.
+    /// Retries non-authentication API failures up to two times with backoff.
+    /// Cancellation and HTTP 401 responses are not retried.
     /// </summary>
     public async Task<TelegramUser> GetMeAsync(CancellationToken ct = default)
     {
@@ -153,8 +146,9 @@ public sealed class TelegramClient
         }
     }
     /// <summary>
-    /// Performs the DeleteWebhookAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Disables webhook delivery without discarding pending updates.
+    /// Retries non-authentication API failures up to two times with backoff.
+    /// The call prepares the bot for long polling.
     /// </summary>
     public async Task DeleteWebhookAsync(CancellationToken ct = default)
     {
@@ -173,8 +167,9 @@ public sealed class TelegramClient
         }
     }
     /// <summary>
-    /// Provides the documented public member of this PocketPilot type.
-    /// Callers use it as part of the application API.
+    /// Long-polls for message and callback updates at or after the supplied offset.
+    /// Only those two update types are requested from Telegram.
+    /// A non-array result is treated as an empty update batch.
     /// </summary>
     public async Task<IReadOnlyList<TelegramUpdate>> GetUpdatesAsync(
         long offset, int timeoutSec, CancellationToken ct = default)
@@ -191,8 +186,9 @@ public sealed class TelegramClient
         return result.Deserialize<List<TelegramUpdate>>(JsonOpts) ?? [];
     }
     /// <summary>
-    /// Performs the SendMessageAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Sends a message after enforcing the per-chat request interval.
+    /// Optional parse mode and reply markup are included only when provided.
+    /// Returns Telegram's message identifier for subsequent edits.
     /// </summary>
     public async Task<TelegramSentMessage> SendMessageAsync(
         string chatId,
@@ -213,8 +209,9 @@ public sealed class TelegramClient
         return await CallAsync<TelegramSentMessage>("sendMessage", payload, ct, TimeSpan.FromSeconds(20));
     }
     /// <summary>
-    /// Performs the EditMessageTextAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Edits a chat message after enforcing the per-chat request interval.
+    /// An unchanged-message API response is treated as a successful no-op.
+    /// Optional parse mode and reply markup are included only when provided.
     /// </summary>
     public async Task EditMessageTextAsync(
         string chatId,
@@ -243,8 +240,8 @@ public sealed class TelegramClient
         }
     }
     /// <summary>
-    /// Performs the AnswerCallbackQueryAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Acknowledges an inline-button callback so Telegram can dismiss its progress indicator.
+    /// The method suppresses API failures because callback acknowledgements are best-effort.
     /// </summary>
     public async Task AnswerCallbackQueryAsync(
         string callbackQueryId, string? text = null, CancellationToken ct = default)
@@ -260,8 +257,8 @@ public sealed class TelegramClient
         catch (TelegramException) { }
     }
     /// <summary>
-    /// Performs the GetFileAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Resolves a Telegram file identifier to its download path and reported size.
+    /// Throws when Telegram omits the required file path.
     /// </summary>
     public async Task<TelegramFile> GetFileAsync(string fileId, CancellationToken ct = default)
     {
@@ -273,8 +270,9 @@ public sealed class TelegramClient
         return new TelegramFile(path, size);
     }
     /// <summary>
-    /// Performs the DownloadFileAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Streams a remote file to the supplied destination with a two-minute timeout.
+    /// Checks both the advertised content length and bytes actually read against <paramref name="maxBytes"/>.
+    /// Leaves destination cleanup to the caller if an exception interrupts the transfer.
     /// </summary>
     public async Task DownloadFileAsync(string filePath, Stream destination, long maxBytes, CancellationToken ct = default)
     {

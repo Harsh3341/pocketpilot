@@ -5,15 +5,15 @@ using Xunit;
 
 namespace PocketPilot.Runtime.Tests;
 /// <summary>
-/// Represents the ClaudeUsageTests type in PocketPilot.
-/// It groups related behavior and data used by the application.
+/// Validates usage extraction from Claude result and assistant messages.
+/// The cases cover flat and per-model totals, live context estimates, final-result precedence, and malformed payloads.
+/// This protects billing and context displays from provider payload variation.
 /// </summary>
 public sealed class ClaudeUsageTests
 {
     private static JsonElement Json(string s) => JsonDocument.Parse(s).RootElement.Clone();
     /// <summary>
-    /// Performs the ObserveResult_ParsesFlatUsageAndCost operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Verifies ObserveResult ParsesFlatUsageAndCost.
     /// </summary>
     [Fact]
     public void ObserveResult_ParsesFlatUsageAndCost()
@@ -34,8 +34,7 @@ public sealed class ClaudeUsageTests
         Assert.Null(usage.ContextWindowTokens);
     }
     /// <summary>
-    /// Performs the ObserveResult_SumsModelUsageAndPicksLargestInputModelForContext operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Verifies ObserveResult SumsModelUsageAndPicksLargestInputModelForContext.
     /// </summary>
     [Fact]
     public void ObserveResult_SumsModelUsageAndPicksLargestInputModelForContext()
@@ -58,8 +57,7 @@ public sealed class ClaudeUsageTests
         Assert.Equal(2, usage.Models!.Count);
     }
     /// <summary>
-    /// Performs the ObserveAssistant_ProvidesLiveContextUsedAndResultPrefersIt operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Verifies ObserveAssistant ProvidesLiveContextUsedAndResultPrefersIt.
     /// </summary>
     [Fact]
     public void ObserveAssistant_ProvidesLiveContextUsedAndResultPrefersIt()
@@ -81,8 +79,7 @@ public sealed class ClaudeUsageTests
         Assert.Equal(200000, final.ContextWindowTokens);
     }
     /// <summary>
-    /// Performs the MalformedOrMissingUsage_ReturnsNullWithoutThrowing operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Verifies MalformedOrMissingUsage ReturnsNullWithoutThrowing.
     /// </summary>
     [Fact]
     public void MalformedOrMissingUsage_ReturnsNullWithoutThrowing()

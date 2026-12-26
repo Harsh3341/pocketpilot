@@ -7,18 +7,18 @@ using Xunit;
 namespace PocketPilot.Runtime.Tests;
 
 /// <summary>
-/// Offline evals for provider-reported token accounting. These cases are designed to
-/// catch regressions in input/cache/output normalization without making live model calls.
+/// Checks token-efficiency scoring against representative Claude and Codex usage reports.
+/// The cases protect cumulative-notification handling, zero-denominator percentages, and separation of context utilization from billable prompt tokens.
+/// This keeps evaluation metrics aligned with provider accounting semantics.
 /// </summary>
 public sealed class TokenEfficiencyEvalTests
 {
     private static JsonElement Json(string value) => JsonDocument.Parse(value).RootElement.Clone();
-    /// <summary>
-    /// Performs the ClaudeUsage_MatchesTokenEfficiencyScorecard operation.
-    /// It exposes this behavior to callers of the containing type.
-    /// </summary>
     [Theory]
     [InlineData("claude-cached-turn", 1200, 300, 4000, 50, 5250, 76.190476)]
+    /// <summary>
+    /// Verifies ClaudeUsage MatchesTokenEfficiencyScorecard.
+    /// </summary>
     [InlineData("claude-uncached-turn", 5200, 700, 0, 0, 5200, 0)]
     public void ClaudeUsage_MatchesTokenEfficiencyScorecard(
         string caseName,
@@ -45,8 +45,7 @@ public sealed class TokenEfficiencyEvalTests
         Assert.Equal(promptTokens + output, TotalProcessedTokens(usage));
     }
     /// <summary>
-    /// Performs the CodexCumulativeNotifications_AreScoredAsOneTurnNotRepeatedTotals operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Verifies CodexCumulativeNotifications AreScoredAsOneTurnNotRepeatedTotals.
     /// </summary>
     [Fact]
     public void CodexCumulativeNotifications_AreScoredAsOneTurnNotRepeatedTotals()
@@ -69,8 +68,7 @@ public sealed class TokenEfficiencyEvalTests
         Assert.Equal(1750, TotalProcessedTokens(usage));
     }
     /// <summary>
-    /// Performs the ZeroPromptTokens_HasUndefinedCacheAndContextPercentages operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Verifies ZeroPromptTokens HasUndefinedCacheAndContextPercentages.
     /// </summary>
     [Fact]
     public void ZeroPromptTokens_HasUndefinedCacheAndContextPercentages()
@@ -82,8 +80,7 @@ public sealed class TokenEfficiencyEvalTests
         Assert.Null(ReportedCost(usage));
     }
     /// <summary>
-    /// Performs the ContextUtilization_UsesContextTokensAndWindowSeparatelyFromBillablePrompt operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Verifies ContextUtilization UsesContextTokensAndWindowSeparatelyFromBillablePrompt.
     /// </summary>
     [Fact]
     public void ContextUtilization_UsesContextTokensAndWindowSeparatelyFromBillablePrompt()

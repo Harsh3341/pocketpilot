@@ -18,8 +18,8 @@ public sealed class NotificationRouter
     private bool _awayEnabled;
     private DateTimeOffset? _awayEnabledAt;
     /// <summary>
-    /// Provides the documented public member of this PocketPilot type.
-    /// Callers use it as part of the application API.
+    /// Subscribes to published runtime events and resolves session labels for away summaries.
+    /// The summary buffer is bounded and is owned by this router instance.
     /// </summary>
     public NotificationRouter(
         RuntimeEventBus eventBus,
@@ -33,8 +33,8 @@ public sealed class NotificationRouter
         _eventBus.Published += ObserveEvent;
     }
     /// <summary>
-    /// Provides the documented public member of this PocketPilot type.
-    /// Callers use it as part of the application API.
+    /// Returns the current Away Mode flag, enable time, and queued summary item count.
+    /// The values are captured together under the router lock.
     /// </summary>
     public AwayModeStateDto GetState()
     {
@@ -44,8 +44,8 @@ public sealed class NotificationRouter
         }
     }
     /// <summary>
-    /// Provides the documented public member of this PocketPilot type.
-    /// Callers use it as part of the application API.
+    /// Enables or disables Away Mode and returns the updated state snapshot.
+    /// Disabling preserves queued events until the user reads or clears the summary.
     /// </summary>
     public AwayModeStateDto SetAwayMode(bool enabled)
     {
@@ -78,8 +78,8 @@ public sealed class NotificationRouter
         return state;
     }
     /// <summary>
-    /// Gets, sets, or exposes the clear member value.
-    /// Callers use this member to access the containing type state.
+    /// Returns buffered events collected while Away Mode was active.
+    /// When <paramref name="clear"/> is true, the returned items are removed atomically.
     /// </summary>
     public AwaySummaryDto GetAwaySummary(bool clear = false)
     {
@@ -106,6 +106,10 @@ public sealed class NotificationRouter
     /// Approvals and questions are always forwarded; when Away Mode is enabled, high-signal
     /// completions and failures are prioritized while noisy mid-turn streaming is suppressed
     /// unless the turn originated on the same remote channel.
+    /// </summary>
+    /// <summary>
+    /// Applies Away Mode and origin-channel policy to one outbound event.
+    /// Events are not echoed to the channel that originated them.
     /// </summary>
     public bool ShouldNotifyRemote(RuntimeEvent ev, bool isOriginChannel)
     {

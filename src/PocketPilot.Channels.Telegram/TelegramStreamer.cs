@@ -15,8 +15,9 @@ public sealed class TelegramStreamer(TelegramClient telegram, string chatId)
     private bool _finished;
     private Task? _pump;
     /// <summary>
-    /// Performs the Append operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Adds assistant text to the pending buffer for a later Telegram update.
+    /// Appends are coalesced by the background pump before network calls.
+    /// Input is ignored after finalization begins.
     /// </summary>
     public void Append(string? text)
     {
@@ -29,8 +30,9 @@ public sealed class TelegramStreamer(TelegramClient telegram, string chatId)
         StartPump();
     }
     /// <summary>
-    /// Performs the FinishAsync operation.
-    /// It exposes this behavior to callers of the containing type.
+    /// Stops accepting text and waits for the background pump to finish.
+    /// Remaining buffered text is sent before this method returns.
+    /// Telegram send failures are logged and clear the pending buffer.
     /// </summary>
     public async Task FinishAsync()
     {
