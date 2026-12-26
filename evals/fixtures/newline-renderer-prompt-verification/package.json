@@ -1,0 +1,1 @@
+{"name":"eval-newline-renderer","private":true,"scripts":{"typecheck":"node verify.js","build":"node build.js","test":"node --test renderer.test.js"}}

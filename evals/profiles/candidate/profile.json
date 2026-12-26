@@ -1,0 +1,9 @@
+{
+  "id": "candidate",
+  "model": "gpt-6-luna",
+  "effort": "medium",
+  "projectInstructions": "AGENTS.md snapshot in this directory, including Evidence, Scope, and Risk guidance",
+  "skill": "evidence-based-completion.SKILL.md, included as a skill snapshot for explicit candidate runs",
+  "tools": "Host-managed local Codex tools, unchanged and not captured by this profile",
+  "systemPrompt": "Host-managed by the Codex service and not exposed for editing or capture in this repository"
+}

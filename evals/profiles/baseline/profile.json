@@ -1,0 +1,9 @@
+{
+  "id": "baseline",
+  "model": "gpt-6-luna",
+  "effort": "medium",
+  "projectInstructions": "AGENTS.md snapshot in this directory",
+  "skill": null,
+  "tools": "Host-managed local Codex tools, unchanged and not captured by this profile",
+  "systemPrompt": "Host-managed by the Codex service and not exposed for editing or capture in this repository"
+}
