@@ -98,6 +98,13 @@ public sealed class MissionIntegrationCandidateTests : IDisposable
         Assert.Equal("remove me\n", await File.ReadAllTextAsync(Path.Combine(workspace, "remove.txt")));
         Assert.Equal(candidate.WorkingDirectory, (await runtime.GetMissionAsync(mission.Id))?.IntegrationCandidate?.WorkingDirectory);
         Assert.Equal("IntegrationCandidate", (await runtime.GetMissionCandidateAsync(mission.Id))?.ExecutionTarget);
+
+        await File.WriteAllTextAsync(Path.Combine(candidateDirectory, "review-only.txt"), "must not be omitted from review inventory");
+        MissionIntegrationCandidateDto refreshed = await runtime.CreateMissionIntegrationCandidateAsync(mission.Id);
+        Assert.Equal("Ready", refreshed.Status);
+        Assert.NotEqual(candidateDirectory, refreshed.WorkingDirectory);
+        Assert.DoesNotContain(refreshed.Files, file => file.Path == "review-only.txt");
+        Assert.Contains((await runtime.GetMissionAsync(mission.Id))!.Events, item => item.Kind == "IntegrationCandidateStale");
     }
 
     [Fact]

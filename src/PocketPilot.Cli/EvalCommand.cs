@@ -19,6 +19,8 @@ internal static class EvalCommand
     /// </summary>
     public static async Task<int> RunAsync(string[] args)
     {
+        if (args.Length > 1 && args[1].Equals("mission-live", StringComparison.OrdinalIgnoreCase))
+            return await LiveMissionEvalCommand.RunAsync(args);
         if (args.Length > 1 && args[1].Equals("compare", StringComparison.OrdinalIgnoreCase))
             return Compare(args);
         if (args.Length < 5 || !args[1].Equals("run", StringComparison.OrdinalIgnoreCase))

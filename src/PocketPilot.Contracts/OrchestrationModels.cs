@@ -7,7 +7,8 @@ public sealed record CrossAgentReviewRequest(
     string SourceSessionId,
     string ReviewerProvider,
     string? Instructions = null,
-    string? MissionId = null);
+    string? MissionId = null,
+    int ReviewPage = 1);
 
 /// <summary>
 /// Result of launching a cross-agent review turn.

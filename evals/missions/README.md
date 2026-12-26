@@ -69,3 +69,33 @@ Run the reporter's synthetic unit tests with
 indicative and require human review. Usability and responsiveness need separate
 measurements. Do not widen rollout on fixture results or incomplete comparisons.
 Live runs require an agreed budget and are not performed by these scripts.
+
+### Opt-in local runtime runs
+
+`PocketPilot eval mission-live` runs the manifest scenarios through the already
+running local runtime and a provider explicitly named by the operator. It is a
+paid-provider-capable operation and is never used by fixture tests. Example
+invocation (review provider terms and remaining quota first):
+
+```powershell
+PocketPilot eval mission-live --manifest evals/missions/manifest.json --provider codex --variant engine --run-id trial-01 --output evals/missions/runs/trial-01.jsonl --workspace-root E:\EvalRuns\trial-01 --model-settings codex-default --max-dispatch-turns 12 --max-elapsed-seconds 1800 --max-concurrency 1 --acknowledge-live-provider-costs
+```
+
+The command requires explicit provider-cost acknowledgment, a registered
+provider, a new empty workspace root under runtime-allowed roots, positive
+dispatch and elapsed-time limits, concurrency, a run ID, and a separate output
+path. It checks quota before dispatch and refuses a reported exhausted quota.
+Unknown quota remains unknown. The runtime budget limits dispatch count and
+elapsed mission time. Provider charges can exceed expectations within an
+individual active request, so set conservative limits and monitor the provider.
+Ctrl+C and the elapsed limit request cancellation of active mission tasks.
+Generated workspaces are preserved for review and recovery.
+
+Each JSONL line records the scenario base tree, runtime mission and task
+statuses, changed paths, reported usage when available, and an explicit marker
+that the harness did not run fixture check commands. Human review fields are
+left null. Independent checks and blinded diff acceptance must be recorded
+before constructing reporter input. Run each variant on the same manifest,
+revision, instructions, model settings and budgets, with at least two repeats.
+This harness does not automate the legacy or standalone variants, usability
+studies, blinded scoring, or any live run in this repository session.

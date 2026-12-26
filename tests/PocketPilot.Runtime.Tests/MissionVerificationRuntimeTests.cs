@@ -30,6 +30,27 @@ public sealed class MissionVerificationRuntimeTests : IDisposable
     }
 
     [Fact]
+    public async Task CheckChangingCandidate_DoesNotRecordPassingEvidence()
+    {
+        string workspace = CreateGitWorkspace("candidate\n");
+        AppConfig config = new() { AllowedRoots = [_directory], DataDir = Path.Combine(_directory, "stale-check-data") };
+        using SqliteSessionStore store = new(config.DataDir);
+        RuntimeEventBus bus = new();
+        await using PocketPilotRuntime runtime = new(config, store, bus, new ApprovalManager(store, bus, 30), [new CompletingProvider()]);
+        MissionDto mission = await runtime.CreateMissionAsync(new(workspace, "Check candidate", "Manual"));
+        const string command = "git commit --allow-empty -m verify";
+        MissionTaskDto task = await runtime.AddMissionTaskAsync(new(mission.Id, "Implement", "implementer", RequiredChecks: [command]));
+        await runtime.StartMissionTaskAsync(new(mission.Id, task.Id));
+        using CancellationTokenSource deadline = new(TimeSpan.FromSeconds(20));
+        while (store.GetMission(mission.Id)!.Tasks.Single().Status == "Running") await Task.Delay(20, deadline.Token);
+        await runtime.CreateMissionIntegrationCandidateAsync(mission.Id);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => runtime.RunMissionVerificationCheckAsync(new(mission.Id, command)));
+        Assert.Contains("changed during verification", error.Message);
+        Assert.Empty(store.GetMission(mission.Id)!.VerificationChecks);
+        Assert.Contains(store.GetMission(mission.Id)!.Events, item => item.Kind == "VerificationStale");
+    }
+
+    [Fact]
     public async Task CandidateApproval_RequiresPassingChecksAndRejectsChangedCandidate()
     {
         string workspace = CreateGitWorkspace("candidate\n");

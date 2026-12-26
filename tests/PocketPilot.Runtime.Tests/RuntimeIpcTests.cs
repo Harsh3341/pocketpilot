@@ -224,12 +224,12 @@ public sealed class RuntimeIpcTests : IDisposable
         SessionDto session = await client.CreateSessionAsync(new CreateSessionRequest("claude", _projectDir));
         using CancellationTokenSource cts = new(TimeSpan.FromSeconds(10));
         TaskCompletionSource<TurnCompletedEvent> done = new();
-        Task sub = Task.Run(async () =>
+        async Task ObserveUsageAsync()
         {
             await foreach (RuntimeEvent ev in client.SubscribeEventsAsync(session.Id, cts.Token))
                 if (ev is TurnCompletedEvent c) { done.TrySetResult(c); break; }
-        });
-        await Task.Delay(100);
+        }
+        Task sub = ObserveUsageAsync();
         await client.StartTurnAsync(new StartTurnRequest(session.Id, "hi"));
         TurnCompletedEvent completed = await done.Task.WaitAsync(TimeSpan.FromSeconds(5));
         await sub;
@@ -268,7 +268,7 @@ public sealed class RuntimeIpcTests : IDisposable
         TaskCompletionSource<TurnCompletedEvent> doneA = new();
         TaskCompletionSource<TurnCompletedEvent> doneB = new();
 
-        Task subA = Task.Run(async () =>
+        async Task ObserveAAsync()
         {
             await foreach (RuntimeEvent ev in client.SubscribeEventsAsync(sessionA.Id, cts.Token))
             {
@@ -278,9 +278,9 @@ public sealed class RuntimeIpcTests : IDisposable
                     break;
                 }
             }
-        });
-        await Task.Delay(100);
-        Task subB = Task.Run(async () =>
+        }
+        Task subA = ObserveAAsync();
+        async Task ObserveBAsync()
         {
             await foreach (RuntimeEvent ev in client.SubscribeEventsAsync(sessionB.Id, cts.Token))
             {
@@ -290,9 +290,8 @@ public sealed class RuntimeIpcTests : IDisposable
                     break;
                 }
             }
-        });
-
-        await Task.Delay(100);
+        }
+        Task subB = ObserveBAsync();
         await client.StartTurnAsync(new StartTurnRequest(sessionA.Id, "first"));
         await client.StartTurnAsync(new StartTurnRequest(sessionB.Id, "second"));
 

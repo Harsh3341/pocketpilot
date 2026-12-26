@@ -41,6 +41,11 @@ public sealed class GitWorkflowTests : IDisposable
         Assert.Contains("after", context);
         Assert.Contains("new content", context);
         Assert.Contains("Coverage: 2 of 2", context);
+        await File.WriteAllTextAsync(Path.Combine(_tempDir, "new.txt"), new string('x', 4000));
+        string secondPage = await new PocketPilot.Runtime.Orchestration.MissionReviewContext(_service)
+            .BuildAsync(mission, maxChars: 1024, page: 2);
+        Assert.Contains("Review page 2 of", secondPage);
+        Assert.True(secondPage.Length <= 1024);
     }
     /// <summary>
     /// Creates an isolated repository root and configures the workspace Git service.
