@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BarChart3,
   Bell,
@@ -24,6 +24,7 @@ import { AgentsPane } from './components/AgentsPane';
 import { ConnectionsPane } from './components/ConnectionsPane';
 import { MissionsPane } from './components/MissionsPane';
 import { NewTaskModal, SearchModal } from './components/Modals';
+import { CommandPalette, createNavigationActions } from './components/CommandPalette';
 
 const CodeEditorPane = lazy(() => import('./components/EditorPane').then((module) => ({ default: module.CodeEditorPane })));
 const DiffViewerPane = lazy(() => import('./components/EditorPane').then((module) => ({ default: module.DiffViewerPane })));
@@ -36,6 +37,8 @@ const ReviewPane = lazy(() => import('./components/ReviewPane').then((module) =>
 const HomePane = lazy(() => import('./components/HomePane').then((module) => ({ default: module.HomePane })));
 
 export function App() {
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const commandPaletteOpenerRef = useRef<HTMLElement | null>(null);
   const {
     connected,
     activeTab,
@@ -51,6 +54,27 @@ export function App() {
     clearError,
     handleRuntimeEvent,
   } = useRuntimeStore();
+
+  const paletteActions = useMemo(() => [
+    ...createNavigationActions(setActiveTab),
+    {
+      id: 'search-workspace',
+      label: 'Search workspace',
+      description: 'Find a file or symbol in the current project',
+      keywords: ['files', 'find', 'code'],
+      run: () => setShowSearchModal(true),
+    },
+  ], [setActiveTab, setShowSearchModal]);
+
+  const openCommandPalette = (opener: HTMLElement | null = document.activeElement instanceof HTMLElement ? document.activeElement : null) => {
+    commandPaletteOpenerRef.current = opener;
+    setCommandPaletteOpen(true);
+  };
+
+  const closeCommandPalette = (restoreFocus: boolean) => {
+    setCommandPaletteOpen(false);
+    if (restoreFocus) requestAnimationFrame(() => commandPaletteOpenerRef.current?.focus());
+  };
 
   useEffect(() => {
     const api = window.pocketpilot;
@@ -76,9 +100,11 @@ export function App() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      const target = e.target instanceof HTMLElement ? e.target : null;
+      const isTyping = Boolean(target?.closest('input, textarea, select, [contenteditable="true"], [role="textbox"], .monaco-editor, .xterm'));
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && !isTyping) {
         e.preventDefault();
-        setShowSearchModal(true);
+        openCommandPalette(target);
       } else if (e.key === 'Escape') {
         setShowSearchModal(false);
         setShowNewTaskModal(false);
@@ -109,12 +135,13 @@ export function App() {
           </div>
 
           <button
-            onClick={() => setShowSearchModal(true)}
+            onClick={(event) => openCommandPalette(event.currentTarget)}
+            aria-haspopup="dialog"
             className="flex items-center gap-2 rounded-md border border-zinc-800 bg-zinc-900/70 px-2.5 py-1 text-xs text-zinc-400 hover:border-zinc-700 hover:text-zinc-200"
           >
             <Search className="h-3.5 w-3.5" />
-            <span>Search</span>
-            <kbd className="rounded bg-zinc-800 px-1 text-[10px] text-zinc-400">Ctrl K</kbd>
+            <span>Search &amp; commands</span>
+            <kbd className="rounded bg-zinc-800 px-1 text-[10px] text-zinc-400">{window.navigator.platform.toUpperCase().includes('MAC') ? '⌘ K' : 'Ctrl K'}</kbd>
           </button>
         </div>
 
@@ -298,6 +325,7 @@ export function App() {
 
       <NewTaskModal />
       <SearchModal />
+      <CommandPalette open={commandPaletteOpen} actions={paletteActions} onClose={closeCommandPalette} />
     </div>
   );
 }
