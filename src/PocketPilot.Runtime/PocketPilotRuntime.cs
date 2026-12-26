@@ -653,6 +653,9 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
 
     private readonly ConcurrentDictionary<string, (string Id, CancellationTokenSource Stop)> _runningChecks = new();
 
+    public bool IsMissionVerificationRunning(string missionId, string operationId)
+        => _runningChecks.TryGetValue(missionId, out var run) && run.Id == operationId;
+
     public Task<bool> CancelMissionVerificationAsync(CancelMissionVerificationRequest request, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
@@ -693,7 +696,9 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
         if (mission.IntegrationCandidate?.Status.Equals("Ready", StringComparison.OrdinalIgnoreCase) != true)
             throw new InvalidOperationException("Build a ready isolated integration candidate before running checks.");
 
-        MissionCandidateDto candidate = await BuildCurrentMissionCandidateAsync(mission, ct)
+        MissionCandidateDto? currentCandidate = await BuildCurrentMissionCandidateAsync(mission, ct);
+        ct.ThrowIfCancellationRequested();
+        MissionCandidateDto candidate = currentCandidate
             ?? throw new InvalidOperationException("The ready integration candidate could not be identified.");
         if (!candidate.ExecutionTarget.Equals("IntegrationCandidate", StringComparison.Ordinal))
             throw new InvalidOperationException("Prepared checks can run only against the isolated integration candidate.");

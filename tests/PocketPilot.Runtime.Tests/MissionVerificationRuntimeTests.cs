@@ -263,7 +263,11 @@ public sealed class MissionVerificationRuntimeTests : IDisposable
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             client.RunMissionVerificationCheckAsync(new(mission.Id, command, CandidateId: "stale")));
         var run = client.RunMissionVerificationCheckAsync(new(mission.Id, command, OperationId: "current"));
-        await Task.Delay(750);
+        while (!runtime.IsMissionVerificationRunning(mission.Id, "current"))
+        {
+            if (run.IsCompleted) await run;
+            await Task.Delay(20, deadline.Token);
+        }
         Assert.False(await client.CancelMissionVerificationAsync(new(mission.Id, "other")).WaitAsync(TimeSpan.FromSeconds(4)));
         Assert.True(await client.CancelMissionVerificationAsync(new(mission.Id, "current")));
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() => run.WaitAsync(TimeSpan.FromSeconds(5)));
