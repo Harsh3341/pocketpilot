@@ -253,7 +253,7 @@ public sealed class MissionVerificationRuntimeTests : IDisposable
         await using RuntimeIpcServer server = new(runtime, endpoint);
         await server.StartAsync();
         await using RuntimeIpcClient client = new(endpoint);
-        string command = OperatingSystem.IsWindows() ? "ping.exe -n 15 127.0.0.1" : "sleep 15";
+        string command = OperatingSystem.IsWindows() ? "node.exe -e \"setTimeout(() => {}, 15000)\"" : "sleep 15";
         var mission = await client.CreateMissionAsync(new(workspace, "Cancel check"));
         var task = await client.AddMissionTaskAsync(new(mission.Id, "Prepare", "implementer", RequiredChecks: [command]));
         await client.StartMissionTaskAsync(new(mission.Id, task.Id));
