@@ -40,7 +40,7 @@ Today [AgentsPane](../../../apps/desktop/src/components/AgentsPane.tsx) launches
 
 **Implementation note** Auto dispatch starts with an explicit task. The runtime fills free slots for independent, explicitly scoped work in isolated checkouts. Manual mode waits for each start. Main-workspace runs and missions created before the concurrency migration retain one writer.
 
-**Latest verification** Release build passed with 0 warnings and 0 errors. The full test suite passed 171 tests with 3 platform skips. Desktop typecheck and production build passed with two cross-import chunking warnings. Offline comparison reporter tests passed 5/5.
+**Latest verification** Pending final combined checks for the evaluation and accessibility batch.
 
 **Current verification** After session wrapping, dispatch, Auto/Manual scheduling, cancellation and recovery reconciliation changes, `dotnet build PocketPilot.sln -c Release -m:1 /nodeReuse:false` passed with 0 warnings and 0 errors, `dotnet test PocketPilot.sln -c Release --no-build -m:1 /nodeReuse:false` passed 90 tests with 3 skipped, and desktop typecheck plus production build passed. The desktop checks cover the Missions screen with task controls and attempt timeline.
 
@@ -120,7 +120,7 @@ Today [AgentsPane](../../../apps/desktop/src/components/AgentsPane.tsx) launches
 - [x] Remove secret-bearing environment variables from check subprocesses while preserving `PATH` and ordinary build variables.
 - [x] Cancel a prepared check by operation ID while the local IPC connection remains available for status requests. Reject stale candidate IDs before launch.
 - [ ] Give the independent reviewer the actual base-to-candidate diff and acceptance criteria. Include committed and new files. Page large diffs and disclose incomplete coverage. Separate findings from automated check results.
-  - [x] Supply bounded base and candidate contents, acceptance checks and explicit coverage disclosure to a different provider. Full paging remains open.
+  - [x] Supply bounded base and candidate contents, acceptance checks and explicit coverage disclosure to a different provider. Page candidate contents and expose a review page selector.
   - [x] Review a candidate in the Review tab with task ownership, verification summary, bounded unified overview and per-file Monaco diffs in unified or side-by-side mode.
 - [ ] Provide file grouping by task, unified and side-by-side diffs, inline feedback, severity filters and a verification summary. Request targeted fixes. Changing the candidate invalidates affected evidence and prior approval.
   - [x] Persist candidate-scoped inline findings with severity filters and line navigation.
@@ -170,6 +170,7 @@ Today [AgentsPane](../../../apps/desktop/src/components/AgentsPane.tsx) launches
 - [x] Add offline manifest fixtures for a simple edit, multi-layer feature, conflicting edits, failing checks, interruption and provider exhaustion. Add a validator that checks the fixture pack without executing provider commands.
 - [x] Run all six scripted scenarios in disposable Git repositories. This simulates provider writes and check outcomes offline.
 - [ ] Collect comparable baseline results using live runtime runs.
+  - [x] Add an opt-in engine evaluation harness with explicit cost acknowledgment and bounded dispatch. Live baseline runs remain pending.
 - [ ] Compare existing PocketPilot, the new engine and standalone providers on matched revisions, instructions, model settings and budgets. Repeat runs. Score blinded diffs and independent checks. Report failures, sample size, median duration, human interventions and comparable usage per successful task.
   - [x] Add an offline comparison reporter with matched runs, failure counts and unknown usage handling.
 - [ ] Test first-time and returning users on starting work, locating blockers, resolving approvals and reviewing changes. Record completion rates and time without coaching.

@@ -177,6 +177,7 @@ export function MissionsPane({ focusMission = null }: { focusMission?: { id: str
   const [diffByMission, setDiffByMission] = useState<Record<string, string>>({});
   const [executionChoiceByMission, setExecutionChoiceByMission] = useState<Record<string, 'worktree' | 'main'>>({});
   const [providerOverrideByTask, setProviderOverrideByTask] = useState<Record<string, string>>({});
+  const [reviewPages, setReviewPages] = useState<Record<string, number>>({});
   const [selectedTaskByMission, setSelectedTaskByMission] = useState<Record<string, string>>({});
   const [verificationDraftByMission, setVerificationDraftByMission] = useState<Record<string, { command: string; status: VerificationCheck['status']; exitCode: string; output: string }>>({});
   const [taskDraftByMission, setTaskDraftByMission] = useState<Record<string, { name: string; role: string; dependsOn: string[]; writeScope: string; requiredChecks: string }>>({});
@@ -702,7 +703,12 @@ export function MissionsPane({ focusMission = null }: { focusMission?: { id: str
               <MissionHistory goal={mission.goal} events={mission.events} />}
             {pageByMission[mission.id] === 'Review' && <div>
             <ReviewPane missionId={mission.id} />
-            {mission.sourceSessionId && <div className="mt-3 flex flex-wrap gap-2">
+            {(mission.sourceSessionId ?? mission.tasks.flatMap(task => task.attempts).find(attempt => attempt.sessionId)?.sessionId) && <div className="mt-3 flex flex-wrap gap-2">
+              <label className="text-xs">Review page <input type="number" min={1} max={10000} defaultValue={1}
+                className="w-20 rounded border px-2 py-1" onChange={event => {
+                  const value = Number(event.target.value);
+                  setReviewPages(current => ({ ...current, [mission.id]: Number.isInteger(value) && value > 0 ? value : 1 }));
+                }} /></label>
               <select aria-label="Independent reviewer provider" value={providerOverrideByTask['review-' + mission.id] ?? ''}
                 onChange={(event) => setProviderOverrideByTask((current) => ({ ...current, ['review-' + mission.id]: event.target.value }))}
                 className="rounded border px-2 text-xs">
@@ -713,7 +719,8 @@ export function MissionsPane({ focusMission = null }: { focusMission?: { id: str
                 try {
                   if (!window.pocketpilot) throw new Error('PocketPilot runtime is unavailable.');
                   const result = await window.pocketpilot.call<CrossAgentReviewResultDto>('orchestration.review', {
-                    sourceSessionId: mission.sourceSessionId, missionId: mission.id, reviewerProvider: providerOverrideByTask['review-' + mission.id]
+                    sourceSessionId: mission.sourceSessionId ?? mission.tasks.flatMap(task => task.attempts).find(attempt => attempt.sessionId)?.sessionId,
+                    missionId: mission.id, reviewerProvider: providerOverrideByTask['review-' + mission.id], reviewPage: reviewPages[mission.id] ?? 1
                   });
                   await useRuntimeStore.getState().refreshAll();
                   await selectSession(result.reviewerSession.id);

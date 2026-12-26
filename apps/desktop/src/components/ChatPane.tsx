@@ -33,6 +33,20 @@ interface ComposerAttachment {
   isLargePaste?: boolean;
 }
 
+interface AttachmentPreview { id: string; name: string; content: string; }
+const PREVIEWABLE_TEXT_EXTENSIONS = new Set(['txt', 'md', 'json', 'yaml', 'yml', 'toml', 'xml', 'csv', 'log', 'ts', 'tsx', 'js', 'jsx', 'css', 'html', 'cs', 'py', 'rs', 'go', 'sh', 'ps1', 'sql']);
+
+function canPreviewAttachment(attachment: ComposerAttachment, workspacePath?: string): boolean {
+  if (attachment.content !== undefined) return true;
+  if (!attachment.filePath || !workspacePath) return false;
+  const root = workspacePath.replace(/[\\/]+$/, '').replaceAll('\\', '/');
+  const source = attachment.filePath.replaceAll('\\', '/');
+  if (!source.toLowerCase().startsWith(`${root}/`.toLowerCase())) return false;
+  const relative = source.slice(root.length + 1);
+  if (relative.split('/').some((segment) => segment === '..' || segment === '.')) return false;
+  return PREVIEWABLE_TEXT_EXTENSIONS.has(relative.split('.').pop()?.toLowerCase() ?? '');
+}
+
 const BOTTOM_THRESHOLD_PX = 48;
 
 function isNearBottom(el: HTMLElement): boolean {
@@ -74,6 +88,8 @@ export function ChatPane() {
   const [prompt, setPrompt] = useState('');
   const [slashNotice, setSlashNotice] = useState<string | null>(null);
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
+  const [attachmentPreview, setAttachmentPreview] = useState<AttachmentPreview | null>(null);
+  const [previewLoadingId, setPreviewLoadingId] = useState<string | null>(null);
   const [workspaceFiles, setWorkspaceFiles] = useState<FileEntryDto[]>([]);
   const [dragOver, setDragOver] = useState(false);
   const [villageHint, setVillageHint] = useState<VillageRouteResultDto | null>(null);
@@ -269,6 +285,30 @@ export function ChatPane() {
         },
       ]);
     }
+  };
+
+  const previewAttachment = async (attachment: ComposerAttachment) => {
+    setAttachmentPreview(null);
+    if (!canPreviewAttachment(attachment, session?.cwd)) return;
+    if (attachment.content !== undefined) {
+      setAttachmentPreview({ id: attachment.id, name: attachment.name, content: attachment.content.slice(0, 64 * 1024) });
+      return;
+    }
+    if (!attachment.filePath || !session?.cwd || !window.pocketpilot) return;
+    const root = session.cwd.replace(/[\\/]+$/, '');
+    const source = attachment.filePath.replaceAll('\\', '/');
+    const normalizedRoot = root.replaceAll('\\', '/');
+    const prefix = `${normalizedRoot}/`;
+    if (!source.toLowerCase().startsWith(prefix.toLowerCase())) return;
+    const relativePath = source.slice(prefix.length);
+    if (relativePath.split('/').some((segment) => segment === '..' || segment === '.')) return;
+    setPreviewLoadingId(attachment.id);
+    try {
+      const file = await window.pocketpilot.call<{ relativePath: string; content: string }>('files.read', { cwd: session.cwd, relativePath });
+      setAttachmentPreview({ id: attachment.id, name: attachment.name, content: file.content.slice(0, 64 * 1024) });
+    } catch (error) {
+      setAttachmentPreview({ id: attachment.id, name: attachment.name, content: `Preview unavailable\n${String(error)}` });
+    } finally { setPreviewLoadingId(null); }
   };
 
   const handleSubmit = async (e?: React.FormEvent, mode: 'Queue' | 'Steer' = 'Queue') => {
@@ -597,6 +637,11 @@ export function ChatPane() {
               >
                 <Paperclip className="h-3 w-3 text-zinc-400" />
                 <span className="max-w-[200px] truncate font-mono">{att.name}</span>
+                {canPreviewAttachment(att, session?.cwd) &&
+                  <button type="button" disabled={previewLoadingId === att.id} onClick={() => void previewAttachment(att)}
+                    className="text-indigo-300 hover:text-indigo-100 disabled:opacity-50" aria-label={`Preview ${att.name}`}>
+                    {previewLoadingId === att.id ? 'Loading…' : 'Preview'}
+                  </button>}
                 <button
                   type="button"
                   onClick={() => setAttachments((prev) => prev.filter((x) => x.id !== att.id))}
@@ -609,6 +654,11 @@ export function ChatPane() {
             ))}
           </div>
         )}
+        {attachmentPreview && attachments.some((attachment) => attachment.id === attachmentPreview.id) && <section aria-label={`Preview of ${attachmentPreview.name}`} className="max-h-56 overflow-auto rounded-lg border border-zinc-700 bg-zinc-950 p-3">
+          <div className="mb-2 flex items-center justify-between gap-2 text-xs"><strong className="truncate">Preview · {attachmentPreview.name}</strong>
+            <button type="button" onClick={() => setAttachmentPreview(null)} className="text-zinc-400 hover:text-white">Close</button></div>
+          <pre className="whitespace-pre-wrap break-words font-mono text-[11px] text-zinc-300">{attachmentPreview.content}{attachmentPreview.content.length >= 64 * 1024 ? '\n[Preview truncated]' : ''}</pre>
+        </section>}
 
         {reviewComments.length > 0 && (
           <div className="flex flex-wrap gap-1.5">
