@@ -5,6 +5,7 @@ import {
   BellOff,
   FileCode2,
   FileDiff,
+  Focus,
   GitCompare,
   ClipboardList,
   MessageSquare,
@@ -25,6 +26,7 @@ import { ConnectionsPane } from './components/ConnectionsPane';
 import { MissionsPane } from './components/MissionsPane';
 import { NewTaskModal, SearchModal } from './components/Modals';
 import { CommandPalette, createNavigationActions } from './components/CommandPalette';
+import { readWorkspaceLayoutValue, writeWorkspaceLayoutValue } from './utils/workspaceLayout';
 
 const CodeEditorPane = lazy(() => import('./components/EditorPane').then((module) => ({ default: module.CodeEditorPane })));
 const DiffViewerPane = lazy(() => import('./components/EditorPane').then((module) => ({ default: module.DiffViewerPane })));
@@ -42,6 +44,8 @@ export function App() {
   const {
     connected,
     activeTab,
+    sessions,
+    activeSessionId,
     awayMode,
     awaySummary,
     errorBanner,
@@ -54,6 +58,20 @@ export function App() {
     clearError,
     handleRuntimeEvent,
   } = useRuntimeStore();
+  const activeWorkspaceId = sessions.find((session) => session.id === activeSessionId)?.workspaceId;
+  const [focusMode, setFocusMode] = useState(() => readWorkspaceLayoutValue(null, 'focusMode', 'pocketpilot.focusMode') === 'true');
+
+  useEffect(() => {
+    setFocusMode(readWorkspaceLayoutValue(activeWorkspaceId, 'focusMode', 'pocketpilot.focusMode') === 'true');
+  }, [activeWorkspaceId]);
+
+  const toggleFocusMode = () => {
+    setFocusMode((current) => {
+      const next = !current;
+      writeWorkspaceLayoutValue(activeWorkspaceId, 'focusMode', String(next));
+      return next;
+    });
+  };
 
   const paletteActions = useMemo(() => [
     ...createNavigationActions(setActiveTab),
@@ -108,6 +126,9 @@ export function App() {
       } else if (e.key === 'Escape') {
         setShowSearchModal(false);
         setShowNewTaskModal(false);
+      } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'f' && !isTyping) {
+        e.preventDefault();
+        toggleFocusMode();
       }
     };
     const onFocus = () => {
@@ -123,7 +144,7 @@ export function App() {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('focus', onFocus);
     };
-  }, [setShowSearchModal, setShowNewTaskModal]);
+  }, [setShowSearchModal, setShowNewTaskModal, activeWorkspaceId]);
 
   return (
     <div className="flex h-screen w-screen flex-col bg-zinc-950 text-zinc-100">
@@ -146,6 +167,7 @@ export function App() {
         </div>
 
         <div className="flex items-center gap-2">
+          {!focusMode && <>
           <button
             onClick={() => void toggleAwayMode(!awayMode.enabled)}
             title="Away Mode routes high-signal notifications to your remote channels and summarizes activity while you're away"
@@ -186,6 +208,16 @@ export function App() {
           >
             <Settings className="h-4 w-4" />
           </button>
+          </>}
+          <button
+            onClick={toggleFocusMode}
+            aria-pressed={focusMode}
+            aria-label={focusMode ? 'Exit focus mode' : 'Enter focus mode'}
+            title={`${focusMode ? 'Exit' : 'Enter'} focus mode (Ctrl+Shift+F)`}
+            className={`rounded p-1.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-400 ${focusMode ? 'bg-indigo-500/20 text-indigo-200' : 'text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100'}`}
+          >
+            <Focus className="h-4 w-4" aria-hidden="true" />
+          </button>
         </div>
       </header>
 
@@ -225,10 +257,10 @@ export function App() {
       )}
 
       <div className="flex flex-1 min-h-0">
-        <Sidebar />
+        {!focusMode && <Sidebar />}
 
         <div className="flex flex-1 flex-col min-w-0">
-          {activeTab !== 'inbox' && activeTab !== 'agents' && activeTab !== 'village' && activeTab !== 'connections' && activeTab !== 'extensions' && (
+          {!focusMode && activeTab !== 'inbox' && activeTab !== 'agents' && activeTab !== 'village' && activeTab !== 'connections' && activeTab !== 'extensions' && (
             <div className="flex h-9 shrink-0 items-center gap-1 border-b border-zinc-800 bg-zinc-950/80 px-3">
               <button
                 onClick={() => setActiveTab('chat')}
@@ -320,7 +352,7 @@ export function App() {
           <Suspense fallback={null}><TerminalPanel /></Suspense>
         </div>
 
-        <ResponsiveInspector />
+        {!focusMode && <ResponsiveInspector />}
       </div>
 
       <NewTaskModal />

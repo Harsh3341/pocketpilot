@@ -17,6 +17,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { useRuntimeStore } from '../store/useRuntimeStore';
+import { readWorkspaceLayoutValue, writeWorkspaceLayoutValue } from '../utils/workspaceLayout';
 import type {
   FileEntryDto,
   GitCommitResultDto,
@@ -39,9 +40,9 @@ function clampRightPanelWidth(width: number): number {
   return Math.max(MIN_RIGHT_PANEL_WIDTH, Math.min(maxAllowed, Math.round(width)));
 }
 
-function loadSavedRightPanelWidth(): number {
+function loadSavedRightPanelWidth(workspaceId?: string | null): number {
   try {
-    const raw = window.localStorage.getItem(RIGHT_PANEL_WIDTH_STORAGE_KEY);
+    const raw = readWorkspaceLayoutValue(workspaceId, 'rightPanel.width', RIGHT_PANEL_WIDTH_STORAGE_KEY);
     if (!raw) return DEFAULT_RIGHT_PANEL_WIDTH;
     const parsed = Number(raw);
     return Number.isFinite(parsed) ? clampRightPanelWidth(parsed) : DEFAULT_RIGHT_PANEL_WIDTH;
@@ -50,12 +51,8 @@ function loadSavedRightPanelWidth(): number {
   }
 }
 
-function saveRightPanelWidth(width: number): void {
-  try {
-    window.localStorage.setItem(RIGHT_PANEL_WIDTH_STORAGE_KEY, String(Math.round(width)));
-  } catch {
-    // Ignore storage quota or sandbox errors
-  }
+function saveRightPanelWidth(width: number, workspaceId?: string | null): void {
+  writeWorkspaceLayoutValue(workspaceId, 'rightPanel.width', String(Math.round(width)));
 }
 
 export function RightPanel() {
@@ -78,10 +75,17 @@ export function RightPanel() {
   const [rootEntries, setRootEntries] = useState<FileEntryDto[]>([]);
   const [expanded, setExpanded] = useState<Record<string, FileEntryDto[]>>({});
   const [width, setWidth] = useState<number>(() => loadSavedRightPanelWidth());
+  const activeWorkspaceId = sessions.find((session) => session.id === activeSessionId)?.workspaceId;
+  const activeWorkspaceIdRef = useRef(activeWorkspaceId);
+  activeWorkspaceIdRef.current = activeWorkspaceId;
   const [isResizing, setIsResizing] = useState(false);
   const widthRef = useRef(width);
   widthRef.current = width;
   const dragCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    setWidth(loadSavedRightPanelWidth(activeWorkspaceId));
+  }, [activeWorkspaceId]);
 
   useEffect(() => {
     const onWindowResize = () => {
@@ -123,7 +127,7 @@ export function RightPanel() {
     const onUp = () => {
       cleanup();
       setIsResizing(false);
-      saveRightPanelWidth(widthRef.current);
+      saveRightPanelWidth(widthRef.current, activeWorkspaceIdRef.current);
       window.dispatchEvent(new Event('resize'));
     };
 
@@ -135,7 +139,7 @@ export function RightPanel() {
   const handleResizeReset = () => {
     const nextWidth = clampRightPanelWidth(DEFAULT_RIGHT_PANEL_WIDTH);
     setWidth(nextWidth);
-    saveRightPanelWidth(nextWidth);
+    saveRightPanelWidth(nextWidth, activeWorkspaceIdRef.current);
     window.dispatchEvent(new Event('resize'));
   };
 
@@ -145,7 +149,7 @@ export function RightPanel() {
       const delta = e.key === 'ArrowLeft' ? 16 : -16;
       const nextWidth = clampRightPanelWidth(widthRef.current + delta);
       setWidth(nextWidth);
-      saveRightPanelWidth(nextWidth);
+      saveRightPanelWidth(nextWidth, activeWorkspaceIdRef.current);
       window.dispatchEvent(new Event('resize'));
     } else if (e.key === 'Home') {
       e.preventDefault();
