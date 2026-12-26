@@ -28,5 +28,12 @@ jobs:
       - name: Build
         run: dotnet build PocketPilot.sln -c Release
 
+      - name: Use a short macOS test temp path
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          test_tmp="$(mktemp -d /tmp/pp-ci.XXXXXXXX)"
+          printf 'TMPDIR=%s\n' "$test_tmp" >> "$GITHUB_ENV"
+
       - name: Test
         run: dotnet test PocketPilot.sln -c Release --no-build

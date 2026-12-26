@@ -151,35 +151,15 @@ public sealed class ApprovalAndRuntimeTests : IDisposable
 
         SessionDto session = await runtime.CreateSessionAsync(new CreateSessionRequest("claude", _projectDir));
 
-        List<RuntimeEvent> sub1Events = new();
-        List<RuntimeEvent> sub2Events = new();
-        using CancellationTokenSource cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        TaskCompletionSource completed1 = new();
-        TaskCompletionSource completed2 = new();
+        using CancellationTokenSource cts = new(TimeSpan.FromSeconds(5));
+        // Start reading on this thread so both event subscriptions are registered before starting the turn.
+        Task<List<RuntimeEvent>> sessionEvents = CollectTurnEventsAsync(runtime.SubscribeEventsAsync(session.Id, cts.Token));
+        Task<List<RuntimeEvent>> allEvents = CollectTurnEventsAsync(runtime.SubscribeEventsAsync(ct: cts.Token));
 
-        Task t1 = Task.Run(async () =>
-        {
-            await foreach (RuntimeEvent ev in runtime.SubscribeEventsAsync(session.Id, cts.Token))
-            {
-                sub1Events.Add(ev);
-                if (ev is TurnCompletedEvent) { completed1.TrySetResult(); break; }
-            }
-        });
-        Task t2 = Task.Run(async () =>
-        {
-            await foreach (RuntimeEvent ev in runtime.SubscribeEventsAsync(ct: cts.Token))
-            {
-                sub2Events.Add(ev);
-                if (ev is TurnCompletedEvent) { completed2.TrySetResult(); break; }
-            }
-        });
-
-        await Task.Delay(30);
         TurnDto turn = await runtime.StartTurnAsync(new StartTurnRequest(session.Id, "Say hello"));
-
-        await Task.WhenAll(completed1.Task, completed2.Task).WaitAsync(TimeSpan.FromSeconds(5));
-        cts.Cancel();
-        await Task.WhenAll(t1, t2);
+        List<RuntimeEvent>[] observed = await Task.WhenAll(sessionEvents, allEvents);
+        List<RuntimeEvent> sub1Events = observed[0];
+        List<RuntimeEvent> sub2Events = observed[1];
 
         Assert.Contains(sub1Events, e => e is TurnStartedEvent ts && ts.TurnId == turn.Id);
         Assert.Contains(sub1Events, e => e is ToolStartedEvent);
@@ -192,6 +172,17 @@ public sealed class ApprovalAndRuntimeTests : IDisposable
         Assert.NotNull(updated);
         Assert.Equal("fake-engine-session-1", updated.EngineSessionId);
         Assert.Equal(SessionStatus.Idle, updated.Status);
+
+        static async Task<List<RuntimeEvent>> CollectTurnEventsAsync(IAsyncEnumerable<RuntimeEvent> stream)
+        {
+            List<RuntimeEvent> events = [];
+            await foreach (RuntimeEvent ev in stream)
+            {
+                events.Add(ev);
+                if (ev is TurnCompletedEvent) break;
+            }
+            return events;
+        }
     }
     /// <summary>
     /// Performs the RuntimeEvents_SerializeUsageFieldsAndPolymorphicDiscriminator operation.
