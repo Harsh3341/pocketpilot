@@ -111,7 +111,8 @@ public sealed class WorkspaceCheckpointService(AppConfig config, SqliteSessionSt
         StringComparer pathComparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
         HashSet<string> snapshotFiles = (await ListTreeFilesAsync(root, checkpoint.Value.treeSha, ct))
             .ToHashSet(pathComparer);
-        foreach (string suppliedPath in files.Distinct(pathComparer))
+        HashSet<string> selected = new(pathComparer);
+        foreach (string suppliedPath in files)
         {
             if (string.IsNullOrWhiteSpace(suppliedPath) || Path.IsPathRooted(suppliedPath))
                 throw new InvalidOperationException("Checkpoint file paths must be relative to the repository.");
@@ -120,14 +121,17 @@ public sealed class WorkspaceCheckpointService(AppConfig config, SqliteSessionSt
             string prefix = root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
             if (!target.StartsWith(prefix, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
                 throw new InvalidOperationException("Checkpoint file path escapes the repository root.");
-            if (!snapshotFiles.Contains(normalized))
+            if (!snapshotFiles.TryGetValue(normalized, out string? path))
                 throw new InvalidOperationException($"File is not present in this checkpoint: {normalized}");
-
-            (int restoreCode, _, string restoreError) = await RunGitAsync(root,
-                ["restore", $"--source={checkpoint.Value.treeSha}", "--worktree", "--", normalized], null, ct);
-            if (restoreCode != 0)
-                throw new InvalidOperationException($"Could not restore {normalized}: {restoreError.Trim()}");
+            selected.Add(path);
         }
+
+        // NUL framing keeps filenames literal and avoids command-line length limits.
+        (int restoreCode, _, string restoreError) = await RunGitAsync(root,
+            ["--literal-pathspecs", "restore", $"--source={checkpoint.Value.treeSha}", "--worktree",
+             "--pathspec-from-file=-", "--pathspec-file-nul"], null, ct, string.Join('\0', selected) + '\0');
+        if (restoreCode != 0)
+            throw new InvalidOperationException($"Could not restore selected files: {restoreError.Trim()}");
     }
 
     private static async Task<IReadOnlyList<string>> ListTreeFilesAsync(string repoPath, string treeSha, CancellationToken ct)
@@ -142,7 +146,7 @@ public sealed class WorkspaceCheckpointService(AppConfig config, SqliteSessionSt
     }
 
     private static async Task<(int ExitCode, string Stdout, string Stderr)> RunGitAsync(
-        string cwd, string[] args, string? indexPath, CancellationToken ct)
+        string cwd, string[] args, string? indexPath, CancellationToken ct, string? input = null)
     {
         try
         {
@@ -151,6 +155,8 @@ public sealed class WorkspaceCheckpointService(AppConfig config, SqliteSessionSt
                 FileName = "git",
                 WorkingDirectory = cwd,
                 RedirectStandardOutput = true,
+                RedirectStandardInput = input is not null,
+                StandardInputEncoding = input is null ? null : new UTF8Encoding(false),
                 RedirectStandardError = true,
                 UseShellExecute = false,
                 CreateNoWindow = true,
@@ -164,6 +170,11 @@ public sealed class WorkspaceCheckpointService(AppConfig config, SqliteSessionSt
             if (process is null) return (-1, "", "Failed to start git.");
             Task<string> stdout = process.StandardOutput.ReadToEndAsync(ct);
             Task<string> stderr = process.StandardError.ReadToEndAsync(ct);
+            if (input is not null)
+            {
+                using StreamWriter stdin = process.StandardInput;
+                await stdin.WriteAsync(input.AsMemory(), ct);
+            }
             await process.WaitForExitAsync(ct);
             return (process.ExitCode, await stdout, await stderr);
         }

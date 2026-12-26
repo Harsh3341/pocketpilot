@@ -62,6 +62,26 @@ public sealed class WorkspaceCheckpointTests : IDisposable
     }
 
     [Fact]
+    public async Task Restore_ValidatesWholeSelectionAndTreatsNamesLiterally()
+    {
+        using SqliteSessionStore store = new(_config.DataDir);
+        WorkspaceCheckpointService service = new(_config, store);
+        string[] names = ["[ab].txt", "a.txt", "two words \u03bb.txt"];
+        foreach (string name in names) File.WriteAllText(Path.Combine(_repoPath, name), "saved");
+        var checkpoint = await service.CreateAsync(_repoPath, "Names");
+        foreach (string name in names) File.WriteAllText(Path.Combine(_repoPath, name), "edited");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.RestoreFilesAsync(_repoPath, checkpoint.Id, [names[2], "missing.txt"]));
+        Assert.Equal("edited", File.ReadAllText(Path.Combine(_repoPath, names[2])));
+
+        await service.RestoreFilesAsync(_repoPath, checkpoint.Id, [names[0], names[2], names[0]]);
+        Assert.Equal("saved", File.ReadAllText(Path.Combine(_repoPath, names[0])));
+        Assert.Equal("edited", File.ReadAllText(Path.Combine(_repoPath, names[1])));
+        Assert.Equal("saved", File.ReadAllText(Path.Combine(_repoPath, names[2])));
+    }
+
+    [Fact]
     public async Task Restore_RejectsPathsOutsideRepository()
     {
         using SqliteSessionStore store = new(_config.DataDir);
