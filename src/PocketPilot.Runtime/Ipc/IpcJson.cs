@@ -31,6 +31,18 @@ public static class IpcJson
     /// Defines the JSON-RPC method identifier 'workspaces.ensure' for workspaces ensure requests.
     /// </summary>
     public const string WorkspacesEnsure = "workspaces.ensure";
+    public const string MissionsCreate = "missions.create";
+    public const string MissionsWrapSession = "missions.wrapSession";
+    public const string MissionsList = "missions.list";
+    public const string MissionsGet = "missions.get";
+    public const string MissionsCandidate = "missions.candidate";
+    public const string MissionsVerificationRecord = "missions.verification.record";
+    public const string MissionsTasksAdd = "missions.tasks.add";
+    public const string MissionsTasksStart = "missions.tasks.start";
+    public const string MissionsTasksCancel = "missions.tasks.cancel";
+    public const string MissionsDiff = "missions.diff";
+    public const string MissionsPause = "missions.pause";
+    public const string MissionsResume = "missions.resume";
     /// <summary>
     /// Defines the JSON-RPC method identifier 'sessions.list' for sessions list requests.
     /// </summary>

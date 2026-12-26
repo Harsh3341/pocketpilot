@@ -18,10 +18,11 @@ import {
 import { useRuntimeStore } from './store/useRuntimeStore';
 import { Sidebar } from './components/Sidebar';
 import { ChatPane } from './components/ChatPane';
-import { RightPanel } from './components/RightPanel';
+import { ResponsiveInspector } from './components/ResponsiveInspector';
 import { InboxPane } from './components/InboxPane';
 import { AgentsPane } from './components/AgentsPane';
 import { ConnectionsPane } from './components/ConnectionsPane';
+import { MissionsPane } from './components/MissionsPane';
 import { NewTaskModal, SearchModal } from './components/Modals';
 
 const CodeEditorPane = lazy(() => import('./components/EditorPane').then((module) => ({ default: module.CodeEditorPane })));
@@ -32,6 +33,7 @@ const UsagePane = lazy(() => import('./components/UsagePane').then((module) => (
 const ExtensionsPane = lazy(() => import('./components/ExtensionsPane').then((module) => ({ default: module.ExtensionsPane })));
 const PlanPane = lazy(() => import('./components/PlanPane').then((module) => ({ default: module.PlanPane })));
 const ReviewPane = lazy(() => import('./components/ReviewPane').then((module) => ({ default: module.ReviewPane })));
+const HomePane = lazy(() => import('./components/HomePane').then((module) => ({ default: module.HomePane })));
 
 export function App() {
   const {
@@ -272,7 +274,9 @@ export function App() {
 
           <main className="flex-1 min-h-0 overflow-hidden">
             <Suspense fallback={<div className="p-4 text-xs text-zinc-500">Loading view...</div>}>
+              {activeTab === 'home' && <HomePane />}
               {activeTab === 'chat' && <ChatPane />}
+              {activeTab === 'missions' && <MissionsPane />}
               {activeTab === 'plan' && <PlanPane />}
               {activeTab === 'review' && <ReviewPane />}
               {activeTab === 'editor' && <CodeEditorPane />}
@@ -289,7 +293,7 @@ export function App() {
           <Suspense fallback={null}><TerminalPanel /></Suspense>
         </div>
 
-        <RightPanel />
+        <ResponsiveInspector />
       </div>
 
       <NewTaskModal />

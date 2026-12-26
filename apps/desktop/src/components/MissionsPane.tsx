@@ -1,0 +1,492 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useRuntimeStore } from '../store/useRuntimeStore';
+
+type Mission = {
+  id: string;
+  workspacePath: string;
+  goal: string;
+  status: string;
+  mode: string;
+  createdAt: string;
+  updatedAt: string;
+  baseCommit?: string | null;
+  baselineChanges?: { path: string; status: string; additions: number; deletions: number; isStaged?: boolean }[];
+  baselineCapturedAt?: string | null;
+  currentCandidate?: MissionCandidate | null;
+  verificationChecks?: VerificationCheck[];
+  events: MissionEvent[];
+  tasks: { id: string; name: string; role: string; status: string; summary?: string | null; attempts: { number: number; provider: string; status: string; sessionId?: string | null; worktreePath?: string | null; failure?: string | null }[] }[];
+};
+
+type MissionCandidate = {
+  candidateId: string;
+  executionTarget: string;
+  workingDirectory: string;
+  commit?: string | null;
+  diffHash: string;
+  capturedAt: string;
+};
+
+type VerificationCheck = {
+  id: string;
+  candidateId: string;
+  command: string;
+  workingDirectory: string;
+  status: 'Passed' | 'Failed' | 'Skipped' | 'Unrun';
+  exitCode?: number | null;
+  startedAt?: string | null;
+  completedAt?: string | null;
+  recordedAt: string;
+  sanitizedOutput?: string | null;
+};
+
+type MissionEvent = {
+  sequence: number;
+  kind: string;
+  status: string;
+  message: string;
+  createdAt: string;
+  taskId?: string | null;
+};
+
+function formatEventTime(value: string) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+}
+
+function formatEventKind(value: string) {
+  return value.replace(/([a-z0-9])([A-Z])/g, '$1 $2');
+}
+
+export function MissionsPane() {
+  const workspaces = useRuntimeStore((state) => state.workspaces);
+  const sessions = useRuntimeStore((state) => state.sessions);
+  const activeSessionId = useRuntimeStore((state) => state.activeSessionId);
+  const connected = useRuntimeStore((state) => state.connected);
+  const runtimeStatus = useRuntimeStore((state) => state.status);
+  const [missions, setMissions] = useState<Mission[]>([]);
+  const [workspacePath, setWorkspacePath] = useState('');
+  const [goal, setGoal] = useState('');
+  const [mode, setMode] = useState<'Auto' | 'Manual'>('Auto');
+  const [busy, setBusy] = useState(false);
+  const [missionActionId, setMissionActionId] = useState<string | null>(null);
+  const [verificationSavingId, setVerificationSavingId] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
+  const [diffByMission, setDiffByMission] = useState<Record<string, string>>({});
+  const [executionChoiceByMission, setExecutionChoiceByMission] = useState<Record<string, 'worktree' | 'main'>>({});
+  const [providerOverrideByTask, setProviderOverrideByTask] = useState<Record<string, string>>({});
+  const [verificationDraftByMission, setVerificationDraftByMission] = useState<Record<string, { command: string; status: VerificationCheck['status']; exitCode: string; output: string }>>({});
+  const [taskDraft, setTaskDraft] = useState({ missionId: '', name: '', role: 'implementer', dependsOn: '' });
+  const activeSession = sessions.find((session) => session.id === activeSessionId);
+  const missionGroups = useMemo(() => {
+    const groups = new Map<string, { path: string; label: string; missions: Mission[] }>();
+    for (const mission of missions) {
+      const path = mission.workspacePath;
+      const workspace = workspaces.find((item) => item.rootPath === path);
+      const folderName = path.split(/[\\/]/).filter(Boolean).at(-1);
+      const label = workspace?.name || folderName || path;
+      const group = groups.get(path);
+      if (group) group.missions.push(mission);
+      else groups.set(path, { path, label, missions: [mission] });
+    }
+    return [...groups.values()];
+  }, [missions, workspaces]);
+
+  const getExecutionChoice = (mission: Mission): 'worktree' | 'main' => {
+    const attempts = mission.tasks.flatMap((task) => task.attempts);
+    if (attempts.some((attempt) => attempt.worktreePath)) return 'worktree';
+    if (attempts.some((attempt) => attempt.sessionId && !attempt.worktreePath)) return 'main';
+    return executionChoiceByMission[mission.id] ?? (mission.baselineCapturedAt && !mission.baseCommit ? 'main' : 'worktree');
+  };
+
+  const isExecutionChoiceLocked = (mission: Mission) => mission.tasks.some((task) => task.attempts.some((attempt) =>
+    Boolean(attempt.worktreePath) || Boolean(attempt.sessionId && !attempt.worktreePath)));
+
+  useEffect(() => {
+    if (!workspacePath && workspaces[0]) setWorkspacePath(workspaces[0].rootPath);
+  }, [workspacePath, workspaces]);
+
+  const refresh = useCallback(async () => {
+    if (!window.pocketpilot) { setLoading(false); setError('PocketPilot runtime is unavailable.'); return; }
+    try {
+      const data = await window.pocketpilot.call<Mission[]>('missions.list', {});
+      setMissions(data);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => { if (connected) void refresh(); }, [connected, refresh]);
+  useEffect(() => {
+    if (!missions.some((mission) => mission.tasks.some((task) => task.status === 'Running'))) return;
+    const timer = window.setInterval(() => { void refresh(); }, 1500);
+    return () => window.clearInterval(timer);
+  }, [missions, refresh]);
+  useEffect(() => {
+    if (!missions.some((mission) => (mission.verificationChecks?.length ?? 0) > 0)) return;
+    const timer = window.setInterval(() => { void refresh(); }, 3000);
+    return () => window.clearInterval(timer);
+  }, [missions, refresh]);
+
+  const createMission = async () => {
+    if (!goal.trim() || !workspacePath || !window.pocketpilot) return;
+    setBusy(true);
+    try {
+      const mission = await window.pocketpilot.call<Mission>('missions.create', {
+        workspacePath,
+        goal: goal.trim(),
+        mode,
+        requestId: crypto.randomUUID(),
+      });
+      await window.pocketpilot.call('missions.tasks.add', {
+        missionId: mission.id,
+        name: 'Implement request',
+        role: 'implementer',
+        writeScope: [],
+        requiredChecks: [],
+      });
+      setGoal('');
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const wrapActiveSession = async () => {
+    if (!activeSession || !window.pocketpilot) return;
+    const sessionGoal = goal.trim() || activeSession.title.trim();
+    if (!sessionGoal) {
+      setError('Enter a mission goal before wrapping this session.');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      const mission = await window.pocketpilot.call<Mission>('missions.wrapSession', {
+        sessionId: activeSession.id,
+        workspacePath: activeSession.cwd,
+        goal: sessionGoal,
+        mode,
+      });
+      setGoal('');
+      await refresh();
+      setSuccess(`Wrapped “${activeSession.title}” into mission “${mission.goal}”. The existing session and turn history are preserved.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const setMissionPaused = async (mission: Mission, paused: boolean) => {
+    if (missionActionId || !window.pocketpilot) return;
+    setMissionActionId(mission.id);
+    setError(null);
+    try {
+      await window.pocketpilot.call(paused ? 'missions.pause' : 'missions.resume', { missionId: mission.id });
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setMissionActionId(null);
+    }
+  };
+
+  return (
+    <section className="h-full overflow-auto bg-[var(--surface-base)] p-6 text-[var(--content-primary)]">
+      <div className="mx-auto max-w-4xl">
+        <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[var(--content-secondary)]">Mission control</p>
+        <h1 className="mt-2 text-2xl font-semibold">What should PocketPilot work on?</h1>
+        <div className="mt-6 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-raised)] p-4">
+          <textarea aria-label="Mission goal" value={goal} onChange={(event) => setGoal(event.target.value)}
+            placeholder="Describe a feature, bug or investigation…" rows={3}
+            className="w-full resize-y bg-transparent text-sm outline-none placeholder:text-[var(--content-secondary)]" />
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-subtle)] pt-3">
+            <select aria-label="Mission workspace" value={workspacePath} onChange={(event) => setWorkspacePath(event.target.value)}
+              className="max-w-full bg-transparent text-xs text-[var(--content-secondary)] outline-none">
+              {workspaces.map((workspace) => <option key={workspace.id} value={workspace.rootPath}>{workspace.name}</option>)}
+            </select>
+            <select aria-label="Mission execution mode" value={mode} onChange={(event) => setMode(event.target.value as 'Auto' | 'Manual')}
+              className="bg-transparent text-xs text-[var(--content-secondary)] outline-none">
+              <option value="Auto">Auto schedule</option>
+              <option value="Manual">Manual task starts</option>
+            </select>
+            <button disabled={busy || !goal.trim() || !workspacePath} onClick={() => void createMission()}
+              className="rounded-md bg-[var(--brand)] px-4 py-2 text-xs font-semibold text-white disabled:opacity-50">
+              {busy ? 'Creating…' : 'Create mission'}
+            </button>
+          </div>
+        </div>
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-raised)] px-4 py-3">
+          <div className="min-w-0">
+            <p className="text-xs font-medium">Wrap active session into a mission</p>
+            <p className="mt-1 truncate text-[11px] text-[var(--content-secondary)]">
+              {activeSession ? `${activeSession.title} · ${activeSession.cwd}` : 'Select or open a session in Chat first.'}
+            </p>
+          </div>
+          <button disabled={busy || !activeSession || !connected} onClick={() => void wrapActiveSession()}
+            className="rounded-md border border-[var(--border-subtle)] px-3 py-2 text-xs font-semibold hover:border-[var(--brand)] disabled:opacity-50">
+            {busy ? 'Wrapping…' : 'Wrap active session'}
+          </button>
+        </div>
+        {error && <p role="alert" className="mt-3 text-xs text-rose-400">{error}</p>}
+        {success && <p role="status" className="mt-3 text-xs text-emerald-400">{success}</p>}
+        {!connected && <p role="status" className="mt-3 text-xs text-amber-300">Runtime disconnected. Missions will refresh after it reconnects.</p>}
+        {workspaces.length === 0 && <p role="status" className="mt-3 text-xs text-amber-300">Open a project before creating a mission.</p>}
+        <div className="mt-8 flex items-center justify-between">
+          <h2 className="text-sm font-semibold">Recent missions</h2>
+          <button onClick={() => void refresh()} className="text-xs text-[var(--content-secondary)] hover:text-[var(--content-primary)]">Refresh</button>
+        </div>
+        {loading ? <p role="status" className="mt-3 text-xs text-[var(--content-secondary)]">Loading missions…</p> : missions.length === 0 ? (
+          <div className="mt-3 rounded-xl border border-dashed border-[var(--border-subtle)] p-8 text-center text-xs text-[var(--content-secondary)]">
+            Your missions will appear here. Start with a small goal to try the workflow.
+          </div>
+        ) : <div className="mt-3 space-y-3">{missionGroups.map((group) => (
+          <details key={group.path} open className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-raised)]">
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-xl px-4 py-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus-ring)]">
+              <span className="min-w-0">
+                <span className="block truncate text-xs font-semibold">{group.label}</span>
+                <span className="mt-0.5 block truncate text-[10px] text-[var(--content-secondary)]">{group.path}</span>
+              </span>
+              <span className="shrink-0 rounded-full border border-[var(--border-subtle)] px-2 py-1 text-[10px] text-[var(--content-secondary)]">
+                {group.missions.length} {group.missions.length === 1 ? 'mission' : 'missions'}
+              </span>
+            </summary>
+            <ul className="space-y-2 border-t border-[var(--border-subtle)] p-3">{group.missions.map((mission) => (
+          <li key={mission.id} className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-base)] p-4">
+            <div className="flex items-start justify-between gap-3">
+              <p className="text-sm font-medium">{mission.goal}</p>
+              <div className="flex shrink-0 items-center gap-2">
+                <span className="rounded-full border border-[var(--border-subtle)] px-2 py-1 text-[10px] text-[var(--content-secondary)]">{mission.status}</span>
+                {mission.status === 'Running' && <button disabled={missionActionId !== null} onClick={() => void setMissionPaused(mission, true)}
+                  className="rounded border border-[var(--border-subtle)] px-2 py-1 text-[10px] hover:border-[var(--brand)] disabled:opacity-50">
+                  {missionActionId === mission.id ? 'Pausing…' : 'Pause'}
+                </button>}
+                {mission.status === 'Paused' && <button disabled={missionActionId !== null} onClick={() => void setMissionPaused(mission, false)}
+                  className="rounded border border-[var(--border-subtle)] px-2 py-1 text-[10px] hover:border-[var(--brand)] disabled:opacity-50">
+                  {missionActionId === mission.id ? 'Resuming…' : 'Resume'}
+                </button>}
+              </div>
+            </div>
+            <p className="mt-2 truncate text-[11px] text-[var(--content-secondary)]">{mission.workspacePath}</p>
+            <details className="mt-3 border-t border-[var(--border-subtle)] pt-3">
+              <summary className="cursor-pointer text-xs font-medium text-[var(--content-secondary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]">
+                Workspace baseline <span className="ml-1 text-[10px]">({mission.baselineCapturedAt ? `${mission.baselineChanges?.length ?? 0} pre-existing paths` : 'not captured yet'})</span>
+              </summary>
+              {mission.baselineCapturedAt ? <div className="mt-2 space-y-2 text-[10px] text-[var(--content-secondary)]">
+                <p>These workspace changes were present before mission work began.</p>
+                <p>
+                  Pinned base commit{' '}
+                  {mission.baseCommit ? <code title={mission.baseCommit} className="rounded bg-[var(--surface-overlay)] px-1 py-0.5 font-mono text-[var(--content-primary)]">{mission.baseCommit.slice(0, 12)}</code> : <span>unavailable (no Git commit)</span>}
+                  {' · '}Captured <time dateTime={mission.baselineCapturedAt}>{formatEventTime(mission.baselineCapturedAt)}</time>
+                </p>
+                {(mission.baselineChanges?.length ?? 0) > 0 ? <ul aria-label={`Pre-existing workspace paths for ${mission.goal}`} className="max-h-36 space-y-1 overflow-auto rounded bg-[var(--surface-base)] p-2">
+                  {mission.baselineChanges!.map((change) => <li key={`${change.path}:${change.status}`} className="flex min-w-0 items-center gap-2">
+                    <span className="shrink-0 rounded border border-[var(--border-subtle)] px-1 py-0.5 font-mono">{change.status}</span>
+                    <code className="min-w-0 break-all font-mono">{change.path}</code>
+                  </li>)}
+                </ul> : <p>No pre-existing changed paths were found.</p>}
+              </div> : <p className="mt-2 text-[10px] text-[var(--content-secondary)]">PocketPilot captures the commit and changed paths before the first task starts.</p>}
+            </details>
+            <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-[var(--border-subtle)] pt-3">
+              <label htmlFor={`execution-target-${mission.id}`} className="text-[10px] font-medium text-[var(--content-secondary)]">Execution target</label>
+              <select id={`execution-target-${mission.id}`} aria-describedby={`execution-target-help-${mission.id}`}
+                value={getExecutionChoice(mission)} disabled={isExecutionChoiceLocked(mission)}
+                onChange={(event) => setExecutionChoiceByMission((current) => ({ ...current, [mission.id]: event.target.value as 'worktree' | 'main' }))}
+                className="rounded border border-[var(--border-subtle)] bg-[var(--surface-base)] px-2 py-1.5 text-[10px] disabled:opacity-70">
+                <option value="worktree">Isolated Git worktree</option>
+                <option value="main">Main workspace</option>
+              </select>
+              <span id={`execution-target-help-${mission.id}`} className="text-[10px] text-[var(--content-secondary)]">
+                {isExecutionChoiceLocked(mission) ? 'Locked to this mission’s first execution target.' : getExecutionChoice(mission) === 'main' ? 'Runs directly in the project checkout.' : 'Runs in a separate Git worktree.'}
+              </span>
+            </div>
+            {mission.tasks.length > 0 && <ul className="mt-3 space-y-1 border-t border-[var(--border-subtle)] pt-3">
+              {mission.tasks.map((task) => <li key={task.id} className="flex items-center gap-2 text-xs">
+                <span aria-hidden="true" className={task.status === 'Completed' ? 'text-emerald-400' : 'text-[var(--content-secondary)]'}>
+                  {task.status === 'Completed' ? '✓' : '○'}
+                </span>
+                <span className="min-w-0 flex-1 truncate">{task.name}</span>
+                <span className="text-[10px] text-[var(--content-secondary)]">{task.role} · {task.status}</span>
+                <label className="sr-only" htmlFor={`provider-${task.id}`}>Provider for {task.name}</label>
+                <select id={`provider-${task.id}`} aria-label={`Provider for ${task.name}`} disabled={task.status === 'Running' || (runtimeStatus?.providers.length ?? 0) === 0}
+                  value={providerOverrideByTask[task.id] ?? ''}
+                  onChange={(event) => setProviderOverrideByTask((current) => ({ ...current, [task.id]: event.target.value }))}
+                  className="max-w-40 rounded border border-[var(--border-subtle)] bg-[var(--surface-base)] px-2 py-1 text-[10px] text-[var(--content-secondary)] disabled:opacity-60">
+                  <option value="">Automatic role routing</option>
+                  {(runtimeStatus?.providers ?? []).map((provider) => <option key={provider} value={provider}>{provider}</option>)}
+                </select>
+                {(task.status === 'Pending' || task.status === 'Failed' || task.status === 'Cancelled') && <button onClick={async () => {
+                  try {
+                    if (!window.pocketpilot) throw new Error('PocketPilot runtime is unavailable.');
+                    await window.pocketpilot.call('missions.tasks.start', { missionId: mission.id, taskId: task.id, provider: providerOverrideByTask[task.id] || undefined, useWorktree: getExecutionChoice(mission) === 'worktree' });
+                    await refresh();
+                  } catch (err) { setError(err instanceof Error ? err.message : String(err)); }
+                }} className="rounded border border-[var(--border-subtle)] px-2 py-1 text-[10px] hover:border-[var(--brand)]">Start</button>}
+                {task.status === 'Running' && <button onClick={async () => {
+                  try {
+                    if (!window.pocketpilot) throw new Error('PocketPilot runtime is unavailable.');
+                    await window.pocketpilot.call('missions.tasks.cancel', { missionId: mission.id, taskId: task.id });
+                    await refresh();
+                  } catch (err) { setError(err instanceof Error ? err.message : String(err)); }
+                }} className="rounded border border-rose-500/40 px-2 py-1 text-[10px] text-rose-300 hover:bg-rose-500/10">Stop</button>}
+                {task.attempts.length > 0 && <span className="text-[10px] text-[var(--content-secondary)]">Attempt {task.attempts.at(-1)?.number} · {task.attempts.at(-1)?.provider}</span>}
+              </li>)}
+            </ul>}
+            <details className="mt-3 border-t border-[var(--border-subtle)] pt-3">
+              <summary className="cursor-pointer text-xs text-[var(--content-secondary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]">Add a task</summary>
+              <form className="mt-2 flex flex-wrap items-center gap-2" onSubmit={async (event) => {
+                event.preventDefault();
+                if (!window.pocketpilot || !taskDraft.name.trim()) return;
+                try {
+                  await window.pocketpilot.call('missions.tasks.add', {
+                    missionId: mission.id,
+                    name: taskDraft.name.trim(),
+                    role: taskDraft.role,
+                    dependsOn: taskDraft.dependsOn ? [taskDraft.dependsOn] : [],
+                  });
+                  setTaskDraft({ missionId: '', name: '', role: 'implementer', dependsOn: '' });
+                  await refresh();
+                } catch (err) { setError(err instanceof Error ? err.message : String(err)); }
+              }}>
+                <label className="sr-only" htmlFor={`task-name-${mission.id}`}>Task name</label>
+                <input id={`task-name-${mission.id}`} value={taskDraft.missionId === mission.id ? taskDraft.name : ''}
+                  onChange={(event) => setTaskDraft((current) => ({ ...current, missionId: mission.id, name: event.target.value }))}
+                  placeholder="Task name" className="min-w-36 flex-1 rounded border border-[var(--border-subtle)] bg-[var(--surface-base)] px-2 py-1.5 text-xs outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" />
+                <label className="sr-only" htmlFor={`task-role-${mission.id}`}>Task role</label>
+                <select id={`task-role-${mission.id}`} value={taskDraft.missionId === mission.id ? taskDraft.role : 'implementer'}
+                  onChange={(event) => setTaskDraft((current) => ({ ...current, missionId: mission.id, role: event.target.value }))}
+                  className="rounded border border-[var(--border-subtle)] bg-[var(--surface-base)] px-2 py-1.5 text-xs">
+                  <option value="architect">Architect</option><option value="implementer">Implementer</option><option value="tester">Tester</option><option value="reviewer">Reviewer</option><option value="integrator">Integrator</option>
+                </select>
+                {mission.tasks.length > 0 && <select aria-label="Depends on task" value={taskDraft.missionId === mission.id ? taskDraft.dependsOn : ''}
+                  onChange={(event) => setTaskDraft((current) => ({ ...current, missionId: mission.id, dependsOn: event.target.value }))}
+                  className="rounded border border-[var(--border-subtle)] bg-[var(--surface-base)] px-2 py-1.5 text-xs">
+                  <option value="">No dependency</option>{mission.tasks.map((task) => <option key={task.id} value={task.id}>{task.name}</option>)}
+                </select>}
+                <button type="submit" disabled={!taskDraft.name.trim() || busy} className="rounded bg-[var(--surface-overlay)] px-3 py-1.5 text-xs font-medium disabled:opacity-50">Add task</button>
+              </form>
+            </details>
+            {mission.tasks.some((task) => task.attempts.length > 0) && <ol aria-label={`Activity for ${mission.goal}`} className="mt-3 space-y-1 border-t border-[var(--border-subtle)] pt-3">
+              {mission.tasks.flatMap((task) => task.attempts.map((attempt) => <li key={attempt.number + task.id} className="text-[10px] text-[var(--content-secondary)]">
+                {task.name} · Attempt {attempt.number} · {attempt.provider} · {attempt.status}{attempt.failure ? ` · ${attempt.failure}` : ''}
+              </li>))}
+            </ol>}
+            {mission.events?.length > 0 && <details className="mt-3 border-t border-[var(--border-subtle)] pt-3" open>
+              <summary className="cursor-pointer text-xs font-medium text-[var(--content-secondary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]">
+                Mission history <span className="ml-1 text-[10px]">({mission.events.length})</span>
+              </summary>
+              <ol aria-label={`Mission history for ${mission.goal}`} className="mt-3 space-y-3 border-l border-[var(--border-subtle)] pl-3">
+                {mission.events.map((event) => <li key={event.sequence} className="relative min-w-0 pl-2">
+                  <span aria-hidden="true" className="absolute -left-[0.94rem] top-1.5 h-2 w-2 rounded-full bg-[var(--brand)] ring-2 ring-[var(--surface-raised)]" />
+                  <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                    <span className="text-[11px] font-medium">{formatEventKind(event.kind)}</span>
+                    <span className="rounded-full border border-[var(--border-subtle)] px-1.5 py-0.5 text-[9px] text-[var(--content-secondary)]">{event.status}</span>
+                    <time dateTime={event.createdAt} className="ml-auto text-[10px] text-[var(--content-secondary)]">{formatEventTime(event.createdAt)}</time>
+                  </div>
+                  <p className="mt-1 break-words text-[11px] leading-relaxed text-[var(--content-secondary)]">{event.message}</p>
+                </li>)}
+              </ol>
+            </details>}
+            <details className="mt-3 border-t border-[var(--border-subtle)] pt-3" open={(mission.verificationChecks?.length ?? 0) > 0}>
+              <summary className="cursor-pointer text-xs font-medium text-[var(--content-secondary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]">
+                Verification evidence <span className="ml-1 text-[10px]">({mission.verificationChecks?.length ?? 0})</span>
+              </summary>
+              {mission.currentCandidate ? <div className="mt-2 rounded-md border border-[var(--border-subtle)] bg-[var(--surface-raised)] p-2 text-[10px] text-[var(--content-secondary)]">
+                <p className="font-medium text-[var(--content-primary)]">Current candidate · {mission.currentCandidate.executionTarget}</p>
+                <p className="mt-1 break-all font-mono">{mission.currentCandidate.candidateId}</p>
+                <p className="mt-1 truncate">{mission.currentCandidate.workingDirectory}</p>
+                <p className="mt-1">{mission.currentCandidate.commit ? `HEAD ${mission.currentCandidate.commit.slice(0, 12)}` : 'Git repository has no commit yet'} · Diff {mission.currentCandidate.diffHash.slice(0, 12)}</p>
+              </div> : <p className="mt-2 text-[10px] text-amber-300">{mission.tasks.some((task) => task.attempts.some((attempt) => Boolean(attempt.worktreePath || attempt.sessionId)))
+                ? 'A current candidate cannot be identified. Verification evidence requires a Git repository.'
+                : 'Start or retry a task to establish this mission’s execution target and current candidate.'}</p>}
+              {(mission.verificationChecks?.length ?? 0) > 0 && <ul aria-label={`Verification checks for ${mission.goal}`} className="mt-2 space-y-2">
+                {mission.verificationChecks!.map((check) => {
+                  const stale = !mission.currentCandidate || check.candidateId !== mission.currentCandidate.candidateId;
+                  return <li key={check.id} className="rounded-md border border-[var(--border-subtle)] bg-[var(--surface-raised)] p-2 text-[10px]">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-semibold">{check.status}{check.exitCode === null || check.exitCode === undefined ? '' : ` · exit ${check.exitCode}`}</span>
+                      <span className={`rounded-full border px-1.5 py-0.5 ${stale ? 'border-amber-400/40 bg-amber-400/10 text-amber-200' : 'border-emerald-400/40 bg-emerald-400/10 text-emerald-200'}`}>
+                        {stale ? 'Stale · candidate changed' : 'Current candidate'}
+                      </span>
+                      <time dateTime={check.recordedAt} className="ml-auto text-[var(--content-secondary)]">Recorded {formatEventTime(check.recordedAt)}</time>
+                    </div>
+                    <code className="mt-1 block break-all font-mono text-[var(--content-primary)]">{check.command}</code>
+                    <p className="mt-1 break-all text-[var(--content-secondary)]">Candidate {check.candidateId.slice(0, 16)} · {check.workingDirectory}</p>
+                    {check.sanitizedOutput && <pre className="mt-2 max-h-28 overflow-auto whitespace-pre-wrap break-words rounded bg-[var(--surface-base)] p-2 text-[10px]">{check.sanitizedOutput}</pre>}
+                  </li>;
+                })}
+              </ul>}
+              <form className="mt-3 grid gap-2 rounded-md border border-[var(--border-subtle)] p-2" onSubmit={async (event) => {
+                event.preventDefault();
+                const draft = verificationDraftByMission[mission.id] ?? { command: '', status: 'Unrun' as const, exitCode: '', output: '' };
+                if (!mission.currentCandidate || !window.pocketpilot || !draft.command.trim()) return;
+                setVerificationSavingId(mission.id);
+                setError(null);
+                try {
+                  await window.pocketpilot.call('missions.verification.record', {
+                    missionId: mission.id,
+                    command: draft.command.trim(),
+                    status: draft.status,
+                    exitCode: draft.exitCode.trim() ? Number(draft.exitCode) : undefined,
+                    output: draft.output || undefined,
+                  });
+                  setVerificationDraftByMission((current) => ({ ...current, [mission.id]: { command: '', status: 'Unrun', exitCode: '', output: '' } }));
+                  await refresh();
+                } catch (err) { setError(err instanceof Error ? err.message : String(err)); }
+                finally { setVerificationSavingId(null); }
+              }}>
+                <p className="text-[10px] font-semibold">Record a manual check result</p>
+                <p className="text-[10px] text-[var(--content-secondary)]">PocketPilot records your result against the current candidate. It does not execute the command.</p>
+                <label className="sr-only" htmlFor={`verification-command-${mission.id}`}>Check command</label>
+                <input id={`verification-command-${mission.id}`} required value={verificationDraftByMission[mission.id]?.command ?? ''}
+                  onChange={(event) => setVerificationDraftByMission((current) => ({ ...current, [mission.id]: { ...(current[mission.id] ?? { command: '', status: 'Unrun', exitCode: '', output: '' }), command: event.target.value } }))}
+                  placeholder="Command checked, for example dotnet test" className="min-h-8 rounded border border-[var(--border-subtle)] bg-[var(--surface-base)] px-2 text-[10px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" />
+                <div className="flex flex-wrap gap-2">
+                  <label className="sr-only" htmlFor={`verification-status-${mission.id}`}>Check status</label>
+                  <select id={`verification-status-${mission.id}`} value={verificationDraftByMission[mission.id]?.status ?? 'Unrun'}
+                    onChange={(event) => setVerificationDraftByMission((current) => ({ ...current, [mission.id]: { ...(current[mission.id] ?? { command: '', status: 'Unrun', exitCode: '', output: '' }), status: event.target.value as VerificationCheck['status'] } }))}
+                    className="rounded border border-[var(--border-subtle)] bg-[var(--surface-base)] px-2 text-[10px]">
+                    <option value="Passed">Passed</option><option value="Failed">Failed</option><option value="Skipped">Skipped</option><option value="Unrun">Unrun</option>
+                  </select>
+                  <label className="sr-only" htmlFor={`verification-exit-${mission.id}`}>Exit code</label>
+                  <input id={`verification-exit-${mission.id}`} type="number" value={verificationDraftByMission[mission.id]?.exitCode ?? ''}
+                    onChange={(event) => setVerificationDraftByMission((current) => ({ ...current, [mission.id]: { ...(current[mission.id] ?? { command: '', status: 'Unrun', exitCode: '', output: '' }), exitCode: event.target.value } }))}
+                    placeholder="Exit code" className="w-24 rounded border border-[var(--border-subtle)] bg-[var(--surface-base)] px-2 text-[10px]" />
+                </div>
+                <label className="sr-only" htmlFor={`verification-output-${mission.id}`}>Sanitized output summary</label>
+                <textarea id={`verification-output-${mission.id}`} rows={2} value={verificationDraftByMission[mission.id]?.output ?? ''}
+                  onChange={(event) => setVerificationDraftByMission((current) => ({ ...current, [mission.id]: { ...(current[mission.id] ?? { command: '', status: 'Unrun', exitCode: '', output: '' }), output: event.target.value } }))}
+                  placeholder="Optional output summary. Likely secrets are redacted and long text is capped."
+                  className="resize-y rounded border border-[var(--border-subtle)] bg-[var(--surface-base)] p-2 text-[10px]" />
+                <button type="submit" disabled={!mission.currentCandidate || !verificationDraftByMission[mission.id]?.command.trim() || verificationSavingId !== null}
+                  className="min-h-8 justify-self-start rounded bg-[var(--surface-overlay)] px-3 text-[10px] font-semibold disabled:opacity-50">
+                  {verificationSavingId === mission.id ? 'Recording…' : 'Record check result'}
+                </button>
+              </form>
+            </details>
+            {mission.tasks.some((task) => task.attempts.some((attempt) => attempt.worktreePath)) && <button onClick={async () => {
+              try {
+                if (!window.pocketpilot) throw new Error('PocketPilot runtime is unavailable.');
+                const diff = await window.pocketpilot.call<string>('missions.diff', { missionId: mission.id });
+                setDiffByMission((current) => ({ ...current, [mission.id]: diff }));
+              } catch (err) { setError(err instanceof Error ? err.message : String(err)); }
+            }} className="mt-3 rounded border border-[var(--border-subtle)] px-2.5 py-1.5 text-xs hover:border-[var(--brand)]">Inspect changes</button>}
+            {diffByMission[mission.id] && <pre className="mt-2 max-h-72 overflow-auto rounded-md bg-[var(--surface-base)] p-3 text-[10px] leading-relaxed text-[var(--content-secondary)]">{diffByMission[mission.id]}</pre>}
+          </li>
+        ))}</ul>
+          </details>
+        ))}</div>}
+      </div>
+    </section>
+  );
+}

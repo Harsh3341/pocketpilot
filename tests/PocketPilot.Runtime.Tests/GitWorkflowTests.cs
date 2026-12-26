@@ -42,6 +42,8 @@ public sealed class GitWorkflowTests : IDisposable
 
         string filePath = Path.Combine(_tempDir, "hello.txt");
         await File.WriteAllTextAsync(filePath, "v1\n");
+        FileEntryDto listedFile = Assert.Single(_service.ListDirectory(_tempDir), entry => entry.Name == "hello.txt");
+        Assert.Equal("hello.txt", listedFile.RelativePath);
         RunGit(_tempDir, "add", "hello.txt");
         RunGit(_tempDir, "commit", "-m", "initial");
 

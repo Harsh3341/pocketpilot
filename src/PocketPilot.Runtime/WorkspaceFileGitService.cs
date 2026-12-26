@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using PocketPilot.Contracts;
@@ -27,7 +28,7 @@ public sealed class WorkspaceFileGitService(AppConfig config)
         if (!Directory.Exists(target))
             throw new DirectoryNotFoundException($"Directory not found: {relativePath ?? "."}");
 
-        string rootFull = Path.GetFullPath(cwd);
+        string rootFull = ResolvePhysicalPath(config.ResolveProjectPath(cwd));
         List<FileEntryDto> entries = new();
 
         foreach (string dir in Directory.EnumerateDirectories(target)
@@ -161,8 +162,9 @@ public sealed class WorkspaceFileGitService(AppConfig config)
         string? targetRef = null,
         CancellationToken ct = default)
     {
-        string root = config.ResolveProjectPath(cwd);
-        string target = ResolveSafePath(root, relativePath);
+        string lexicalRoot = config.ResolveProjectPath(cwd);
+        string root = ResolvePhysicalPath(lexicalRoot);
+        string target = ResolveSafePath(lexicalRoot, relativePath);
         string normalizedRel = Path.GetRelativePath(root, target).Replace('\\', '/');
 
         string resolvedBase = string.IsNullOrWhiteSpace(baseRef) ? "HEAD" : baseRef.Trim();
@@ -253,7 +255,8 @@ public sealed class WorkspaceFileGitService(AppConfig config)
     /// </summary>
     public async Task<GitStatusDto> StageFilesAsync(string cwd, IReadOnlyList<string>? paths = null, CancellationToken ct = default)
     {
-        string root = config.ResolveProjectPath(cwd);
+        string lexicalRoot = config.ResolveProjectPath(cwd);
+        string root = ResolvePhysicalPath(lexicalRoot);
         List<string> args = ["add"];
         if (paths is null || paths.Count == 0)
         {
@@ -264,7 +267,7 @@ public sealed class WorkspaceFileGitService(AppConfig config)
             args.Add("--");
             foreach (string p in paths)
             {
-                string safe = ResolveSafePath(root, p);
+                string safe = ResolveSafePath(lexicalRoot, p);
                 args.Add(Path.GetRelativePath(root, safe).Replace('\\', '/'));
             }
         }
@@ -273,14 +276,15 @@ public sealed class WorkspaceFileGitService(AppConfig config)
         if (code != 0)
             throw new InvalidOperationException($"git add failed: {stderr.Trim()}");
 
-        return await GetGitStatusAsync(root, ct);
+        return await GetGitStatusAsync(lexicalRoot, ct);
     }
     /// <summary>
     /// Removes selected paths from the Git index without modifying working-tree files.
     /// </summary>
     public async Task<GitStatusDto> UnstageFilesAsync(string cwd, IReadOnlyList<string>? paths = null, CancellationToken ct = default)
     {
-        string root = config.ResolveProjectPath(cwd);
+        string lexicalRoot = config.ResolveProjectPath(cwd);
+        string root = ResolvePhysicalPath(lexicalRoot);
         List<string> args = ["reset", "HEAD"];
         List<string> normalizedPaths = [];
         if (paths is { Count: > 0 })
@@ -288,7 +292,7 @@ public sealed class WorkspaceFileGitService(AppConfig config)
             args.Add("--");
             foreach (string p in paths)
             {
-                string safe = ResolveSafePath(root, p);
+                string safe = ResolveSafePath(lexicalRoot, p);
                 string rel = Path.GetRelativePath(root, safe).Replace('\\', '/');
                 normalizedPaths.Add(rel);
                 args.Add(rel);
@@ -310,7 +314,7 @@ public sealed class WorkspaceFileGitService(AppConfig config)
             throw new InvalidOperationException($"git reset failed: {stderr.Trim()}");
         }
 
-        return await GetGitStatusAsync(root, ct);
+        return await GetGitStatusAsync(lexicalRoot, ct);
     }
     /// <summary>
     /// Commits staged changes, optionally staging all eligible workspace changes first.
@@ -599,6 +603,77 @@ public sealed class WorkspaceFileGitService(AppConfig config)
         }
         return sb.ToString();
     }
+
+    /// <summary>Captures the current commit and changed-path list without modifying the workspace.</summary>
+    public async Task<MissionBaselineDto> CaptureMissionBaselineAsync(string cwd, CancellationToken ct = default)
+    {
+        string root = config.ResolveProjectPath(cwd);
+        GitStatusDto status = await GetGitStatusAsync(root, ct);
+        if (!status.IsGitRepo) return new MissionBaselineDto(null, []);
+
+        (int code, string output) = await RunGitAsync(root, ["rev-parse", "--verify", "HEAD"], ct);
+        string? commit = code == 0 && !string.IsNullOrWhiteSpace(output) ? output.Trim() : null;
+        return new MissionBaselineDto(commit, status.Changes.ToArray());
+    }
+
+    /// <summary>Computes a stable Git candidate fingerprint including tracked and untracked changed file contents.</summary>
+    public async Task<(string? Commit, string DiffHash)> GetCandidateFingerprintAsync(string cwd, CancellationToken ct = default)
+    {
+        string root = config.ResolveProjectPath(cwd);
+        GitStatusDto status = await GetGitStatusAsync(root, ct);
+        if (!status.IsGitRepo)
+            throw new InvalidOperationException("Verification candidates require a Git repository so changes can be identified safely.");
+
+        (int headCode, string headOutput) = await RunGitAsync(root, ["rev-parse", "--verify", "HEAD"], ct);
+        string? commit = headCode == 0 && !string.IsNullOrWhiteSpace(headOutput) ? headOutput.Trim() : null;
+        StringBuilder trackedDiff = new();
+        if (commit is not null)
+        {
+            (int diffCode, string diff, string error) = await RunGitWithErrorAsync(root, ["diff", "--binary", "HEAD", "--"], ct);
+            if (diffCode != 0) throw new InvalidOperationException($"Could not fingerprint the Git candidate: {error.Trim()}");
+            trackedDiff.Append(diff);
+        }
+        else
+        {
+            (int unstagedCode, string unstaged, string unstagedError) = await RunGitWithErrorAsync(root, ["diff", "--binary", "--"], ct);
+            (int stagedCode, string staged, string stagedError) = await RunGitWithErrorAsync(root, ["diff", "--cached", "--binary", "--"], ct);
+            if (unstagedCode != 0 || stagedCode != 0)
+                throw new InvalidOperationException($"Could not fingerprint the Git candidate: {(unstagedError + " " + stagedError).Trim()}");
+            trackedDiff.Append(unstaged).Append(staged);
+        }
+
+        using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        AppendText(hash, commit ?? "<unborn-head>");
+        AppendText(hash, trackedDiff.ToString());
+        foreach (GitFileChangeDto change in status.Changes.OrderBy(item => item.Path, StringComparer.Ordinal).ThenBy(item => item.Status, StringComparer.Ordinal))
+        {
+            AppendText(hash, $"{change.Path}\0{change.Status}\0{change.IsStaged}\0");
+            string path = ResolveSafePath(root, change.Path);
+            if (!File.Exists(path))
+            {
+                AppendText(hash, "<missing>\0");
+                continue;
+            }
+
+            AppendText(hash, "<file>\0");
+            await using FileStream file = new(path, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            hash.AppendData(BitConverter.GetBytes(file.Length));
+            byte[] buffer = new byte[65536];
+            int read;
+            while ((read = await file.ReadAsync(buffer, ct)) > 0)
+                hash.AppendData(buffer.AsSpan(0, read));
+            AppendText(hash, "\0</file>\0");
+        }
+        return (commit, Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant());
+    }
+
+    private static void AppendText(IncrementalHash hash, string value)
+    {
+        byte[] bytes = Encoding.UTF8.GetBytes(value);
+        hash.AppendData(BitConverter.GetBytes(bytes.Length));
+        hash.AppendData(bytes);
+    }
+
     /// <summary>
     /// Lists registered worktrees and their current branch and commit information.
     /// </summary>

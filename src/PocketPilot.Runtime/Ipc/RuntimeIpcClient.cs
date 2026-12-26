@@ -75,6 +75,30 @@ public sealed class RuntimeIpcClient(string endpoint) : IRuntimeClient, IAsyncDi
     /// </summary>
     public Task<WorkspaceDto> EnsureWorkspaceAsync(string path, CancellationToken ct = default)
         => CallAsync<WorkspaceDto>(IpcJson.WorkspacesEnsure, new { path }, ct);
+    public Task<MissionDto> CreateMissionAsync(CreateMissionRequest request, CancellationToken ct = default)
+        => CallAsync<MissionDto>(IpcJson.MissionsCreate, request, ct);
+    public Task<MissionDto> WrapSessionAsync(WrapSessionMissionRequest request, CancellationToken ct = default)
+        => CallAsync<MissionDto>(IpcJson.MissionsWrapSession, request, ct);
+    public Task<IReadOnlyList<MissionDto>> ListMissionsAsync(string? workspacePath = null, CancellationToken ct = default)
+        => CallAsync<IReadOnlyList<MissionDto>>(IpcJson.MissionsList, new { workspacePath }, ct);
+    public Task<MissionDto?> GetMissionAsync(string missionId, CancellationToken ct = default)
+        => CallAsync<MissionDto?>(IpcJson.MissionsGet, new { missionId }, ct);
+    public Task<MissionCandidateDto?> GetMissionCandidateAsync(string missionId, CancellationToken ct = default)
+        => CallAsync<MissionCandidateDto?>(IpcJson.MissionsCandidate, new { missionId }, ct);
+    public Task<MissionVerificationCheckDto> RecordMissionVerificationCheckAsync(RecordMissionVerificationCheckRequest request, CancellationToken ct = default)
+        => CallAsync<MissionVerificationCheckDto>(IpcJson.MissionsVerificationRecord, request, ct);
+    public Task<MissionTaskDto> AddMissionTaskAsync(AddMissionTaskRequest request, CancellationToken ct = default)
+        => CallAsync<MissionTaskDto>(IpcJson.MissionsTasksAdd, request, ct);
+    public Task<MissionAttemptDto> StartMissionTaskAsync(StartMissionTaskRequest request, CancellationToken ct = default)
+        => CallAsync<MissionAttemptDto>(IpcJson.MissionsTasksStart, request, ct);
+    public Task<bool> CancelMissionTaskAsync(CancelMissionTaskRequest request, CancellationToken ct = default)
+        => CallAsync<bool>(IpcJson.MissionsTasksCancel, request, ct);
+    public Task<string> GetMissionDiffAsync(string missionId, CancellationToken ct = default)
+        => CallAsync<string>(IpcJson.MissionsDiff, new { missionId }, ct);
+    public Task<MissionDto> PauseMissionAsync(MissionControlRequest request, CancellationToken ct = default)
+        => CallAsync<MissionDto>(IpcJson.MissionsPause, request, ct);
+    public Task<MissionDto> ResumeMissionAsync(MissionControlRequest request, CancellationToken ct = default)
+        => CallAsync<MissionDto>(IpcJson.MissionsResume, request, ct);
     /// <summary>
     /// Lists sessions, optionally restricted to one workspace.
     /// </summary>

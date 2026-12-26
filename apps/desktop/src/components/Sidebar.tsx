@@ -14,6 +14,8 @@ import {
   Pencil,
   X,
   Workflow,
+  ListTodo,
+  House,
 } from 'lucide-react';
 import { useRuntimeStore } from '../store/useRuntimeStore';
 import type { SessionDto, WorkspaceDto } from '../types';
@@ -364,6 +366,17 @@ export function Sidebar() {
       </div>
 
       <div className="border-t border-zinc-800 p-2 space-y-0.5">
+        <p className="px-2.5 pb-1 pt-1 text-[9px] font-semibold uppercase tracking-[0.16em] text-zinc-500">Workspace</p>
+        <button
+          onClick={() => setActiveTab('home')}
+          className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium transition ${
+            activeTab === 'home' ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200'
+          }`}
+        >
+          <House className="h-3.5 w-3.5" />
+          Home
+        </button>
+
         <button
           onClick={() => setActiveTab('inbox')}
           className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-xs font-medium transition ${
@@ -384,15 +397,13 @@ export function Sidebar() {
         </button>
 
         <button
-          onClick={() => setActiveTab('village')}
+          onClick={() => setActiveTab('missions')}
           className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium transition ${
-            activeTab === 'village'
-              ? 'bg-amber-500/20 text-amber-200'
-              : 'text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200'
+            activeTab === 'missions' ? 'bg-violet-500/15 text-violet-200' : 'text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200'
           }`}
         >
-          <Landmark className="h-3.5 w-3.5 text-amber-400" />
-          Agent Village
+          <ListTodo className="h-3.5 w-3.5" />
+          Missions
         </button>
 
         <button
@@ -405,6 +416,17 @@ export function Sidebar() {
         >
           <Bot className="h-3.5 w-3.5" />
           Agents
+        </button>
+
+        <p className="px-2.5 pb-1 pt-3 text-[9px] font-semibold uppercase tracking-[0.16em] text-zinc-500">Tools</p>
+        <button
+          onClick={() => setActiveTab('village')}
+          className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium transition ${
+            activeTab === 'village' ? 'bg-amber-500/20 text-amber-200' : 'text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200'
+          }`}
+        >
+          <Landmark className="h-3.5 w-3.5 text-amber-400" />
+          Agent Village
         </button>
 
         <button
