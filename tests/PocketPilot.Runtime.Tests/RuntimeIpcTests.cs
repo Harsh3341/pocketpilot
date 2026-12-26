@@ -128,7 +128,7 @@ public sealed class RuntimeIpcTests : IDisposable
         TaskCompletionSource<TurnCompletedEvent> turnDone = new();
         List<RuntimeEvent> received = new();
 
-        Task subTask = Task.Run(async () =>
+        async Task ObserveAsync()
         {
             await foreach (RuntimeEvent ev in client.SubscribeEventsAsync(session.Id, cts.Token))
             {
@@ -140,9 +140,8 @@ public sealed class RuntimeIpcTests : IDisposable
                     break;
                 }
             }
-        });
-
-        await Task.Delay(100);
+        }
+        Task subTask = ObserveAsync();
         TurnModelOptionsDto modelOptions = new(model.Id, "high");
         await client.EnqueueTurnAsync(session.Id, "Run command", modelOptions: modelOptions);
 

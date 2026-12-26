@@ -173,10 +173,7 @@ public sealed class RuntimeIpcServer(PocketPilotRuntime runtime, string endpoint
                             ? sf.GetString()
                             : null;
 
-                        if (idElement is not null)
-                            await WriteLineAsync(ResultResponse(idElement.Value, new { subscribed = true }));
-
-                        subscriptionTask ??= Task.Run(async () =>
+                        async Task SubscribeAsync()
                         {
                             try
                             {
@@ -193,7 +190,10 @@ public sealed class RuntimeIpcServer(PocketPilotRuntime runtime, string endpoint
                             catch (OperationCanceledException) { }
                             catch (IOException) { }
                             catch (Exception ex) { Log.Debug($"IPC event stream ended: {ex.Message}"); }
-                        }, CancellationToken.None);
+                        }
+                        subscriptionTask ??= SubscribeAsync();
+                        if (idElement is not null)
+                            await WriteLineAsync(ResultResponse(idElement.Value, new { subscribed = true }));
                         continue;
                     }
 
