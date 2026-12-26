@@ -28,7 +28,7 @@ public sealed class WorkspaceFileGitService(AppConfig config)
         if (!Directory.Exists(target))
             throw new DirectoryNotFoundException($"Directory not found: {relativePath ?? "."}");
 
-        string rootFull = Path.GetFullPath(cwd);
+        string rootFull = ResolvePhysicalPath(config.ResolveProjectPath(cwd));
         List<FileEntryDto> entries = new();
 
         foreach (string dir in Directory.EnumerateDirectories(target)
@@ -162,8 +162,9 @@ public sealed class WorkspaceFileGitService(AppConfig config)
         string? targetRef = null,
         CancellationToken ct = default)
     {
-        string root = config.ResolveProjectPath(cwd);
-        string target = ResolveSafePath(root, relativePath);
+        string lexicalRoot = config.ResolveProjectPath(cwd);
+        string root = ResolvePhysicalPath(lexicalRoot);
+        string target = ResolveSafePath(lexicalRoot, relativePath);
         string normalizedRel = Path.GetRelativePath(root, target).Replace('\\', '/');
 
         string resolvedBase = string.IsNullOrWhiteSpace(baseRef) ? "HEAD" : baseRef.Trim();
@@ -254,7 +255,8 @@ public sealed class WorkspaceFileGitService(AppConfig config)
     /// </summary>
     public async Task<GitStatusDto> StageFilesAsync(string cwd, IReadOnlyList<string>? paths = null, CancellationToken ct = default)
     {
-        string root = config.ResolveProjectPath(cwd);
+        string lexicalRoot = config.ResolveProjectPath(cwd);
+        string root = ResolvePhysicalPath(lexicalRoot);
         List<string> args = ["add"];
         if (paths is null || paths.Count == 0)
         {
@@ -265,7 +267,7 @@ public sealed class WorkspaceFileGitService(AppConfig config)
             args.Add("--");
             foreach (string p in paths)
             {
-                string safe = ResolveSafePath(root, p);
+                string safe = ResolveSafePath(lexicalRoot, p);
                 args.Add(Path.GetRelativePath(root, safe).Replace('\\', '/'));
             }
         }
@@ -281,7 +283,8 @@ public sealed class WorkspaceFileGitService(AppConfig config)
     /// </summary>
     public async Task<GitStatusDto> UnstageFilesAsync(string cwd, IReadOnlyList<string>? paths = null, CancellationToken ct = default)
     {
-        string root = config.ResolveProjectPath(cwd);
+        string lexicalRoot = config.ResolveProjectPath(cwd);
+        string root = ResolvePhysicalPath(lexicalRoot);
         List<string> args = ["reset", "HEAD"];
         List<string> normalizedPaths = [];
         if (paths is { Count: > 0 })
@@ -289,7 +292,7 @@ public sealed class WorkspaceFileGitService(AppConfig config)
             args.Add("--");
             foreach (string p in paths)
             {
-                string safe = ResolveSafePath(root, p);
+                string safe = ResolveSafePath(lexicalRoot, p);
                 string rel = Path.GetRelativePath(root, safe).Replace('\\', '/');
                 normalizedPaths.Add(rel);
                 args.Add(rel);
