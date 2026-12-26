@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Check, Copy } from 'lucide-react';
@@ -74,8 +74,8 @@ function CodeBlock({
   );
 }
 
-export function MarkdownMessage({ content, cwd }: MarkdownMessageProps) {
-  const { openWorkspaceFile } = useRuntimeStore();
+export const MarkdownMessage = memo(function MarkdownMessage({ content, cwd }: MarkdownMessageProps) {
+  const openWorkspaceFile = useRuntimeStore((state) => state.openWorkspaceFile);
 
   return (
     <div className="prose prose-invert max-w-none text-sm leading-relaxed text-zinc-200 space-y-2 break-words">
@@ -174,4 +174,4 @@ export function MarkdownMessage({ content, cwd }: MarkdownMessageProps) {
       </ReactMarkdown>
     </div>
   );
-}
+});
