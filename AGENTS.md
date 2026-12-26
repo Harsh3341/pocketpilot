@@ -75,6 +75,8 @@ npm.cmd run build
 npm.cmd start           # Launches Electron IDE (auto-starts detached PocketPilot.exe runtime)
 ```
 
+For repeated local edits in `apps/desktop`, use `npm.cmd run typecheck:quick` to reuse separate renderer and Electron check caches under `.data/`. Add `-- --watch` to keep checking while you edit. Stop the watcher when done. After dependency changes or a branch switch, use `npm.cmd run typecheck:quick -- --force` to refresh both caches. Keep the full typecheck and build above for final verification.
+
 ### Build Windows Setup Installer (`PocketPilot-Setup-0.3.0.exe`)
 ```powershell
 .\scripts\package-desktop.ps1
