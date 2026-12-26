@@ -16,8 +16,8 @@ public sealed partial class WorkspaceFileGitService
         string destination = config.ResolveProjectPath(destinationDirectory);
         if (string.Equals(source, destination, StringComparison.OrdinalIgnoreCase) || files.Count == 0)
             throw new InvalidOperationException("A separate candidate with changed files is required.");
-        RejectLinks(source);
-        RejectLinks(destination);
+        RejectLinksWithinAllowedRoot(source);
+        RejectLinksWithinAllowedRoot(destination);
 
         async Task CheckDestination()
         {
@@ -67,8 +67,8 @@ public sealed partial class WorkspaceFileGitService
                 throw new InvalidOperationException("Unsafe candidate path.");
             string sourcePath = ResolveSafePath(source, relative);
             string target = ResolveSafePath(destination, relative);
-            RejectLinks(Path.Combine(source, relative));
-            RejectLinks(Path.Combine(destination, relative));
+            RejectLinksWithinAllowedRoot(Path.Combine(source, relative));
+            RejectLinksWithinAllowedRoot(Path.Combine(destination, relative));
             if (Directory.Exists(target) || Directory.Exists(sourcePath)) throw new InvalidOperationException("Directory changes require manual integration.");
             byte[]? before = File.Exists(target) ? await ReadBounded(target, ct) : null;
             byte[]? after = file.Status == "D" ? null : File.Exists(sourcePath) ? await ReadBounded(sourcePath, ct)
@@ -99,7 +99,7 @@ public sealed partial class WorkspaceFileGitService
             foreach (var file in prepared)
             {
                 ct.ThrowIfCancellationRequested();
-                RejectLinks(Path.Combine(destination, file.Relative));
+                RejectLinksWithinAllowedRoot(Path.Combine(destination, file.Relative));
                 if (!await Matches(file.Target, file.Before, ct))
                     throw new InvalidOperationException($"Destination changed during application: '{file.Relative}'.");
                 // Track before writing so a partial write is also considered for recovery.
@@ -114,7 +114,7 @@ public sealed partial class WorkspaceFileGitService
             {
                 try
                 {
-                    RejectLinks(Path.Combine(destination, file.Relative));
+                    RejectLinksWithinAllowedRoot(Path.Combine(destination, file.Relative));
                     if (await Matches(file.Target, file.Before, CancellationToken.None)) continue;
                     if (!await Matches(file.Target, file.After, CancellationToken.None)) { unresolved.Add(file.Relative); continue; }
                     await Write(file.Target, file.Before, null, CancellationToken.None);
@@ -164,17 +164,31 @@ public sealed partial class WorkspaceFileGitService
         if (!OperatingSystem.IsWindows() && mode.HasValue) File.SetUnixFileMode(path, mode.Value);
     }
 
-    private static void RejectLinks(string path)
+    private void RejectLinksWithinAllowedRoot(string path)
     {
-        for (string? current = Path.GetFullPath(path); current is not null; current = Path.GetDirectoryName(current))
+        string full = Path.GetFullPath(path);
+        foreach (string allowedRoot in config.AllowedRoots)
         {
-            try
+            string root = Path.GetFullPath(allowedRoot);
+            if (!IsSameOrDescendant(full, root)) continue;
+            string relative = Path.GetRelativePath(root, full);
+            string current = ResolvePhysicalPath(root);
+            if (relative == ".") return;
+            foreach (string segment in relative.Split(
+                [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar],
+                StringSplitOptions.RemoveEmptyEntries))
             {
-                if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
-                    throw new InvalidOperationException("Symbolic links and junctions require manual integration.");
+                current = Path.Combine(current, segment);
+                try
+                {
+                    if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
+                        throw new InvalidOperationException("Symbolic links and junctions require manual integration.");
+                }
+                catch (FileNotFoundException) { }
+                catch (DirectoryNotFoundException) { }
             }
-            catch (FileNotFoundException) { }
-            catch (DirectoryNotFoundException) { }
+            return;
         }
+        throw new InvalidOperationException("Candidate path is outside configured workspace roots.");
     }
 }
