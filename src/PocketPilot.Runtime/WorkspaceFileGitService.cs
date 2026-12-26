@@ -276,7 +276,7 @@ public sealed class WorkspaceFileGitService(AppConfig config)
         if (code != 0)
             throw new InvalidOperationException($"git add failed: {stderr.Trim()}");
 
-        return await GetGitStatusAsync(root, ct);
+        return await GetGitStatusAsync(lexicalRoot, ct);
     }
     /// <summary>
     /// Removes selected paths from the Git index without modifying working-tree files.
@@ -314,7 +314,7 @@ public sealed class WorkspaceFileGitService(AppConfig config)
             throw new InvalidOperationException($"git reset failed: {stderr.Trim()}");
         }
 
-        return await GetGitStatusAsync(root, ct);
+        return await GetGitStatusAsync(lexicalRoot, ct);
     }
     /// <summary>
     /// Commits staged changes, optionally staging all eligible workspace changes first.

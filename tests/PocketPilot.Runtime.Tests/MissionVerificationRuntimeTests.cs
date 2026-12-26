@@ -253,7 +253,7 @@ public sealed class MissionVerificationRuntimeTests : IDisposable
         await using RuntimeIpcServer server = new(runtime, endpoint);
         await server.StartAsync();
         await using RuntimeIpcClient client = new(endpoint);
-        string command = OperatingSystem.IsWindows() ? "ping.exe -n 15 127.0.0.1" : "sleep 15";
+        string command = OperatingSystem.IsWindows() ? "node.exe -e \"setTimeout(() => {}, 15000)\"" : "sleep 15";
         var mission = await client.CreateMissionAsync(new(workspace, "Cancel check"));
         var task = await client.AddMissionTaskAsync(new(mission.Id, "Prepare", "implementer", RequiredChecks: [command]));
         await client.StartMissionTaskAsync(new(mission.Id, task.Id));
@@ -263,7 +263,11 @@ public sealed class MissionVerificationRuntimeTests : IDisposable
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             client.RunMissionVerificationCheckAsync(new(mission.Id, command, CandidateId: "stale")));
         var run = client.RunMissionVerificationCheckAsync(new(mission.Id, command, OperationId: "current"));
-        await Task.Delay(750);
+        while (!runtime.IsMissionVerificationRunning(mission.Id, "current"))
+        {
+            if (run.IsCompleted) await run;
+            await Task.Delay(20, deadline.Token);
+        }
         Assert.False(await client.CancelMissionVerificationAsync(new(mission.Id, "other")).WaitAsync(TimeSpan.FromSeconds(4)));
         Assert.True(await client.CancelMissionVerificationAsync(new(mission.Id, "current")));
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() => run.WaitAsync(TimeSpan.FromSeconds(5)));

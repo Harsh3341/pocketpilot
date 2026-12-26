@@ -107,6 +107,10 @@ public sealed class SqliteSessionStore : IDisposable
                     summary TEXT
                 );
                 CREATE INDEX IF NOT EXISTS idx_mission_tasks_mission ON mission_tasks(mission_id);
+                CREATE TABLE IF NOT EXISTS mission_task_estimates (
+                    task_id TEXT PRIMARY KEY REFERENCES mission_tasks(id) ON DELETE CASCADE,
+                    estimated_minutes INTEGER NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS mission_attempts (
                     id TEXT PRIMARY KEY,
                     task_id TEXT NOT NULL REFERENCES mission_tasks(id) ON DELETE CASCADE,
@@ -282,6 +286,8 @@ public sealed class SqliteSessionStore : IDisposable
             EnsureColumnExists(conn, "missions", "baseline_status_json", "TEXT");
             EnsureColumnExists(conn, "missions", "baseline_captured_at", "TEXT");
             EnsureColumnExists(conn, "missions", "max_concurrency", "INTEGER NOT NULL DEFAULT 1");
+            EnsureColumnExists(conn, "missions", "max_dispatch_turns", "INTEGER");
+            EnsureColumnExists(conn, "missions", "max_elapsed_seconds", "INTEGER");
             EnsureColumnExists(conn, "turns", "input_tokens", "INTEGER");
             EnsureColumnExists(conn, "turns", "output_tokens", "INTEGER");
             EnsureColumnExists(conn, "turns", "cache_read_tokens", "INTEGER");
@@ -344,11 +350,13 @@ public sealed class SqliteSessionStore : IDisposable
     }
 
     /// <summary>Creates a mission once per optional caller-supplied request ID.</summary>
-    public MissionDto CreateMission(string workspacePath, string goal, string mode = "Auto", string? requestId = null, int maxConcurrency = 1)
+    public MissionDto CreateMission(string workspacePath, string goal, string mode = "Auto", string? requestId = null, int maxConcurrency = 1, int? maxDispatchTurns = null, int? maxElapsedSeconds = null)
     {
         if (string.IsNullOrWhiteSpace(workspacePath)) throw new ArgumentException("Workspace path is required.", nameof(workspacePath));
         if (string.IsNullOrWhiteSpace(goal)) throw new ArgumentException("Mission goal is required.", nameof(goal));
         if (maxConcurrency is < 1 or > 4) throw new ArgumentOutOfRangeException(nameof(maxConcurrency), "Mission concurrency must be between 1 and 4.");
+        if (maxDispatchTurns is <= 0) throw new ArgumentOutOfRangeException(nameof(maxDispatchTurns));
+        if (maxElapsedSeconds is <= 0) throw new ArgumentOutOfRangeException(nameof(maxElapsedSeconds));
         string fullPath = Path.GetFullPath(workspacePath);
         DateTimeOffset now = DateTimeOffset.UtcNow;
         lock (_lock)
@@ -363,13 +371,15 @@ public sealed class SqliteSessionStore : IDisposable
             }
             string id = Guid.NewGuid().ToString("N");
             using SqliteCommand insert = conn.CreateCommand();
-            insert.CommandText = "INSERT INTO missions(id, request_id, workspace_path, goal, status, mode, created_at, updated_at, max_concurrency) VALUES($id,$requestId,$path,$goal,'Draft',$mode,$now,$now,$concurrency);";
+            insert.CommandText = "INSERT INTO missions(id, request_id, workspace_path, goal, status, mode, created_at, updated_at, max_concurrency,max_dispatch_turns,max_elapsed_seconds) VALUES($id,$requestId,$path,$goal,'Draft',$mode,$now,$now,$concurrency,$turns,$seconds);";
             insert.Parameters.AddWithValue("$id", id);
             insert.Parameters.AddWithValue("$requestId", (object?)requestId?.Trim() ?? DBNull.Value);
             insert.Parameters.AddWithValue("$path", fullPath);
             insert.Parameters.AddWithValue("$goal", goal.Trim());
             insert.Parameters.AddWithValue("$mode", string.IsNullOrWhiteSpace(mode) ? "Auto" : mode.Trim());
             insert.Parameters.AddWithValue("$concurrency", maxConcurrency);
+            insert.Parameters.AddWithValue("$turns", (object?)maxDispatchTurns ?? DBNull.Value);
+            insert.Parameters.AddWithValue("$seconds", (object?)maxElapsedSeconds ?? DBNull.Value);
             insert.Parameters.AddWithValue("$now", now.ToString("O"));
             insert.ExecuteNonQuery();
             return GetMissionCore(conn, id)!;
@@ -600,6 +610,79 @@ public sealed class SqliteSessionStore : IDisposable
         }
     }
 
+    public void ApplyMissionPlan(ApplyMissionPlanRequest request)
+    {
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            MissionDto mission = GetMissionCore(conn, request.MissionId)
+                ?? throw new InvalidOperationException("Mission was not found.");
+            if (mission.Sequence != request.ExpectedSequence)
+                throw new InvalidOperationException("The mission changed. Validate the plan again.");
+            if (mission.Tasks.Any(t => t.Status == "Running"))
+                throw new InvalidOperationException("Wait for running tasks before applying a plan.");
+            MissionPlanValidation validation = MissionPlanValidator.Validate(request.Proposal, mission);
+            if (!validation.IsValid) throw new InvalidOperationException(string.Join(" ", validation.Errors));
+            if (request.Proposal.Tasks.Any(t => t.Permissions.Count > 0))
+                throw new InvalidOperationException("Scoped permissions cannot be enforced by this runtime. Remove requested permissions before applying.");
+            if (validation.RequiresExpansionApproval && !request.ApproveScopeExpansion)
+                throw new InvalidOperationException("Write scope expansion requires explicit approval.");
+
+            Dictionary<string, ProposedMissionTask> drafts = request.Proposal.Tasks.ToDictionary(t => t.Id, StringComparer.Ordinal);
+            Dictionary<string, MissionTaskDto> previous = mission.Tasks.ToDictionary(t => t.Id, StringComparer.Ordinal);
+            foreach (MissionTaskDto task in mission.Tasks.Where(t => t.Status == "Completed" || t.Attempts.Count > 0))
+            {
+                if (!drafts.TryGetValue(task.Id, out ProposedMissionTask? draft) ||
+                    task.Name != draft.Name || task.Role != draft.Role ||
+                    !task.DependsOn.SequenceEqual(draft.DependsOn) ||
+                    !task.WriteScope.SequenceEqual(draft.WriteScope) ||
+                    !task.RequiredChecks.SequenceEqual(draft.RequiredChecks) ||
+                    (task.EstimatedMinutes.HasValue && task.EstimatedMinutes != draft.EstimatedMinutes))
+                    throw new InvalidOperationException($"Task '{task.Id}' has execution history and must be preserved.");
+            }
+
+            Dictionary<string, string> ids = request.Proposal.Tasks.ToDictionary(t => t.Id,
+                t => previous.ContainsKey(t.Id) ? t.Id : Guid.NewGuid().ToString("N"), StringComparer.Ordinal);
+            using SqliteTransaction tx = conn.BeginTransaction();
+            using (SqliteCommand update = conn.CreateCommand())
+            {
+                update.Transaction = tx;
+                update.CommandText = "UPDATE missions SET status=CASE WHEN status='Paused' THEN status ELSE 'Pending' END,updated_at=$now,sequence=sequence+1 WHERE id=$id AND sequence=$sequence;";
+                update.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToString("O"));
+                update.Parameters.AddWithValue("$id", mission.Id);
+                update.Parameters.AddWithValue("$sequence", request.ExpectedSequence);
+                if (update.ExecuteNonQuery() != 1) throw new InvalidOperationException("The mission changed. Validate the plan again.");
+            }
+            foreach (MissionTaskDto task in mission.Tasks.Where(t => !drafts.ContainsKey(t.Id)))
+            {
+                using SqliteCommand delete = conn.CreateCommand(); delete.Transaction = tx;
+                delete.CommandText = "DELETE FROM mission_tasks WHERE id=$id AND mission_id=$mission;";
+                delete.Parameters.AddWithValue("$id", task.Id); delete.Parameters.AddWithValue("$mission", mission.Id);
+                delete.ExecuteNonQuery();
+            }
+            foreach (ProposedMissionTask task in request.Proposal.Tasks)
+            {
+                using SqliteCommand write = conn.CreateCommand(); write.Transaction = tx;
+                write.CommandText = previous.ContainsKey(task.Id)
+                    ? "UPDATE mission_tasks SET name=$name,role=$role,depends_on_json=$deps,write_scope_json=$scope,required_checks_json=$checks WHERE id=$id AND mission_id=$mission;"
+                    : "INSERT INTO mission_tasks(id,mission_id,name,role,status,depends_on_json,write_scope_json,required_checks_json) VALUES($id,$mission,$name,$role,'Pending',$deps,$scope,$checks);";
+                write.Parameters.AddWithValue("$id", ids[task.Id]); write.Parameters.AddWithValue("$mission", mission.Id);
+                write.Parameters.AddWithValue("$name", task.Name); write.Parameters.AddWithValue("$role", task.Role);
+                write.Parameters.AddWithValue("$deps", JsonSerializer.Serialize(task.DependsOn.Select(id => ids[id])));
+                write.Parameters.AddWithValue("$scope", JsonSerializer.Serialize(task.WriteScope));
+                write.Parameters.AddWithValue("$checks", JsonSerializer.Serialize(task.RequiredChecks));
+                write.ExecuteNonQuery();
+                using SqliteCommand estimate = conn.CreateCommand(); estimate.Transaction = tx;
+                estimate.CommandText = "INSERT INTO mission_task_estimates(task_id,estimated_minutes) VALUES($id,$minutes) ON CONFLICT(task_id) DO UPDATE SET estimated_minutes=excluded.estimated_minutes;";
+                estimate.Parameters.AddWithValue("$id", ids[task.Id]); estimate.Parameters.AddWithValue("$minutes", task.EstimatedMinutes);
+                estimate.ExecuteNonQuery();
+            }
+            InsertMissionEvent(conn, tx, mission.Id, "PlanApplied", "Pending",
+                request.ApproveScopeExpansion ? "Plan applied with explicit scope approval." : "Plan applied.", null, DateTimeOffset.UtcNow);
+            tx.Commit();
+        }
+    }
+
     public MissionTaskDto AddMissionTask(AddMissionTaskRequest request)
     {
         if (string.IsNullOrWhiteSpace(request.Name) || string.IsNullOrWhiteSpace(request.Role)) throw new ArgumentException("Task name and role are required.");
@@ -656,6 +739,10 @@ public sealed class SqliteSessionStore : IDisposable
                 throw new InvalidOperationException($"Mission concurrency limit of {missionSnapshot.MaxConcurrency} is already in use.");
             if (missionSnapshot.Status == "Paused")
                 throw new InvalidOperationException("Resume the mission before starting a task.");
+            if (MissionDispatchBudget.GetExhaustion(missionSnapshot, DateTimeOffset.UtcNow) is string budgetReason)
+                throw new InvalidOperationException(budgetReason);
+            if (taskSnapshot.Status == "Failed" && MissionFailurePolicy.EvaluateRepair(taskSnapshot.Attempts) is { Allowed: false } repair)
+                throw new InvalidOperationException(repair.Reason);
             if (runningTasks.Any(running => !MissionTaskGraph.AreWriteScopesDisjoint(taskSnapshot, running)))
                 throw new InvalidOperationException("Concurrent tasks need explicit, disjoint write scopes.");
             using SqliteTransaction tx = conn.BeginTransaction();
@@ -872,7 +959,7 @@ public sealed class SqliteSessionStore : IDisposable
     private static MissionDto? GetMissionCore(SqliteConnection conn, string id)
     {
         using SqliteCommand cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT id,workspace_path,goal,status,mode,created_at,updated_at,sequence,base_commit,error,source_session_id,baseline_status_json,baseline_captured_at,max_concurrency FROM missions WHERE id=$id;";
+        cmd.CommandText = "SELECT id,workspace_path,goal,status,mode,created_at,updated_at,sequence,base_commit,error,source_session_id,baseline_status_json,baseline_captured_at,max_concurrency,max_dispatch_turns,max_elapsed_seconds FROM missions WHERE id=$id;";
         cmd.Parameters.AddWithValue("$id", id);
         using SqliteDataReader reader = cmd.ExecuteReader();
         if (!reader.Read()) return null;
@@ -883,10 +970,12 @@ public sealed class SqliteSessionStore : IDisposable
         string? baselineStatusJson = reader.IsDBNull(11) ? null : reader.GetString(11);
         DateTimeOffset? baselineCapturedAt = reader.IsDBNull(12) ? null : DateTimeOffset.Parse(reader.GetString(12));
         int maxConcurrency = reader.GetInt32(13);
+        int? maxDispatchTurns = reader.IsDBNull(14) ? null : reader.GetInt32(14);
+        int? maxElapsedSeconds = reader.IsDBNull(15) ? null : reader.GetInt32(15);
         reader.Close();
-        using SqliteCommand tasks = conn.CreateCommand(); tasks.CommandText = "SELECT id,name,role,status,depends_on_json,write_scope_json,required_checks_json,summary FROM mission_tasks WHERE mission_id=$id ORDER BY rowid;"; tasks.Parameters.AddWithValue("$id", id);
+        using SqliteCommand tasks = conn.CreateCommand(); tasks.CommandText = "SELECT id,name,role,status,depends_on_json,write_scope_json,required_checks_json,summary,(SELECT estimated_minutes FROM mission_task_estimates e WHERE e.task_id=mission_tasks.id) FROM mission_tasks WHERE mission_id=$id ORDER BY rowid;"; tasks.Parameters.AddWithValue("$id", id);
         using SqliteDataReader taskReader = tasks.ExecuteReader(); List<MissionTaskDto> taskList = [];
-        while (taskReader.Read()) taskList.Add(new MissionTaskDto(taskReader.GetString(0), id, taskReader.GetString(1), taskReader.GetString(2), taskReader.GetString(3), JsonSerializer.Deserialize<string[]>(taskReader.GetString(4)) ?? [], JsonSerializer.Deserialize<string[]>(taskReader.GetString(5)) ?? [], JsonSerializer.Deserialize<string[]>(taskReader.GetString(6)) ?? [], [], taskReader.IsDBNull(7) ? null : taskReader.GetString(7)));
+        while (taskReader.Read()) taskList.Add(new MissionTaskDto(taskReader.GetString(0), id, taskReader.GetString(1), taskReader.GetString(2), taskReader.GetString(3), JsonSerializer.Deserialize<string[]>(taskReader.GetString(4)) ?? [], JsonSerializer.Deserialize<string[]>(taskReader.GetString(5)) ?? [], JsonSerializer.Deserialize<string[]>(taskReader.GetString(6)) ?? [], [], taskReader.IsDBNull(7) ? null : taskReader.GetString(7)) { EstimatedMinutes = taskReader.IsDBNull(8) ? null : taskReader.GetInt32(8) });
         taskReader.Close();
         for (int i = 0; i < taskList.Count; i++)
         {
@@ -963,6 +1052,8 @@ public sealed class SqliteSessionStore : IDisposable
                 : JsonSerializer.Deserialize<GitFileChangeDto[]>(baselineStatusJson) ?? [],
             BaselineCapturedAt = baselineCapturedAt,
             MaxConcurrency = maxConcurrency,
+            MaxDispatchTurns = maxDispatchTurns,
+            MaxElapsedSeconds = maxElapsedSeconds,
             IntegrationCandidate = integrationCandidate,
         };
     }

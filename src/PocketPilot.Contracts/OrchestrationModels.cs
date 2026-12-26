@@ -6,7 +6,8 @@ namespace PocketPilot.Contracts;
 public sealed record CrossAgentReviewRequest(
     string SourceSessionId,
     string ReviewerProvider,
-    string? Instructions = null);
+    string? Instructions = null,
+    string? MissionId = null);
 
 /// <summary>
 /// Result of launching a cross-agent review turn.

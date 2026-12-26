@@ -15,6 +15,33 @@ public sealed class GitWorkflowTests : IDisposable
     private readonly string _tempDir;
     private readonly AppConfig _config;
     private readonly WorkspaceFileGitService _service;
+
+    [Fact]
+    public async Task MissionReviewContext_IncludesCommittedAndNewFiles()
+    {
+        RunGit(_tempDir, "init");
+        RunGit(_tempDir, "config", "user.email", "test@example.com");
+        RunGit(_tempDir, "config", "user.name", "Test User");
+        await File.WriteAllTextAsync(Path.Combine(_tempDir, "existing.txt"), "before");
+        RunGit(_tempDir, "add", "existing.txt");
+        RunGit(_tempDir, "commit", "-m", "base");
+        string baseline = (await _service.GetCandidateFingerprintAsync(_tempDir)).Commit!;
+        await File.WriteAllTextAsync(Path.Combine(_tempDir, "existing.txt"), "after");
+        RunGit(_tempDir, "add", "existing.txt");
+        RunGit(_tempDir, "commit", "-m", "change");
+        await File.WriteAllTextAsync(Path.Combine(_tempDir, "new.txt"), "new content");
+        MissionDto mission = new("mission", _tempDir, "Implement feature", "Running", "Auto",
+            DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, [], BaseCommit: baseline)
+        {
+            IntegrationCandidate = new("mission", _tempDir, "Ready", DateTimeOffset.UtcNow,
+                [new("existing.txt", "M"), new("new.txt", "A")])
+        };
+        string context = await new PocketPilot.Runtime.Orchestration.MissionReviewContext(_service).BuildAsync(mission);
+        Assert.Contains("before", context);
+        Assert.Contains("after", context);
+        Assert.Contains("new content", context);
+        Assert.Contains("Coverage: 2 of 2", context);
+    }
     /// <summary>
     /// Creates an isolated repository root and configures the workspace Git service.
     /// Git mutations in these tests therefore cannot affect the user's repository.
