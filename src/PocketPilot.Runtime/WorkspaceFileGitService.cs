@@ -1023,6 +1023,7 @@ public sealed class WorkspaceFileGitService(AppConfig config)
                 StandardOutputEncoding = Encoding.UTF8,
                 StandardErrorEncoding = Encoding.UTF8,
             };
+            psi.Environment["GIT_OPTIONAL_LOCKS"] = "0";
             foreach (string arg in args) psi.ArgumentList.Add(arg);
 
             using Process? p = Process.Start(psi);
