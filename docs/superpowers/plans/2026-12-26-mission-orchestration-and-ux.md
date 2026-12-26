@@ -1,6 +1,6 @@
 # PocketPilot implementation plan for orchestration and desktop UX
 
-**Status** In progress · **Next** Phase 1 completion · **First usable release** Phase 5
+**Status** In progress · **Next** Isolated integration candidate and check execution · **First usable release** Phase 5
 
 One mission owns a user goal, the work required to achieve it, the evidence behind the result and the final decision. A user opening any mission should immediately see what is happening, what needs their attention and which changes have been verified.
 
@@ -38,7 +38,7 @@ Today [AgentsPane](../../../apps/desktop/src/components/AgentsPane.tsx) launches
 - [x] Render mission/task status and the attempt activity timeline, with loading, disconnected, error and retry states.
 - [x] Add a Missions sidebar entry, goal composer, workspace and Auto/Manual mode selection, mission creation, recent mission list, default implementer task, task start/retry/stop controls and persisted attempt progress.
 
-**Implementation note** Mission create/list/get, task persistence, task hydration, worktree-backed dispatch, attempt tracking, cancellation and sequential Auto-mode dependency scheduling are wired. Manual mode leaves ready dependencies pending. Session wrapping, populated-database migration coverage, durable mission history and Home composer are implemented. Phase 2 still needs concurrency controls and event catch-up/live update semantics.
+**Implementation note** Mission create/list/get, task persistence, task hydration, worktree-backed dispatch, attempt tracking, cancellation and sequential Auto-mode dependency scheduling are wired. Manual mode leaves ready dependencies pending. Session wrapping, populated-database migration coverage, durable mission history, Home composer and incremental mission-event catch-up are implemented. Phase 2 still needs configurable concurrency.
 
 **Latest verification** After task dependency enforcement and graph tests, the Release solution build passed with 0 warnings and 0 errors, and all 82 tests passed with 3 skips. Desktop typecheck and production build passed before that persistence-only edit and are unaffected by its C# changes.
 
@@ -56,11 +56,12 @@ Today [AgentsPane](../../../apps/desktop/src/components/AgentsPane.tsx) launches
 - [x] Persist attempts before dispatch. Support cancel, explicit retry after failure/cancellation, and startup reconciliation for completed, interrupted, or pre-turn attempts.
 - [x] Add pause and resume operations. Pause lets the current task finish and holds subsequent Auto tasks. Resume schedules the next ready task.
 - [ ] Add configurable concurrency and durable mission event streaming.
+  - [x] Add an incremental `missions.events` cursor API with duplicate-safe sequence ordering and snapshot resynchronization when a cursor is invalid.
   - [x] Persist per-mission ordered events and load them in mission snapshots.
   - [x] Render persisted mission events in the Missions view.
   - [x] Persist terminal attempt and startup-recovery events in the same SQLite transaction as their state transitions.
   - [x] Refresh mission snapshots while work is running so newly persisted events appear without duplicate timeline entries.
-  - [ ] Add incremental since-sequence delivery and explicit gap recovery.
+  - [x] Add incremental since-sequence delivery and explicit gap recovery, with duplicate-safe UI application and snapshot reload when a cursor is invalid.
 - [x] Add Home, Missions, Inbox and Agents as the primary navigation. Keep Village, Usage, Connections and Plugins under Tools.
 - [x] Group missions by project in collapsible workspace sections.
 - [ ] Complete the remaining navigation/layout migration.
@@ -93,9 +94,17 @@ Today [AgentsPane](../../../apps/desktop/src/components/AgentsPane.tsx) launches
 - [x] Pin a base commit and record pre-existing edits. Explain excluded local changes in the mission view. Keep the single-writer fallback explicit if Git isolation is unavailable.
 - [x] Let the user choose isolated worktree or main-workspace execution before the first task, then lock that target for the mission.
 - [ ] Detect overlapping scopes before launch and unexpected edits after execution. Serialize overlapping writers or request a revised split. Preserve dirty worktrees and partial results on failure.
-- [ ] Capture each task's changed files, including new files, and produce an integration candidate in a separate worktree. Apply changes in dependency order. Stop on conflicts and show affected files, responsible tasks and recovery options.
+  - [x] Show normalized write-scope overlaps between independent tasks in the planning inspector, identify both tasks and affected paths, and explain that dependency-ordered tasks are exempt.
+- [x] Display captured per-attempt changed-file manifests in the task inspector, including status and available line counts.
+  - [ ] Capture each task's changed files, including new files, and produce an integration candidate in a separate worktree. Apply changes in dependency order. Stop on conflicts and show affected files, responsible tasks and recovery options.
+    - [x] Persist changed-file manifests per attempt and expose them in the task inspector, including staged-only changes and unknown line counts for untracked files.
+    - [x] Build a separate candidate worktree from the pinned mission baseline and copy the serialized task output into it, preserving the main checkout and original task worktree.
+    - [x] Block main-workspace candidate creation when attempt paths overlap pre-existing dirty paths, preserving the checkout and showing a recovery message.
+    - [ ] Merge independently executed task worktrees in dependency order and stop on conflicts with affected tasks and recovery options. Current sequential scheduling does not provide separate task outputs to merge.
 - [x] Add a live mission/task list, polling attempt activity, task start/stop/retry controls and a keyboard-operable diff summary inspection action.
 - [ ] Add a selectable dependency graph and contextual inspector with files, elapsed time and usage.
+
+**Candidate verification** The focused changed-file and integration-candidate tests passed 4/4. The desktop typecheck and production build passed. `git diff --check` passed. The current candidate copies the final serialized task output because sequential tasks share one worktree. Independent worker-worktree merging and conflict resolution remain open.
 
 **Exit demo** Combine two independent edits. Introduce a same-file conflict and show that integration pauses, both results remain available and the user's checkout is unchanged.
 
@@ -138,7 +147,7 @@ Today [AgentsPane](../../../apps/desktop/src/components/AgentsPane.tsx) launches
 ### [ ] 9. Comparative evaluation and rollout — `F-mission-evaluation`
 
 - [x] Add offline manifest fixtures for a simple edit, multi-layer feature, conflicting edits, failing checks, interruption and provider exhaustion. Add a validator that checks the fixture pack without executing provider commands.
-- [ ] Begin collecting comparable baseline fixtures and results in Phase 1. Extend the validator into a deterministic disposable-repository runner using fake providers.
+  - [x] Extend the validator into a deterministic disposable-repository runner using fake scripted provider writes. The runner validates scenario ordering, conflict preservation, check-result gates, interruption recovery and quota pause without executing fixture command strings or PocketPilot's live runtime. Begin collecting comparable baseline fixtures and results in Phase 1 remains open.
 - [ ] Compare existing PocketPilot, the new engine and standalone providers on matched revisions, instructions, model settings and budgets. Repeat runs. Score blinded diffs and independent checks. Report failures, sample size, median duration, human interventions and comparable usage per successful task.
 - [ ] Test first-time and returning users on starting work, locating blockers, resolving approvals and reviewing changes. Record completion rates and time without coaching.
 - [ ] Roll out behind an opt-in flag, then widen only after the gates below pass. Retain the legacy path until migration and rollback have been exercised.

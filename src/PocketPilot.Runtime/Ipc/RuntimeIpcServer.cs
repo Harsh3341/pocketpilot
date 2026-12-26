@@ -244,9 +244,13 @@ public sealed class RuntimeIpcServer(PocketPilotRuntime runtime, string endpoint
 
             case IpcJson.MissionsGet:
                 return await runtime.GetMissionAsync(RequireString(p, "missionId"), ct);
+            case IpcJson.MissionsEvents:
+                return await runtime.GetMissionEventsAfterAsync(RequireString(p, "missionId"), RequireLong(p, "afterSequence"), ct);
 
             case IpcJson.MissionsCandidate:
                 return await runtime.GetMissionCandidateAsync(RequireString(p, "missionId"), ct);
+            case IpcJson.MissionsIntegrationCreate:
+                return await runtime.CreateMissionIntegrationCandidateAsync(RequireString(p, "missionId"), ct);
 
             case IpcJson.MissionsVerificationRecord:
                 return await runtime.RecordMissionVerificationCheckAsync(p.Deserialize<RecordMissionVerificationCheckRequest>(IpcJson.Options)
@@ -694,6 +698,11 @@ public sealed class RuntimeIpcServer(PocketPilotRuntime runtime, string endpoint
 
     private static string RequireString(JsonElement p, string name)
         => OptionalString(p, name) ?? throw new InvalidOperationException($"Missing required parameter '{name}'.");
+
+    private static long RequireLong(JsonElement p, string name)
+        => p.ValueKind == JsonValueKind.Object && p.TryGetProperty(name, out JsonElement value) && value.TryGetInt64(out long result)
+            ? result
+            : throw new InvalidOperationException($"Missing or invalid numeric parameter '{name}'.");
 
     private static string? OptionalString(JsonElement p, string name)
         => p.ValueKind == JsonValueKind.Object &&

@@ -613,6 +613,111 @@ public sealed class WorkspaceFileGitService(AppConfig config)
         return new MissionBaselineDto(commit, status.Changes.ToArray());
     }
 
+    /// <summary>Captures content fingerprints for changed paths before a mission attempt runs.</summary>
+    public async Task<MissionFileSnapshot> CaptureMissionFileSnapshotAsync(string cwd, CancellationToken ct = default)
+    {
+        string root = config.ResolveProjectPath(cwd);
+        GitStatusDto status = await GetGitStatusAsync(root, ct);
+        Dictionary<string, MissionFileSnapshotEntry> snapshot = new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        if (!status.IsGitRepo) return new MissionFileSnapshot(null, snapshot);
+
+        (int headCode, string headOutput) = await RunGitAsync(root, ["rev-parse", "--verify", "HEAD"], ct);
+        string? head = headCode == 0 && !string.IsNullOrWhiteSpace(headOutput) ? headOutput.Trim() : null;
+        foreach (GitFileChangeDto change in status.Changes)
+            snapshot[change.Path] = new(await GetMissionFileFingerprintAsync(root, change.Path, ct), change.Status, change.IsStaged);
+        return new MissionFileSnapshot(head, snapshot);
+    }
+
+    /// <summary>Returns only paths whose content changed during one attempt, including new and deleted files.</summary>
+    public async Task<IReadOnlyList<MissionAttemptFileDto>> GetMissionAttemptChangedFilesAsync(
+        string cwd,
+        MissionFileSnapshot before,
+        CancellationToken ct = default)
+    {
+        string root = config.ResolveProjectPath(cwd);
+        GitStatusDto status = await GetGitStatusAsync(root, ct);
+        if (!status.IsGitRepo) return [];
+
+        Dictionary<string, GitFileChangeDto> currentChanges = status.Changes.ToDictionary(
+            change => change.Path,
+            OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        Dictionary<string, string> committedChanges = await GetMissionCommittedPathStatusesAsync(root, before.Commit, ct);
+        HashSet<string> paths = new(currentChanges.Keys, OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        paths.UnionWith(before.Entries.Keys);
+        paths.UnionWith(committedChanges.Keys);
+        List<MissionAttemptFileDto> changedFiles = [];
+        foreach (string path in paths.OrderBy(value => value, StringComparer.OrdinalIgnoreCase).ThenBy(value => value, StringComparer.Ordinal))
+        {
+            string fingerprint = await GetMissionFileFingerprintAsync(root, path, ct);
+            bool wasPresent = before.Entries.TryGetValue(path, out MissionFileSnapshotEntry? previous);
+            currentChanges.TryGetValue(path, out GitFileChangeDto? change);
+            if (wasPresent && previous!.Fingerprint.Equals(fingerprint, StringComparison.Ordinal) &&
+                previous.Status == change?.Status && previous.IsStaged == change?.IsStaged) continue;
+            bool changedInCommit = committedChanges.TryGetValue(path, out string? committedStatus);
+            if (!wasPresent && fingerprint.Equals("<missing>", StringComparison.Ordinal) && !changedInCommit && change is null) continue;
+
+            string changedStatus = change?.Status ?? committedStatus ?? (fingerprint.Equals("<missing>", StringComparison.Ordinal) ? "D" : "M");
+            bool isUntracked = change is { Status: "A", IsStaged: false } && !wasPresent;
+            changedFiles.Add(new MissionAttemptFileDto(path, changedStatus,
+                isUntracked ? null : change?.Additions, isUntracked ? null : change?.Deletions));
+        }
+        return changedFiles;
+    }
+
+    private static async Task<Dictionary<string, string>> GetMissionCommittedPathStatusesAsync(string root, string? beforeHead, CancellationToken ct)
+    {
+        (int currentHeadCode, string currentHeadOutput) = await RunGitAsync(root, ["rev-parse", "--verify", "HEAD"], ct);
+        string? currentHead = currentHeadCode == 0 && !string.IsNullOrWhiteSpace(currentHeadOutput) ? currentHeadOutput.Trim() : null;
+        Dictionary<string, string> changes = new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        if (currentHead is null || string.Equals(beforeHead, currentHead, StringComparison.Ordinal)) return changes;
+
+        if (beforeHead is not null)
+        {
+            (int diffCode, string diffOutput) = await RunGitAsync(root,
+                ["diff", "--name-status", "-z", "--no-renames", beforeHead, currentHead, "--"], ct);
+            if (diffCode == 0) AddNameStatusEntries(changes, diffOutput);
+            return changes;
+        }
+
+        // An unborn repository has no starting tree. Compare each commit to its parent
+        // so changes from every commit made during the attempt are represented.
+        (int logCode, string commitOutput) = await RunGitAsync(root, ["rev-list", "--reverse", currentHead], ct);
+        if (logCode != 0) return changes;
+        foreach (string commit in commitOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            (int diffCode, string diffOutput) = await RunGitAsync(root,
+                ["diff-tree", "--root", "--no-commit-id", "--name-status", "-r", "-z", "--no-renames", commit], ct);
+            if (diffCode == 0) AddNameStatusEntries(changes, diffOutput);
+        }
+        return changes;
+    }
+
+    private static void AddNameStatusEntries(Dictionary<string, string> changes, string output)
+    {
+        string[] tokens = output.Split('\0', StringSplitOptions.RemoveEmptyEntries);
+        for (int index = 0; index + 1 < tokens.Length; index += 2)
+        {
+            string status = tokens[index].Trim();
+            string path = tokens[index + 1];
+            if (status is "A" or "M" or "D") changes[path] = status;
+        }
+    }
+
+    private async Task<string> GetMissionFileFingerprintAsync(string root, string relativePath, CancellationToken ct)
+    {
+        string path = ResolveSafePath(root, relativePath);
+        if (!File.Exists(path)) return "<missing>";
+        await using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        byte[] digest = await SHA256.HashDataAsync(stream, ct);
+        return Convert.ToHexString(digest);
+    }
+
+    /// <summary>One changed-file snapshot entry captured before task execution.</summary>
+    public sealed record MissionFileSnapshotEntry(string Fingerprint, string Status, bool IsStaged);
+
+    /// <summary>Pre-attempt Git state used to identify content and committed changes caused by one attempt.</summary>
+    public sealed record MissionFileSnapshot(string? Commit, IReadOnlyDictionary<string, MissionFileSnapshotEntry> Entries);
+
     /// <summary>Computes a stable Git candidate fingerprint including tracked and untracked changed file contents.</summary>
     public async Task<(string? Commit, string DiffHash)> GetCandidateFingerprintAsync(string cwd, CancellationToken ct = default)
     {
@@ -762,6 +867,43 @@ public sealed class WorkspaceFileGitService(AppConfig config)
 
         (_, string sha) = await RunGitAsync(targetPath, ["rev-parse", "HEAD"], ct);
         return new GitWorktreeDto(Path.GetFullPath(targetPath), cleanBranch, sha.Trim(), IsMain: false);
+    }
+
+    /// <summary>Applies the final recorded task file state to an isolated candidate worktree.</summary>
+    public Task ApplyMissionAttemptFilesAsync(string sourceDirectory, string candidateDirectory, IReadOnlyList<MissionAttemptFileDto> files, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(files);
+        string sourceRoot = config.ResolveProjectPath(sourceDirectory);
+        string candidateRoot = config.ResolveProjectPath(candidateDirectory);
+        foreach (MissionAttemptFileDto file in files)
+        {
+            ct.ThrowIfCancellationRequested();
+            string relativePath = file.Path?.Trim().Replace('\\', '/') ?? string.Empty;
+            if (string.IsNullOrWhiteSpace(relativePath) || Path.IsPathRooted(relativePath) ||
+                relativePath.Split('/').Any(segment => segment is ".." or "." || segment.Length == 0))
+                throw new InvalidOperationException($"Cannot integrate unsafe path '{file.Path}'. The task outputs were preserved in their original worktree.");
+
+            string sourcePath = ResolveSafePath(sourceRoot, relativePath);
+            string candidatePath = ResolveSafePath(candidateRoot, relativePath);
+            try
+            {
+                if (file.Status.Equals("D", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (File.Exists(candidatePath)) File.Delete(candidatePath);
+                    continue;
+                }
+                if (!File.Exists(sourcePath))
+                    throw new FileNotFoundException("The final task output is missing from its source worktree.", sourcePath);
+                string? parent = Path.GetDirectoryName(candidatePath);
+                if (!string.IsNullOrWhiteSpace(parent)) Directory.CreateDirectory(parent);
+                File.Copy(sourcePath, candidatePath, overwrite: true);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+            {
+                throw new InvalidOperationException($"Could not integrate '{relativePath}'. The task outputs remain available in their original worktree.", ex);
+            }
+        }
+        return Task.CompletedTask;
     }
     /// <summary>
     /// Removes a worktree after validating it belongs to the selected repository.

@@ -2,6 +2,8 @@ using PocketPilot.Contracts;
 
 namespace PocketPilot.Runtime.Orchestration;
 
+public sealed record MissionTaskScopeConflict(string FirstTaskId, string SecondTaskId, IReadOnlyList<string> OverlappingPaths);
+
 /// <summary>Validates mission task dependencies and selects tasks whose prerequisites are complete.</summary>
 public static class MissionTaskGraph
 {
@@ -12,6 +14,90 @@ public static class MissionTaskGraph
             .Select(task => task.Id).ToHashSet(StringComparer.Ordinal);
         return tasks.Where(task => task.Status.Equals("Pending", StringComparison.OrdinalIgnoreCase) &&
             task.DependsOn.All(completed.Contains)).ToArray();
+    }
+
+    /// <summary>Finds normalized write-scope overlaps between tasks with no dependency path between them.</summary>
+    public static IReadOnlyList<MissionTaskScopeConflict> FindWriteScopeOverlaps(IReadOnlyList<MissionTaskDto> tasks)
+    {
+        Validate(tasks);
+        Dictionary<string, MissionTaskDto> byId = tasks.ToDictionary(task => task.Id, StringComparer.Ordinal);
+        Dictionary<string, HashSet<string>> dependencies = new(StringComparer.Ordinal);
+        foreach (MissionTaskDto task in tasks)
+        {
+            HashSet<string> reachable = new(StringComparer.Ordinal);
+            AddDependencies(task.Id);
+            dependencies[task.Id] = reachable;
+
+            void AddDependencies(string id)
+            {
+                foreach (string dependency in byId[id].DependsOn)
+                    if (reachable.Add(dependency)) AddDependencies(dependency);
+            }
+        }
+
+        Dictionary<string, string[]> normalizedScopes = tasks.ToDictionary(
+            task => task.Id,
+            task => task.WriteScope.Select(NormalizeRelativeScope).Where(path => path.Length > 0)
+                .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(path => path, StringComparer.Ordinal).ToArray(),
+            StringComparer.Ordinal);
+
+        List<MissionTaskScopeConflict> conflicts = [];
+        MissionTaskDto[] orderedTasks = tasks.OrderBy(task => task.Id, StringComparer.Ordinal).ToArray();
+        for (int firstIndex = 0; firstIndex < orderedTasks.Length; firstIndex++)
+        {
+            MissionTaskDto first = orderedTasks[firstIndex];
+            for (int secondIndex = firstIndex + 1; secondIndex < orderedTasks.Length; secondIndex++)
+            {
+                MissionTaskDto second = orderedTasks[secondIndex];
+                if (dependencies[first.Id].Contains(second.Id) || dependencies[second.Id].Contains(first.Id)) continue;
+
+                List<string> overlaps = [];
+                foreach (string firstPath in normalizedScopes[first.Id])
+                    foreach (string secondPath in normalizedScopes[second.Id])
+                        if (PathsOverlap(firstPath, secondPath))
+                            overlaps.Add(MoreSpecificPath(firstPath, secondPath));
+
+                string[] distinctOverlaps = overlaps.Distinct(StringComparer.OrdinalIgnoreCase)
+                    .OrderBy(path => path, StringComparer.OrdinalIgnoreCase).ThenBy(path => path, StringComparer.Ordinal).ToArray();
+                if (distinctOverlaps.Length > 0) conflicts.Add(new(first.Id, second.Id, distinctOverlaps));
+            }
+        }
+        return conflicts;
+    }
+
+    private static bool PathsOverlap(string first, string second)
+        => IsSameOrParent(first, second) || IsSameOrParent(second, first);
+
+    private static bool IsSameOrParent(string parent, string path)
+        => path.Equals(parent, StringComparison.OrdinalIgnoreCase) ||
+           path.StartsWith(parent + "/", StringComparison.OrdinalIgnoreCase);
+
+    private static string MoreSpecificPath(string first, string second)
+        => first.Length >= second.Length ? first : second;
+
+    private static string NormalizeRelativeScope(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return string.Empty;
+        string normalized = path.Trim().Replace('\\', '/');
+        if (normalized.StartsWith("/", StringComparison.Ordinal) ||
+            (normalized.Length >= 2 && char.IsLetter(normalized[0]) && normalized[1] == ':'))
+            throw new InvalidOperationException($"Mission write scope '{path}' must be relative to the workspace.");
+
+        List<string> segments = [];
+        foreach (string segment in normalized.Split('/', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (segment == ".") continue;
+            if (segment == "..")
+            {
+                if (segments.Count == 0)
+                    throw new InvalidOperationException($"Mission write scope '{path}' cannot escape the workspace.");
+                segments.RemoveAt(segments.Count - 1);
+                continue;
+            }
+            segments.Add(segment);
+        }
+        return string.Join('/', segments);
     }
 
     public static void Validate(IReadOnlyList<MissionTaskDto> tasks)

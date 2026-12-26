@@ -35,7 +35,9 @@ public static class IpcJson
     public const string MissionsWrapSession = "missions.wrapSession";
     public const string MissionsList = "missions.list";
     public const string MissionsGet = "missions.get";
+    public const string MissionsEvents = "missions.events";
     public const string MissionsCandidate = "missions.candidate";
+    public const string MissionsIntegrationCreate = "missions.integration.create";
     public const string MissionsVerificationRecord = "missions.verification.record";
     public const string MissionsTasksAdd = "missions.tasks.add";
     public const string MissionsTasksStart = "missions.tasks.start";

@@ -62,6 +62,16 @@ public sealed class MissionRuntimeEventTests : IDisposable
         Assert.Equal(task.Id, current.Events[1].TaskId);
         Assert.Equal(task.Id, current.Events[2].TaskId);
         Assert.Equal(task.Id, current.Events[3].TaskId);
+
+        MissionEventBatchDto catchUp = await runtime.GetMissionEventsAfterAsync(mission.Id, 2);
+        Assert.False(catchUp.RequiresSnapshot);
+        Assert.Equal(4, catchUp.LatestSequence);
+        Assert.Equal(new long[] { 3, 4 }, catchUp.Events.Select(item => item.Sequence));
+        MissionEventBatchDto alreadyCurrent = await runtime.GetMissionEventsAfterAsync(mission.Id, catchUp.LatestSequence);
+        Assert.Empty(alreadyCurrent.Events);
+        MissionEventBatchDto invalidCursor = await runtime.GetMissionEventsAfterAsync(mission.Id, catchUp.LatestSequence + 1);
+        Assert.True(invalidCursor.RequiresSnapshot);
+        Assert.Empty(invalidCursor.Events);
     }
 
     public void Dispose()

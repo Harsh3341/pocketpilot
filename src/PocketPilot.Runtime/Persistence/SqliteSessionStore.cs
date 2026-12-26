@@ -86,6 +86,14 @@ public sealed class SqliteSessionStore : IDisposable
                     error TEXT
                 );
                 CREATE INDEX IF NOT EXISTS idx_missions_workspace_status ON missions(workspace_path, status, updated_at);
+                CREATE TABLE IF NOT EXISTS mission_integration_candidates (
+                    mission_id TEXT PRIMARY KEY REFERENCES missions(id) ON DELETE CASCADE,
+                    working_directory TEXT,
+                    status TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    files_json TEXT NOT NULL,
+                    error TEXT
+                );
                 CREATE TABLE IF NOT EXISTS mission_tasks (
                     id TEXT PRIMARY KEY,
                     mission_id TEXT NOT NULL REFERENCES missions(id) ON DELETE CASCADE,
@@ -112,6 +120,15 @@ public sealed class SqliteSessionStore : IDisposable
                     failure TEXT
                 );
                 CREATE INDEX IF NOT EXISTS idx_mission_attempts_task ON mission_attempts(task_id, number);
+                CREATE TABLE IF NOT EXISTS mission_attempt_files (
+                    attempt_id TEXT NOT NULL REFERENCES mission_attempts(id) ON DELETE CASCADE,
+                    path TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    additions INTEGER,
+                    deletions INTEGER,
+                    PRIMARY KEY (attempt_id, path)
+                );
+                CREATE INDEX IF NOT EXISTS idx_mission_attempt_files_path ON mission_attempt_files(path, attempt_id);
                 CREATE TABLE IF NOT EXISTS mission_evidence (
                     id TEXT PRIMARY KEY,
                     mission_id TEXT NOT NULL REFERENCES missions(id) ON DELETE CASCADE,
@@ -464,6 +481,40 @@ public sealed class SqliteSessionStore : IDisposable
         }
     }
 
+    /// <summary>Returns durable events after a cursor and signals when the caller must reload a snapshot.</summary>
+    public MissionEventBatchDto GetMissionEventsAfter(string missionId, long afterSequence)
+    {
+        if (string.IsNullOrWhiteSpace(missionId)) throw new ArgumentException("Mission ID is required.", nameof(missionId));
+        if (afterSequence < 0) throw new ArgumentOutOfRangeException(nameof(afterSequence));
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            using SqliteCommand bounds = conn.CreateCommand();
+            bounds.CommandText = "SELECT COALESCE(MIN(sequence),0),COALESCE(MAX(sequence),0) FROM mission_events WHERE mission_id=$mission;";
+            bounds.Parameters.AddWithValue("$mission", missionId);
+            using SqliteDataReader boundsReader = bounds.ExecuteReader();
+            boundsReader.Read();
+            long firstSequence = boundsReader.GetInt64(0);
+            long latestSequence = boundsReader.GetInt64(1);
+            boundsReader.Close();
+
+            bool requiresSnapshot = afterSequence > latestSequence ||
+                (firstSequence > 0 && afterSequence < firstSequence - 1);
+            List<MissionEventDto> events = [];
+            if (!requiresSnapshot)
+            {
+                using SqliteCommand cmd = conn.CreateCommand();
+                cmd.CommandText = "SELECT sequence,kind,status,message,created_at,task_id FROM mission_events WHERE mission_id=$mission AND sequence>$after ORDER BY sequence;";
+                cmd.Parameters.AddWithValue("$mission", missionId);
+                cmd.Parameters.AddWithValue("$after", afterSequence);
+                using SqliteDataReader reader = cmd.ExecuteReader();
+                while (reader.Read()) events.Add(new(reader.GetInt64(0), reader.GetString(1), reader.GetString(2), reader.GetString(3),
+                    DateTimeOffset.Parse(reader.GetString(4)), reader.IsDBNull(5) ? null : reader.GetString(5)));
+            }
+            return new(events, latestSequence, requiresSnapshot);
+        }
+    }
+
     /// <summary>Persists one sanitized check result for a mission candidate.</summary>
     public MissionVerificationCheckDto AddMissionVerificationCheck(AddMissionVerificationCheckRequest request)
     {
@@ -675,6 +726,54 @@ public sealed class SqliteSessionStore : IDisposable
         }
     }
 
+    /// <summary>Atomically replaces the changed-file manifest for a mission attempt.</summary>
+    public void SetMissionAttemptChangedFiles(string attemptId, IReadOnlyList<MissionAttemptFileDto> files)
+    {
+        if (string.IsNullOrWhiteSpace(attemptId)) throw new ArgumentException("Attempt ID is required.", nameof(attemptId));
+        ArgumentNullException.ThrowIfNull(files);
+
+        MissionAttemptFileDto[] normalized = files.Select(file =>
+        {
+            if (file is null) throw new ArgumentException("Changed-file manifest entries cannot be null.", nameof(files));
+            string path = file.Path?.Trim().Replace('\\', '/') ?? string.Empty;
+            if (string.IsNullOrWhiteSpace(path) || Path.IsPathRooted(path) || path.Split('/').Any(segment => segment == ".."))
+                throw new ArgumentException("Changed-file paths must be non-empty workspace-relative paths.", nameof(files));
+            if (string.IsNullOrWhiteSpace(file.Status)) throw new ArgumentException("Changed-file status is required.", nameof(files));
+            if (file.Additions < 0 || file.Deletions < 0) throw new ArgumentException("Changed-file line counts cannot be negative.", nameof(files));
+            return file with { Path = path, Status = file.Status.Trim() };
+        }).ToArray();
+        if (normalized.Select(file => file.Path).Distinct(StringComparer.OrdinalIgnoreCase).Count() != normalized.Length)
+            throw new ArgumentException("Changed-file manifest paths must be unique.", nameof(files));
+
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            using SqliteTransaction tx = conn.BeginTransaction();
+            using SqliteCommand exists = conn.CreateCommand(); exists.Transaction = tx;
+            exists.CommandText = "SELECT 1 FROM mission_attempts WHERE id=$id;";
+            exists.Parameters.AddWithValue("$id", attemptId.Trim());
+            if (exists.ExecuteScalar() is null) throw new InvalidOperationException("Mission attempt was not found.");
+
+            using SqliteCommand delete = conn.CreateCommand(); delete.Transaction = tx;
+            delete.CommandText = "DELETE FROM mission_attempt_files WHERE attempt_id=$id;";
+            delete.Parameters.AddWithValue("$id", attemptId.Trim());
+            delete.ExecuteNonQuery();
+
+            foreach (MissionAttemptFileDto file in normalized)
+            {
+                using SqliteCommand insert = conn.CreateCommand(); insert.Transaction = tx;
+                insert.CommandText = "INSERT INTO mission_attempt_files(attempt_id,path,status,additions,deletions) VALUES($attempt,$path,$status,$additions,$deletions);";
+                insert.Parameters.AddWithValue("$attempt", attemptId.Trim());
+                insert.Parameters.AddWithValue("$path", file.Path);
+                insert.Parameters.AddWithValue("$status", file.Status);
+                insert.Parameters.AddWithValue("$additions", (object?)file.Additions ?? DBNull.Value);
+                insert.Parameters.AddWithValue("$deletions", (object?)file.Deletions ?? DBNull.Value);
+                insert.ExecuteNonQuery();
+            }
+            tx.Commit();
+        }
+    }
+
     public MissionDto SetMissionStatus(string missionId, string status, IReadOnlyList<string> allowedCurrentStatuses)
     {
         if (status is not ("Running" or "Paused" or "Pending")) throw new ArgumentException("Invalid mission status transition.", nameof(status));
@@ -710,6 +809,28 @@ public sealed class SqliteSessionStore : IDisposable
             cmd.Parameters.AddWithValue("$id", missionId);
             cmd.ExecuteNonQuery();
             return GetMissionCore(conn, missionId) ?? throw new InvalidOperationException("Mission was not found.");
+        }
+    }
+
+    /// <summary>Persists the current integration candidate, including a recoverable failure state.</summary>
+    public void SetMissionIntegrationCandidate(MissionIntegrationCandidateDto candidate)
+    {
+        ArgumentNullException.ThrowIfNull(candidate);
+        if (string.IsNullOrWhiteSpace(candidate.MissionId) ||
+            ((candidate.Status is "Preparing" or "Ready") && string.IsNullOrWhiteSpace(candidate.WorkingDirectory)))
+            throw new ArgumentException("Preparing and ready integration candidates need a mission and worktree directory.", nameof(candidate));
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            using SqliteCommand cmd = conn.CreateCommand();
+            cmd.CommandText = "INSERT INTO mission_integration_candidates(mission_id,working_directory,status,created_at,files_json,error) VALUES($mission,$directory,$status,$created,$files,$error) ON CONFLICT(mission_id) DO UPDATE SET working_directory=excluded.working_directory,status=excluded.status,created_at=excluded.created_at,files_json=excluded.files_json,error=excluded.error;";
+            cmd.Parameters.AddWithValue("$mission", candidate.MissionId);
+            cmd.Parameters.AddWithValue("$directory", (object?)candidate.WorkingDirectory ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$status", candidate.Status);
+            cmd.Parameters.AddWithValue("$created", candidate.CreatedAt.ToString("O"));
+            cmd.Parameters.AddWithValue("$files", JsonSerializer.Serialize(candidate.Files));
+            cmd.Parameters.AddWithValue("$error", (object?)candidate.Error ?? DBNull.Value);
+            cmd.ExecuteNonQuery();
         }
     }
 
@@ -761,6 +882,20 @@ public sealed class SqliteSessionStore : IDisposable
             while (attemptReader.Read()) attemptList.Add(new(attemptReader.GetString(0), taskList[i].Id, attemptReader.GetInt32(1), attemptReader.GetString(2), attemptReader.GetString(3),
                 DateTimeOffset.Parse(attemptReader.GetString(4)), attemptReader.IsDBNull(5) ? null : attemptReader.GetString(5), attemptReader.IsDBNull(6) ? null : attemptReader.GetString(6),
                 attemptReader.IsDBNull(7) ? null : attemptReader.GetString(7), attemptReader.IsDBNull(8) ? null : DateTimeOffset.Parse(attemptReader.GetString(8)), attemptReader.IsDBNull(9) ? null : attemptReader.GetString(9)));
+            attemptReader.Close();
+            for (int attemptIndex = 0; attemptIndex < attemptList.Count; attemptIndex++)
+            {
+                using SqliteCommand files = conn.CreateCommand();
+                files.CommandText = "SELECT path,status,additions,deletions FROM mission_attempt_files WHERE attempt_id=$attempt ORDER BY path COLLATE NOCASE;";
+                files.Parameters.AddWithValue("$attempt", attemptList[attemptIndex].Id);
+                using SqliteDataReader fileReader = files.ExecuteReader();
+                List<MissionAttemptFileDto> changedFiles = [];
+                while (fileReader.Read()) changedFiles.Add(new MissionAttemptFileDto(
+                    fileReader.GetString(0), fileReader.GetString(1),
+                    fileReader.IsDBNull(2) ? null : fileReader.GetInt32(2),
+                    fileReader.IsDBNull(3) ? null : fileReader.GetInt32(3)));
+                attemptList[attemptIndex] = attemptList[attemptIndex] with { ChangedFiles = changedFiles };
+            }
             taskList[i] = taskList[i] with { Attempts = attemptList };
         }
         using SqliteCommand eventCommand = conn.CreateCommand();
@@ -784,6 +919,17 @@ public sealed class SqliteSessionStore : IDisposable
                 checkReader.IsDBNull(8) ? null : DateTimeOffset.Parse(checkReader.GetString(8)), DateTimeOffset.Parse(checkReader.GetString(9)),
                 checkReader.IsDBNull(10) ? null : checkReader.GetString(10)));
         }
+        MissionIntegrationCandidateDto? integrationCandidate = null;
+        using (SqliteCommand integration = conn.CreateCommand())
+        {
+            integration.CommandText = "SELECT working_directory,status,created_at,files_json,error FROM mission_integration_candidates WHERE mission_id=$id;";
+            integration.Parameters.AddWithValue("$id", id);
+            using SqliteDataReader integrationReader = integration.ExecuteReader();
+            if (integrationReader.Read()) integrationCandidate = new MissionIntegrationCandidateDto(
+                id, integrationReader.IsDBNull(0) ? null : integrationReader.GetString(0), integrationReader.GetString(1), DateTimeOffset.Parse(integrationReader.GetString(2)),
+                JsonSerializer.Deserialize<MissionAttemptFileDto[]>(integrationReader.GetString(3)) ?? [],
+                integrationReader.IsDBNull(4) ? null : integrationReader.GetString(4));
+        }
         return mission with
         {
             Tasks = taskList,
@@ -793,6 +939,7 @@ public sealed class SqliteSessionStore : IDisposable
                 ? []
                 : JsonSerializer.Deserialize<GitFileChangeDto[]>(baselineStatusJson) ?? [],
             BaselineCapturedAt = baselineCapturedAt,
+            IntegrationCandidate = integrationCandidate,
         };
     }
 
