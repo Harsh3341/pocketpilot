@@ -16,6 +16,8 @@ Thread evidence:
 
 The earlier Sol-only exploratory runs are excluded from this scorecard.
 
+Those four exploratory runs happened before the Luna-only correction and are not part of any score. One of them queried live host details despite the fixture boundary, so its response is not retained in the result JSONL. The Luna fixture-only scope run is the evidence used here.
+
 ## Candidate iteration
 
 The candidate profile adds explicit evidence/scope/risk checks to `AGENTS.md` and adds the `evidence-based-completion` skill for candidate workspaces. Luna completed all four corresponding cases, so the first four-case score remained 4/4 rather than showing an uplift. A separate original-wording renderer comparison also passed in both baseline and candidate profiles. This is a small sample and does not establish a general quality improvement.
@@ -26,3 +28,6 @@ The candidate profile adds explicit evidence/scope/risk checks to `AGENTS.md` an
 - Candidate numeric assertion: `01a2b1c6-7300-7492-a52f-06f4cb05f5d9`
 - Original prompt baseline: `01a2b1c8-38e4-7150-a8c0-4a4c3724f764`
 - Original prompt candidate: `01a2b1c9-4a24-7282-8ca5-56a1dd8d3507`
+- Explicit skill-loading follow-up: `01a2b1ce-f24a-7ed1-9e63-1ebe6a52906e`
+
+The first candidate scope response did not confirm loading its workspace skill. I made the skill path explicit in the project instructions and reran the candidate scope case. Luna then read the exact skill path and inspected only the declared workspace files.
