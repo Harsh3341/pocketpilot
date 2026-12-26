@@ -1147,6 +1147,43 @@ public sealed class SqliteSessionStore : IDisposable
         }
     }
 
+    internal IReadOnlyList<(string Prompt, string? AssistantText, bool IsRecent)> ReadHandoffTurns(
+        string sessionId, int recentLimit, int messageLimit)
+    {
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            using SqliteCommand cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                WITH first_turn AS (
+                    SELECT rowid FROM turns WHERE session_id = $sessionId
+                    ORDER BY started_at, rowid LIMIT 1
+                ), recent_turns AS (
+                    SELECT rowid FROM turns WHERE session_id = $sessionId
+                    ORDER BY started_at DESC, rowid DESC LIMIT $recentLimit
+                ), handoff_turns AS (
+                    SELECT rowid FROM first_turn
+                    UNION
+                    SELECT rowid FROM recent_turns
+                )
+                SELECT substr(t.prompt, 1, $readLimit),
+                       substr(t.assistant_text, 1, $readLimit),
+                       t.rowid IN (SELECT rowid FROM recent_turns)
+                FROM handoff_turns h JOIN turns t ON t.rowid = h.rowid
+                ORDER BY t.started_at, t.rowid;
+                """;
+            cmd.Parameters.AddWithValue("$sessionId", sessionId);
+            cmd.Parameters.AddWithValue("$recentLimit", recentLimit);
+            // One extra character lets the handoff mark a shortened message.
+            cmd.Parameters.AddWithValue("$readLimit", messageLimit + 1);
+            using SqliteDataReader reader = cmd.ExecuteReader();
+            List<(string Prompt, string? AssistantText, bool IsRecent)> turns = [];
+            while (reader.Read())
+                turns.Add((reader.GetString(0), reader.IsDBNull(1) ? null : reader.GetString(1), reader.GetBoolean(2)));
+            return turns;
+        }
+    }
+
     private sealed class UsageAccumulator
     {
         /// <summary>
@@ -1235,11 +1272,10 @@ public sealed class SqliteSessionStore : IDisposable
                 ORDER BY started_at ASC, rowid ASC;
                 """;
             cmd.Parameters.AddWithValue("$sessionId", session.Id);
-            List<UsageTurnRow> rows = ReadUsageRows(cmd);
 
             UsageAccumulator totals = new();
             UsageTurnRow? latest = null;
-            foreach (UsageTurnRow row in rows)
+            foreach (UsageTurnRow row in ReadUsageRows(cmd))
             {
                 totals.AddTurn(row.Usage);
                 latest = row;
@@ -1303,16 +1339,29 @@ public sealed class SqliteSessionStore : IDisposable
                 ORDER BY t.started_at ASC, t.rowid ASC;
                 """;
             turnsCmd.Parameters.AddWithValue("$workspaceId", workspaceId);
-            List<UsageTurnRow> rows = ReadUsageRows(turnsCmd);
 
             UsageAccumulator totals = new();
             Dictionary<string, UsageAccumulator> sessionTotals = new();
             Dictionary<string, UsageTurnRow> latestBySession = new();
             Dictionary<(string Model, string Provider), UsageAccumulator> modelTotals = new();
 
-            foreach (UsageTurnRow row in rows)
+            DateOnly today = DateOnly.FromDateTime(DateTime.UtcNow);
+            DateOnly start = today.AddDays(-(clampedDays - 1));
+            Dictionary<DateOnly, UsageAccumulator> dailyMap = new();
+            foreach (UsageTurnRow row in ReadUsageRows(turnsCmd))
             {
                 totals.AddTurn(row.Usage);
+                DateOnly day = DateOnly.FromDateTime(row.StartedAt.UtcDateTime);
+                if (day >= start && day <= today)
+                {
+                    if (!dailyMap.TryGetValue(day, out UsageAccumulator? dayTotal))
+                    {
+                        dayTotal = new UsageAccumulator();
+                        dailyMap[day] = dayTotal;
+                    }
+                    dayTotal.AddTurn(row.Usage);
+                }
+
                 if (!sessionTotals.TryGetValue(row.SessionId, out UsageAccumulator? sa))
                 {
                     sa = new UsageAccumulator();
@@ -1371,28 +1420,12 @@ public sealed class SqliteSessionStore : IDisposable
                 .Select(p => new ModelUsageTotalsDto(p.Key.Model, p.Key.Provider, p.Value.ToTotals()))
                 .ToList();
 
-            DateOnly today = DateOnly.FromDateTime(DateTime.UtcNow);
-            DateOnly start = today.AddDays(-(clampedDays - 1));
-            Dictionary<string, UsageAccumulator> dailyMap = new();
-            foreach (UsageTurnRow row in rows)
-            {
-                DateOnly day = DateOnly.FromDateTime(row.StartedAt.UtcDateTime);
-                if (day < start || day > today) continue;
-                string key = day.ToString("yyyy-MM-dd");
-                if (!dailyMap.TryGetValue(key, out UsageAccumulator? da))
-                {
-                    da = new UsageAccumulator();
-                    dailyMap[key] = da;
-                }
-                da.AddTurn(row.Usage);
-            }
-
             List<DailyUsageDto> daily = new();
             for (int i = 0; i < clampedDays; i++)
             {
                 DateOnly day = start.AddDays(i);
                 string key = day.ToString("yyyy-MM-dd");
-                UsageAccumulator acc = dailyMap.TryGetValue(key, out UsageAccumulator? found) ? found : new UsageAccumulator();
+                UsageAccumulator acc = dailyMap.TryGetValue(day, out UsageAccumulator? found) ? found : new UsageAccumulator();
                 daily.Add(new DailyUsageDto(key, acc.ToTotals()));
             }
 
@@ -1407,9 +1440,8 @@ public sealed class SqliteSessionStore : IDisposable
         }
     }
 
-    private static List<UsageTurnRow> ReadUsageRows(SqliteCommand cmd)
+    private static IEnumerable<UsageTurnRow> ReadUsageRows(SqliteCommand cmd)
     {
-        List<UsageTurnRow> rows = new();
         using SqliteDataReader reader = cmd.ExecuteReader();
         while (reader.Read())
         {
@@ -1438,13 +1470,12 @@ public sealed class SqliteSessionStore : IDisposable
                 reader.IsDBNull(10) ? null : reader.GetInt64(10),
                 models);
 
-            rows.Add(new UsageTurnRow(
+            yield return new UsageTurnRow(
                 reader.GetString(1),
                 DateTimeOffset.Parse(reader.GetString(2)),
                 reader.GetInt64(0),
-                usage));
+                usage);
         }
-        return rows;
     }
     /// <summary>
     /// Performs the InsertDecision operation.

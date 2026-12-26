@@ -734,23 +734,62 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
 
     private string BuildSessionContextHandoff(string sessionId)
     {
-        IReadOnlyList<TurnDto> turns = _store.ListTurns(sessionId, int.MaxValue);
-        System.Text.StringBuilder transcript = new();
+        const int maxHandoffChars = 24_000;
+        const int maxMessageChars = 4_000;
+        const int recentTurns = 16;
+        const string omitted = "\n[Some earlier conversation was omitted from this handoff.]\n";
+        const string messageClipped = "\n[Message shortened for this handoff.]";
+
+        IReadOnlyList<(string Prompt, string? AssistantText, bool IsRecent)> turns =
+            _store.ReadHandoffTurns(sessionId, recentTurns, maxMessageChars);
+        StringBuilder transcript = new();
         transcript.AppendLine("## Conversation context from this agent chat");
         transcript.AppendLine("Continue this same task using the prior conversation below. Preserve the decisions and constraints in this history.");
-        foreach (TurnDto turn in turns)
+        if (turns.Count == 0) return transcript.ToString();
+
+        // Keep the original request and give the newest turns first claim on the remaining budget.
+        var first = turns[0];
+        transcript.Append(FormatTurn(first.Prompt, first.IsRecent ? first.AssistantText : null));
+        Stack<string> recent = new();
+        bool omittedTurns = !first.IsRecent;
+        int remaining = maxHandoffChars - transcript.Length - omitted.Length;
+        for (int index = turns.Count - 1; index > 0; index--)
         {
-            transcript.AppendLine();
-            transcript.AppendLine("### User");
-            transcript.AppendLine(turn.Prompt);
-            if (!string.IsNullOrWhiteSpace(turn.AssistantText))
+            var turn = turns[index];
+            string formatted = FormatTurn(turn.Prompt, turn.AssistantText);
+            if (formatted.Length > remaining)
             {
-                transcript.AppendLine("### Assistant");
-                transcript.AppendLine(turn.AssistantText);
+                omittedTurns = true;
+                break;
             }
+
+            recent.Push(formatted);
+            remaining -= formatted.Length;
         }
+
+        if (omittedTurns) transcript.Append(omitted);
+        foreach (string formatted in recent)
+            transcript.Append(formatted);
         return transcript.ToString();
+
+        static string FormatTurn(string prompt, string? answer)
+        {
+            StringBuilder text = new();
+            text.AppendLine().AppendLine("### User").AppendLine(Clip(prompt));
+            if (!string.IsNullOrWhiteSpace(answer))
+                text.AppendLine("### Assistant").AppendLine(Clip(answer));
+            return text.ToString();
+        }
+
+        static string Clip(string value)
+        {
+            if (value.Length <= maxMessageChars) return value;
+            int length = maxMessageChars - messageClipped.Length;
+            if (char.IsHighSurrogate(value[length - 1])) length--;
+            return value[..length] + messageClipped;
+        }
     }
+
     /// <summary>
     /// Gets, sets, or exposes the ct member value.
     /// Callers use this member to access the containing type state.

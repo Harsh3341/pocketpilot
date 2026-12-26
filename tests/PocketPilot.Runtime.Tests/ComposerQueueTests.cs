@@ -13,13 +13,13 @@ namespace PocketPilot.Runtime.Tests;
 /// </summary>
 public sealed class ComposerQueueTests : IDisposable
 {
-    private sealed class ControlledProvider : IAgentProvider, IAgentModelCatalog
+    private sealed class ControlledProvider(string name = "mock") : IAgentProvider, IAgentModelCatalog
     {
         /// <summary>
         /// Gets, sets, or exposes the Name member value.
         /// Callers use this member to access the containing type state.
         /// </summary>
-        public string Name => "mock";
+        public string Name => name;
         /// <summary>
         /// Gets, sets, or exposes the get member value.
         /// Callers use this member to access the containing type state.
@@ -171,5 +171,55 @@ public sealed class ComposerQueueTests : IDisposable
 
         SessionDto cleared = await runtime.ClearSessionContextAsync(original.Id);
         Assert.Null(cleared.EngineSessionId);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ProviderSwitchBoundsLargeHandoffsAndPreservesShortConversations(bool longHistory)
+    {
+        AppConfig config = new() { AllowedRoots = [_tempDir], DataDir = Path.Combine(_tempDir, ".data") };
+        using SqliteSessionStore store = new(config.DataDir);
+        RuntimeEventBus bus = new();
+        ApprovalManager approvals = new(store, bus, 30);
+        await using PocketPilotRuntime runtime = new(config, store, bus, approvals, [new ControlledProvider(), new ControlledProvider("replacement")]);
+        SessionDto session = await runtime.CreateSessionAsync(new CreateSessionRequest("mock", _tempDir));
+        TurnDto first = store.CreateTurn(session.Id, "Keep the original constraint");
+        store.CompleteTurn(first.Id, TurnStatus.Completed, "Initial answer", null);
+
+        if (longHistory)
+        {
+            for (int index = 0; index < 30; index++)
+            {
+                TurnDto old = store.CreateTurn(session.Id, $"Old message {index}");
+                store.CompleteTurn(old.Id, TurnStatus.Completed, new string('x', 16_000), null);
+            }
+        }
+
+        TurnDto latest = store.CreateTurn(session.Id, "Continue from the most recent question");
+        string latestAnswer = longHistory ? $"Newest answer {new string('y', 8_000)}" : "Newest answer";
+        store.CompleteTurn(latest.Id, TurnStatus.Completed, latestAnswer, null);
+
+        await runtime.UpdateSessionAsync(session.Id, title: null, provider: "replacement");
+        string? handoff = store.ConsumeSessionContextHandoff(session.Id);
+        Assert.NotNull(handoff);
+        Assert.Contains("Keep the original constraint", handoff);
+        Assert.Contains("Continue from the most recent question", handoff);
+        Assert.Contains("Newest answer", handoff);
+        Assert.InRange(handoff.Length, 1, 24_000);
+
+        if (longHistory)
+        {
+            Assert.Contains("Some earlier conversation was omitted", handoff);
+            Assert.Contains("Message shortened", handoff);
+            Assert.DoesNotContain("Old message 0", handoff);
+            Assert.Equal(latestAnswer, store.ListTurns(session.Id, 40)[^1].AssistantText);
+        }
+        else
+        {
+            Assert.Contains("Initial answer", handoff);
+            Assert.DoesNotContain("omitted", handoff);
+        }
+        Assert.Null(store.ConsumeSessionContextHandoff(session.Id));
     }
 }
