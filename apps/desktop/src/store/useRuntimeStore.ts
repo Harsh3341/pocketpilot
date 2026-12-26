@@ -119,6 +119,27 @@ function bridge() {
 let sessionUsageRequest = 0;
 let workspaceUsageRequest = 0;
 
+const STREAMING_TEXT_FLUSH_INTERVAL_MS = 60;
+const pendingStreamingTextByTurn = new Map<string, string>();
+const streamingTextFlushTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+function flushStreamingText(turnId: string): void {
+  const timer = streamingTextFlushTimers.get(turnId);
+  if (timer) clearTimeout(timer);
+  streamingTextFlushTimers.delete(turnId);
+
+  const pendingText = pendingStreamingTextByTurn.get(turnId);
+  if (!pendingText) return;
+  pendingStreamingTextByTurn.delete(turnId);
+
+  useRuntimeStore.setState((state) => ({
+    streamingTextByTurn: {
+      ...state.streamingTextByTurn,
+      [turnId]: (state.streamingTextByTurn[turnId] ?? '') + pendingText,
+    },
+  }));
+}
+
 export const useRuntimeStore = create<RuntimeState>((set, get) => ({
   connected: false,
   ipcEndpoint: '',
@@ -691,6 +712,12 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => ({
       }
 
       case 'turn_started':
+        pendingStreamingTextByTurn.delete(ev.turnId);
+        {
+          const timer = streamingTextFlushTimers.get(ev.turnId);
+          if (timer) clearTimeout(timer);
+          streamingTextFlushTimers.delete(ev.turnId);
+        }
         set((state) => {
           const existing = state.turnsBySession[ev.sessionId] ?? [];
           if (existing.some((t) => t.id === ev.turnId)) return state;
@@ -715,12 +742,17 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => ({
         break;
 
       case 'text_delta':
-        set((state) => ({
-          streamingTextByTurn: {
-            ...state.streamingTextByTurn,
-            [ev.turnId]: (state.streamingTextByTurn[ev.turnId] ?? '') + ev.delta,
-          },
-        }));
+        if (ev.delta.length === 0) break;
+        pendingStreamingTextByTurn.set(
+          ev.turnId,
+          (pendingStreamingTextByTurn.get(ev.turnId) ?? '') + ev.delta,
+        );
+        if (!streamingTextFlushTimers.has(ev.turnId)) {
+          streamingTextFlushTimers.set(
+            ev.turnId,
+            setTimeout(() => flushStreamingText(ev.turnId), STREAMING_TEXT_FLUSH_INTERVAL_MS),
+          );
+        }
         break;
 
       case 'turn_usage':
@@ -840,6 +872,7 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => ({
 
       case 'turn_completed':
       case 'turn_failed': {
+        flushStreamingText(ev.turnId);
         const sessionId = ev.sessionId;
         const finalText = ev.type === 'turn_completed' ? ev.finalText : undefined;
         const errorText = ev.type === 'turn_failed' ? ev.reason : undefined;
