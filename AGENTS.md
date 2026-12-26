@@ -109,3 +109,10 @@ PocketPilot pair                    # Interactive Telegram chat/user ID pairing
 - Commit **feature by feature** in small, clean, compiling commits.
 - **No AI traces in commit messages**: Never include `Co-Authored-By`, model names, or AI attribution lines in git commits.
 - Always run `dotnet build PocketPilot.sln -c Release`, `dotnet test PocketPilot.sln -c Release --no-build`, and (for UI changes) `npm.cmd run typecheck` + `npm.cmd run build` before committing.
+
+## 6. Compute-Efficient Agent Work
+
+- Start with one agent and scope reads to the relevant projects and changed files. Add an independent reviewer or parallel workers only when they cover distinct work. Give each worker a narrow assignment and reuse the same handoff summary.
+- For quick iterations, run focused tests in the affected project. When the matching Release build is current, reuse it with `dotnet test <project> -c Release --no-build --filter <filter>`. Run the full checks in section 5 once the diff is ready. Rerun a completed check when a later change can affect its result.
+- Reuse the current worktree's dependencies while the lockfile is unchanged. Run installer packaging when the change affects packaging or an installer is requested.
+- Use the Usage pane to check provider limits before starting a long run or launching a team. When a provider reports exhaustion, wait for its reset or choose an available provider for the next task. At a clean task boundary, pass a short handoff containing constraints, decisions, changed files, and verified checks so the next agent can resume without repeating discovery.
