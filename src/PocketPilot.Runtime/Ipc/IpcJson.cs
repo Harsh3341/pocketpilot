@@ -42,6 +42,13 @@ public static class IpcJson
     public const string MissionsVerificationRun = "missions.verification.run";
     public const string MissionsVerificationCancel = "missions.verification.cancel";
     public const string MissionsTasksAdd = "missions.tasks.add";
+    public const string MissionsContextInspect = "missions.context.inspect";
+    public const string MissionsContextAdd = "missions.context.add";
+    public const string MissionsContextCorrect = "missions.context.correct";
+    public const string MissionsContextRemove = "missions.context.remove";
+    public const string MissionsPlanValidate = "missions.plan.validate";
+    public const string MissionsPlanPropose = "missions.plan.propose";
+    public const string MissionsPlanApply = "missions.plan.apply";
     public const string MissionsTasksStart = "missions.tasks.start";
     public const string MissionsTasksCancel = "missions.tasks.cancel";
     public const string MissionsDiff = "missions.diff";

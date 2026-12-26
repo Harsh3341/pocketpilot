@@ -263,6 +263,17 @@ public sealed class RuntimeIpcServer(PocketPilotRuntime runtime, string endpoint
 
             case IpcJson.MissionsGet:
                 return await runtime.GetMissionAsync(RequireString(p, "missionId"), ct);
+            case IpcJson.MissionsContextInspect:
+                return await runtime.InspectMissionContextAsync(RequireString(p, "missionId"), ct);
+            case IpcJson.MissionsContextAdd:
+                return await runtime.AddMissionContextAsync(p.Deserialize<AddMissionContextRequest>(IpcJson.Options)
+                    ?? throw new InvalidOperationException("Invalid mission context request."), ct);
+            case IpcJson.MissionsContextCorrect:
+                return await runtime.CorrectMissionContextAsync(p.Deserialize<CorrectMissionContextRequest>(IpcJson.Options)
+                    ?? throw new InvalidOperationException("Invalid mission context correction."), ct);
+            case IpcJson.MissionsContextRemove:
+                return await runtime.RemoveMissionContextAsync(p.Deserialize<RemoveMissionContextRequest>(IpcJson.Options)
+                    ?? throw new InvalidOperationException("Invalid mission context removal."), ct);
             case IpcJson.MissionsEvents:
                 return await runtime.GetMissionEventsAfterAsync(RequireString(p, "missionId"), RequireLong(p, "afterSequence"), ct);
 
@@ -284,6 +295,27 @@ public sealed class RuntimeIpcServer(PocketPilotRuntime runtime, string endpoint
             case IpcJson.MissionsTasksAdd:
                 return await runtime.AddMissionTaskAsync(p.Deserialize<AddMissionTaskRequest>(IpcJson.Options)
                     ?? throw new InvalidOperationException("Invalid add mission task request."), ct);
+
+            case IpcJson.MissionsPlanValidate:
+            {
+                ValidateMissionPlanRequest request = p.Deserialize<ValidateMissionPlanRequest>(IpcJson.Options)
+                    ?? throw new InvalidOperationException("Invalid mission plan validation request.");
+                MissionDto mission = await runtime.GetMissionAsync(request.MissionId, ct)
+                    ?? throw new InvalidOperationException("Mission was not found.");
+                return Orchestration.MissionPlanValidator.Validate(request.Proposal, mission) with { MissionSequence = mission.Sequence };
+            }
+            case IpcJson.MissionsPlanApply:
+                return await runtime.ApplyMissionPlanAsync(p.Deserialize<ApplyMissionPlanRequest>(IpcJson.Options)
+                    ?? throw new InvalidOperationException("Invalid mission plan apply request."), ct);
+            case IpcJson.MissionsPlanPropose:
+            {
+                ProposeMissionPlanRequest request = p.Deserialize<ProposeMissionPlanRequest>(IpcJson.Options)
+                    ?? throw new InvalidOperationException("Invalid mission plan proposal request.");
+                MissionDto mission = await runtime.GetMissionAsync(request.MissionId, ct)
+                    ?? throw new InvalidOperationException("Mission was not found.");
+                return Orchestration.MissionPlanProposer.Propose(mission.Goal, request.Template,
+                    request.WriteScope, request.RequiredChecks, mission);
+            }
 
             case IpcJson.MissionsTasksStart:
                 return await runtime.StartMissionTaskAsync(p.Deserialize<StartMissionTaskRequest>(IpcJson.Options)

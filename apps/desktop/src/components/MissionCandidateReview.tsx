@@ -47,7 +47,7 @@ function detectLanguage(path: string): string {
   return languages[extension ?? ''] ?? 'plaintext';
 }
 
-export function MissionCandidateReview() {
+export function MissionCandidateReview({ missionId }: { missionId?: string } = {}) {
   const [missions, setMissions] = useState<MissionReview[]>([]);
   const [selectedMissionId, setSelectedMissionId] = useState('');
   const [diff, setDiff] = useState('');
@@ -60,8 +60,8 @@ export function MissionCandidateReview() {
   const [refreshVersion, setRefreshVersion] = useState(0);
 
   const readyMissions = useMemo(() => missions.filter((mission) =>
-    mission.integrationCandidate?.status === 'Ready' && mission.integrationCandidate.workingDirectory,
-  ), [missions]);
+    (!missionId || mission.id === missionId) && mission.integrationCandidate?.status === 'Ready' && mission.integrationCandidate.workingDirectory,
+  ), [missions, missionId]);
   const selected = readyMissions.find((mission) => mission.id === selectedMissionId) ?? readyMissions[0];
   const currentCandidateId = selected?.currentCandidate?.executionTarget === 'IntegrationCandidate'
     ? selected.currentCandidate.candidateId

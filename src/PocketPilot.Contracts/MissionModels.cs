@@ -1,6 +1,6 @@
 namespace PocketPilot.Contracts;
 
-public sealed record CreateMissionRequest(string WorkspacePath, string Goal, string Mode = "Auto", string? RequestId = null, int MaxConcurrency = 1);
+public sealed record CreateMissionRequest(string WorkspacePath, string Goal, string Mode = "Auto", string? RequestId = null, int MaxConcurrency = 1, int? MaxDispatchTurns = null, int? MaxElapsedSeconds = null);
 public sealed record WrapSessionMissionRequest(string SessionId, string WorkspacePath, string Goal, string Mode = "Auto");
 public sealed record AddMissionTaskRequest(string MissionId, string Name, string Role, IReadOnlyList<string>? DependsOn = null, IReadOnlyList<string>? WriteScope = null, IReadOnlyList<string>? RequiredChecks = null, string? TaskId = null);
 public sealed record StartMissionTaskRequest(string MissionId, string TaskId, string? Provider = null, bool UseWorktree = true);
@@ -24,6 +24,8 @@ public sealed record MissionDto(
     string? SourceSessionId = null)
 {
     public int MaxConcurrency { get; init; } = 1;
+    public int? MaxDispatchTurns { get; init; }
+    public int? MaxElapsedSeconds { get; init; }
     public IReadOnlyList<MissionEventDto> Events { get; init; } = [];
     public IReadOnlyList<GitFileChangeDto> BaselineChanges { get; init; } = [];
     public DateTimeOffset? BaselineCapturedAt { get; init; }
@@ -63,7 +65,10 @@ public sealed record MissionTaskDto(
     IReadOnlyList<string> WriteScope,
     IReadOnlyList<string> RequiredChecks,
     IReadOnlyList<MissionAttemptDto> Attempts,
-    string? Summary = null);
+    string? Summary = null)
+{
+    public int? EstimatedMinutes { get; init; }
+}
 
 /// <summary>One provider execution attempt for a mission task.</summary>
 public sealed record MissionAttemptDto(

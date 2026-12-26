@@ -83,6 +83,14 @@ public sealed class RuntimeIpcClient(string endpoint) : IRuntimeClient, IAsyncDi
         => CallAsync<IReadOnlyList<MissionDto>>(IpcJson.MissionsList, new { workspacePath }, ct);
     public Task<MissionDto?> GetMissionAsync(string missionId, CancellationToken ct = default)
         => CallAsync<MissionDto?>(IpcJson.MissionsGet, new { missionId }, ct);
+    public Task<IReadOnlyList<MissionContextEntry>> InspectMissionContextAsync(string missionId, CancellationToken ct = default)
+        => CallAsync<IReadOnlyList<MissionContextEntry>>(IpcJson.MissionsContextInspect, new { missionId }, ct);
+    public Task<MissionContextEntry> AddMissionContextAsync(AddMissionContextRequest request, CancellationToken ct = default)
+        => CallAsync<MissionContextEntry>(IpcJson.MissionsContextAdd, request, ct);
+    public Task<bool> CorrectMissionContextAsync(CorrectMissionContextRequest request, CancellationToken ct = default)
+        => CallAsync<bool>(IpcJson.MissionsContextCorrect, request, ct);
+    public Task<bool> RemoveMissionContextAsync(RemoveMissionContextRequest request, CancellationToken ct = default)
+        => CallAsync<bool>(IpcJson.MissionsContextRemove, request, ct);
     public Task<MissionEventBatchDto> GetMissionEventsAfterAsync(string missionId, long afterSequence, CancellationToken ct = default)
         => CallAsync<MissionEventBatchDto>(IpcJson.MissionsEvents, new { missionId, afterSequence }, ct);
     public Task<MissionCandidateDto?> GetMissionCandidateAsync(string missionId, CancellationToken ct = default)

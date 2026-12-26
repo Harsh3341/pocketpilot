@@ -40,7 +40,7 @@ Today [AgentsPane](../../../apps/desktop/src/components/AgentsPane.tsx) launches
 
 **Implementation note** Auto dispatch starts with an explicit task. The runtime fills free slots for independent, explicitly scoped work in isolated checkouts. Manual mode waits for each start. Main-workspace runs and missions created before the concurrency migration retain one writer.
 
-**Latest verification** After task dependency enforcement and graph tests, the Release solution build passed with 0 warnings and 0 errors, and all 82 tests passed with 3 skips. Desktop typecheck and production build passed before that persistence-only edit and are unaffected by its C# changes.
+**Latest verification** Release build passed with 0 warnings and 0 errors. The full test suite passed 160 tests with 3 platform skips. Desktop typecheck and production build passed. Vite reported two cross-import chunking warnings.
 
 **Current verification** After session wrapping, dispatch, Auto/Manual scheduling, cancellation and recovery reconciliation changes, `dotnet build PocketPilot.sln -c Release -m:1 /nodeReuse:false` passed with 0 warnings and 0 errors, `dotnet test PocketPilot.sln -c Release --no-build -m:1 /nodeReuse:false` passed 90 tests with 3 skipped, and desktop typecheck plus production build passed. The desktop checks cover the Missions screen with task controls and attempt timeline.
 
@@ -82,9 +82,11 @@ Today [AgentsPane](../../../apps/desktop/src/components/AgentsPane.tsx) launches
 - [x] Add a Home overview with recent sessions, project shortcuts and pending approval/question attention.
 - [x] Build Home around one composer, recent work and urgent decisions. Provide a sample goal and a setup path for missing workspace or provider.
 - [x] Route a task by role and allow an explicit registered-provider override before dispatch.
-- [ ] Introduce Overview, Plan, Changes and Review within each mission. Reuse `ChatPane`, `PlanPane` and `ReviewPane`. Keep the goal, current activity, blocker and next action visible. Distinguish queuing a message from interrupting an active turn.
+- [x] Introduce Overview, Plan, Changes and Review within each mission. Reuse `ChatPane`, `PlanPane` and `ReviewPane`. Keep the goal, current activity, blocker and next action visible. Distinguish queuing a message from interrupting an active turn.
 - [ ] Combine Agents and Village into one specialist registry. Keep Village as an optional visualization. Map district charters to editable roles such as explorer, architect, implementer, tester, reviewer and integrator.
+  - [x] Add a shared district-backed specialist registry with editable roles and charters.
 - [ ] Ship Solo and configurable Team templates first. Filter providers by capability, permissions, availability and reported limits. Persist full assignments and explain them before launch. Never silently switch to an unapproved provider.
+  - [x] Explain provider selection and reject known unavailable or exhausted providers. Adapter capability and permission metadata remain incomplete.
 
 **Exit demo** Start a solo request from Home, then preview a team mission and override the reviewer. Simulate a missing provider and show a usable alternative without losing the draft.
 
@@ -118,6 +120,7 @@ Today [AgentsPane](../../../apps/desktop/src/components/AgentsPane.tsx) launches
 - [x] Remove secret-bearing environment variables from check subprocesses while preserving `PATH` and ordinary build variables.
 - [x] Cancel a prepared check by operation ID while the local IPC connection remains available for status requests. Reject stale candidate IDs before launch.
 - [ ] Give the independent reviewer the actual base-to-candidate diff and acceptance criteria. Include committed and new files. Page large diffs and disclose incomplete coverage. Separate findings from automated check results.
+  - [x] Supply bounded base and candidate contents, acceptance checks and explicit coverage disclosure to a different provider. Full paging remains open.
   - [x] Review a candidate in the Review tab with task ownership, verification summary, bounded unified overview and per-file Monaco diffs in unified or side-by-side mode.
 - [ ] Provide file grouping by task, unified and side-by-side diffs, inline feedback, severity filters and a verification summary. Request targeted fixes. Changing the candidate invalidates affected evidence and prior approval.
 - [ ] Route decisions through the shared Inbox. Show reason, scope, consequences and expiry. Reconcile desktop, CLI and enabled messaging surfaces immediately. Recheck the destination before applying approved changes. Keep push and PR creation separate.
@@ -129,16 +132,19 @@ Today [AgentsPane](../../../apps/desktop/src/components/AgentsPane.tsx) launches
 ### [ ] 6. Shared context and recovery — `F-agent-handoffs`
 
 - [ ] Store project conventions, mission decisions and task findings separately. Scope retrieval to the current workspace and dependencies. Include source references, freshness and size limits. Let users inspect, correct and remove retained context.
+  - [x] Persist scoped conventions, decisions and findings with source, expiry, inspection and correction.
 - [ ] Support structured messages for contracts, questions, blockers, ownership transfers and review findings. Deduplicate messages and summarize long exchanges. Show a chronological replay and a concise Away Mode digest.
 - [ ] Classify failures. Retry transient operations with backoff. Route build failures to the responsible task with diagnostics. Default to two repair attempts per task, stop repeated identical failures and ask for direction. Never automatically replay an uncertain external action.
+  - [x] Classify failed turns, cap repair attempts and surface task ownership for failed checks. Automatic safe transient retries remain open.
 
 **Exit demo** Interrupt a writer, recover its completed work, deliver one targeted repair request and show why the run stopped after the retry limit.
 
 ### [ ] 7. Budgets and autonomous planning — `F-mission-autopilot`
 
 - [x] Show mission totals and per-attempt reported usage in Usage and retain provider limits and reset windows. Unknown usage stays unknown.
-- [ ] Enforce dispatch limits on turns and elapsed time alongside the worker limit.
+- [x] Enforce dispatch limits on turns and elapsed time alongside the worker limit.
 - [ ] Have a planner propose tasks, dependencies, file ownership, checks and estimated effort. Validate proposals deterministically. Preview the plan and allow editing before launch. Preserve completed tasks when replanning and require approval for scope or permission expansion.
+  - [x] Preview and edit deterministic Solo and Team proposals. Apply explicitly with sequence validation and scope approval.
 - [ ] Add Auto for choosing Solo or Team, Debate for bounded independent proposals, and Autopilot for running an approved plan through verification. Keep extra model calls opt-in until evaluation supports changing defaults.
 - [ ] Show budget warnings before further dispatch. At exhaustion, pause with choices to wait, reduce scope or select an allowed provider. Keep provider policy and approval rules intact.
 
@@ -147,6 +153,7 @@ Today [AgentsPane](../../../apps/desktop/src/components/AgentsPane.tsx) launches
 ### [ ] 8. Developer workspace and polish — `F-workspace-polish`
 
 - [ ] Add Focus mode, a cross-mission board, split editor, file tree, terminal, Git tools and attachment previews using existing Monaco and xterm.js integrations. Restore layouts without duplicating terminal processes.
+  - [x] Restore workspace panel widths and provide Focus mode.
 - [ ] Add quick file search, mission switching and shortcuts for Inbox, Review and inspectors. Respect platform conventions and editor bindings. Bundle low-priority notifications and preserve urgent decisions.
   - [x] Add an accessible Ctrl/Cmd+K command palette for core views and workspace search. It ignores typing targets, supports keyboard navigation, Escape, and focus return.
 - [ ] Audit text contrast, focus order, screen reader labels, reduced motion, zoom and narrow layouts against WCAG 2.2 AA. Virtualize long timelines. Test large diffs, many missions, no Git, missing providers and disconnected runtime.

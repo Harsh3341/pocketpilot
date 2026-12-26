@@ -4,7 +4,12 @@ import { useRuntimeStore } from '../store/useRuntimeStore';
 import { MissionCandidateReview } from './MissionCandidateReview';
 import type { PullRequestFeedbackDto } from '../types';
 
-export function ReviewPane() {
+export function ReviewPane({ missionId }: { missionId?: string } = {}) {
+  if (missionId) return <MissionCandidateReview missionId={missionId} />;
+  return <SessionReviewPane />;
+}
+
+function SessionReviewPane() {
   const {
     sessions,
     activeSessionId,

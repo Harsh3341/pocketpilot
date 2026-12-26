@@ -6,6 +6,36 @@ namespace PocketPilot.Runtime.Tests;
 public sealed class MissionProviderRouterTests
 {
     [Theory]
+    [InlineData(false, null, null, null, "unavailable")]
+    [InlineData(null, false, null, null, "not permitted")]
+    [InlineData(null, null, true, null, "exhausted quota")]
+    [InlineData(null, null, null, "tester", "does not support role")]
+    public void ExplainSelection_BlocksKnownConstraintsWithoutSwitching(
+        bool? available, bool? permitted, bool? exhausted, string? supportedRole, string expected)
+    {
+        MissionProviderRouter router = MissionProviderRouter.FromProfiles([
+            new("claude", available, permitted, supportedRole is null ? null : [supportedRole], exhausted),
+            new("codex")
+        ]);
+
+        MissionProviderDecision decision = router.ExplainSelection("architect");
+        Assert.Null(decision.Provider);
+        Assert.Contains(expected, decision.Reason);
+        Assert.Equal(["codex"], decision.AvailableProviders);
+        Assert.Equal("codex", router.ChooseProvider("architect", "codex"));
+        Assert.Throws<InvalidOperationException>(() => router.ChooseProvider("architect", "claude"));
+    }
+
+    [Fact]
+    public void ExplainSelection_DescribesExplicitAndAutomaticChoices()
+    {
+        MissionProviderRouter router = new(["claude", "codex"]);
+        Assert.Contains("Explicitly", router.ExplainSelection("architect", "codex").Reason);
+        Assert.Contains("prefers", router.ExplainSelection("architect").Reason);
+        Assert.Null(router.ExplainSelection("unknown").Provider);
+    }
+
+    [Theory]
     [InlineData("architect", "claude")]
     [InlineData("Security Reviewer", "claude")]
     [InlineData("implementer", "codex")]

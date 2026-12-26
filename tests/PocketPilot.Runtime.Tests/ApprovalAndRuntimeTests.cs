@@ -77,13 +77,12 @@ public sealed class ApprovalAndRuntimeTests : IDisposable
 
         List<RuntimeEvent> observed = new();
         using CancellationTokenSource subCts = new CancellationTokenSource();
-        Task subTask = Task.Run(async () =>
+        async Task ObserveAsync()
         {
             await foreach (RuntimeEvent ev in bus.SubscribeAsync(ct: subCts.Token))
                 lock (observed) observed.Add(ev);
-        });
-
-        await Task.Delay(30);
+        }
+        Task subTask = ObserveAsync();
 
         Task<ApprovalDecision> pendingTask = manager.RequestApprovalAsync(new ApprovalRequestContext(
             "claude",
@@ -113,7 +112,13 @@ public sealed class ApprovalAndRuntimeTests : IDisposable
         DecisionResolutionResult stale = manager.ResolveApproval(decision.Id, ApprovalDecision.Allow, "discord");
         Assert.Equal(DecisionResolutionStatus.AlreadyResolved, stale.Status);
 
-        await Task.Delay(50);
+        using CancellationTokenSource observationDeadline = new(TimeSpan.FromSeconds(10));
+        while (true)
+        {
+            lock (observed)
+                if (observed.OfType<ApprovalResolvedEvent>().Any()) break;
+            await Task.Delay(10, observationDeadline.Token);
+        }
         subCts.Cancel();
         try { await subTask; } catch (OperationCanceledException) { }
 
