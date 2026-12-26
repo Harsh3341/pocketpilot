@@ -116,3 +116,15 @@ PocketPilot pair                    # Interactive Telegram chat/user ID pairing
 - For quick iterations, run focused tests in the affected project. When the matching Release build is current, reuse it with `dotnet test <project> -c Release --no-build --filter <filter>`. Run the full checks in section 5 once the diff is ready. Rerun a completed check when a later change can affect its result.
 - Reuse the current worktree's dependencies while the lockfile is unchanged. Run installer packaging when the change affects packaging or an installer is requested.
 - Use the Usage pane to check provider limits before starting a long run or launching a team. When a provider reports exhaustion, wait for its reset or choose an available provider for the next task. At a clean task boundary, pass a short handoff containing constraints, decisions, changed files, and verified checks so the next agent can resume without repeating discovery.
+
+### Reading source in Windows PowerShell
+
+When several ranges of one source file are already known, read it once in one shell call. For example, to inspect lines 651–675 and 811–890 from the repository root, use zero-based inclusive indices.
+
+```powershell
+$path = (Resolve-Path -LiteralPath 'src/PocketPilot.Runtime/PocketPilotRuntime.cs').Path
+$lines = [IO.File]::ReadAllLines($path)
+$lines[650..674 + 810..889]
+```
+
+Use `rg -n -C 3` with a symbol and a path when the line numbers are unknown. For large logs or generated files, use a bounded search or stream the relevant lines. Keep local reads separate from network requests that may wait for approval so that local results are available independently.
