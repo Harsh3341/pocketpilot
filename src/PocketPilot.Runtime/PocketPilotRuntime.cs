@@ -736,10 +736,7 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
     /// Returns recent persisted turns for one session.
     /// </summary>
     public Task<IReadOnlyList<TurnDto>> ListTurnsAsync(string sessionId, int limit = 50, CancellationToken ct = default)
-    {
-        SessionDto? session = _store.GetSession(sessionId);
-        return Task.FromResult<IReadOnlyList<TurnDto>>(session is null ? [] : _store.ListTurns(session.Id, limit));
-    }
+        => Task.FromResult<IReadOnlyList<TurnDto>>(_store.ListTurnsForSessionReference(sessionId, limit));
     /// <summary>
     /// Lists model choices exposed by the named provider.
     /// </summary>
@@ -1042,11 +1039,7 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
     /// Session record currently associated with this active provider turn.
     /// </summary>
     public Task<TaskPlanDto> GetTaskPlanAsync(string sessionId, CancellationToken ct = default)
-    {
-        if (_store.GetSession(sessionId) is null)
-            throw new InvalidOperationException($"Session '{sessionId}' not found.");
-        return Task.FromResult(_store.GetTaskPlan(sessionId));
-    }
+        => Task.FromResult(_store.GetTaskPlanForSessionReference(sessionId));
     /// <summary>
     /// Validates and persists the session checklist with bounded item count and text length.
     /// </summary>

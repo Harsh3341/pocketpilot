@@ -169,6 +169,32 @@ public sealed class SqliteAndMigrationTests : IDisposable
         Assert.Equal(answer, result?.AssistantText);
         Assert.Null(store.GetTurnResult("missing-turn"));
     }
+
+    [Fact]
+    public void SessionReferenceReadsPreserveIdShortIdAndMissingSemantics()
+    {
+        using SqliteSessionStore store = new SqliteSessionStore(_tempDir);
+        WorkspaceDto workspace = store.EnsureWorkspace(_projectDir);
+        SessionDto session = store.CreateSession(workspace.Id, "claude", _projectDir);
+        TurnDto turn = store.CreateTurn(session.Id, "prompt");
+        store.CompleteTurn(turn.Id, TurnStatus.Completed, "answer", null);
+
+        Assert.Single(store.ListTurnsForSessionReference(session.Id));
+        Assert.Single(store.ListTurnsForSessionReference(session.ShortId.ToUpperInvariant()));
+        Assert.Single(store.ListTurnsForSessionReference($"#{session.ShortId}"));
+        Assert.Empty(store.ListTurnsForSessionReference("missing-session"));
+        Assert.Empty(store.ListTurnsForSessionReference("  "));
+        SessionDto emptySession = store.CreateSession(workspace.Id, "claude", _projectDir);
+        Assert.Empty(store.ListTurnsForSessionReference(emptySession.Id));
+        Assert.Empty(store.GetTaskPlanForSessionReference(emptySession.Id).Items);
+
+        TaskPlanItemDto item = new("plan-item", "Do the work");
+        store.SaveTaskPlan(session.Id, [item]);
+        Assert.Equal(item, Assert.Single(store.GetTaskPlanForSessionReference(session.Id).Items));
+        Assert.Empty(store.GetTaskPlanForSessionReference(session.ShortId).Items);
+        Assert.Empty(store.GetTaskPlanForSessionReference($"#{session.Id}").Items);
+        Assert.Throws<InvalidOperationException>(() => store.GetTaskPlanForSessionReference("missing-session"));
+    }
     /// <summary>
     /// Verifies TurnWithoutUsage ReadsUsageAsNull.
     /// </summary>
