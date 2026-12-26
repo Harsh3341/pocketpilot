@@ -630,6 +630,32 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
         return candidate;
     }
 
+    public IReadOnlyList<MissionReviewFindingDto> ListMissionReviewFindings(string missionId, string candidateId)
+    {
+        if (_store.GetMission(missionId) is null) throw new InvalidOperationException("Mission was not found.");
+        return _store.ListMissionReviewFindings(missionId, candidateId);
+    }
+
+    public async Task<MissionReviewFindingDto> AddMissionReviewFindingAsync(AddMissionReviewFindingRequest request, CancellationToken ct = default)
+    {
+        if (request.Line < 1 || request.Line > 1_000_000) throw new ArgumentException("A valid modified-file line is required.");
+        if (request.Severity is not ("Critical" or "Major" or "Minor" or "Info"))
+            throw new ArgumentException("Choose a supported finding severity.");
+        if (string.IsNullOrWhiteSpace(request.Message)) throw new ArgumentException("A finding message is required.");
+        MissionDto mission = _store.GetMission(request.MissionId) ?? throw new InvalidOperationException("Mission was not found.");
+        MissionCandidateDto candidate = await BuildCurrentMissionCandidateAsync(mission, ct).ConfigureAwait(false)
+            ?? throw new InvalidOperationException("A current candidate is required.");
+        if (candidate.CandidateId != request.CandidateId || candidate.ExecutionTarget != "IntegrationCandidate" ||
+            mission.IntegrationCandidate?.Files.Any(file => file.Path == request.Path) != true)
+            throw new InvalidOperationException("The candidate or file changed. Refresh the review before adding a finding.");
+        ct.ThrowIfCancellationRequested();
+        string message = SanitizeMissionVerificationText(request.Message.Trim(), 2000, "finding");
+        return _store.AddMissionReviewFinding(request with { Message = message });
+    }
+
+    public bool RemoveMissionReviewFinding(RemoveMissionReviewFindingRequest request)
+        => _store.RemoveMissionReviewFinding(request);
+
     public async Task<MissionVerificationCheckDto> RecordMissionVerificationCheckAsync(RecordMissionVerificationCheckRequest request, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -680,10 +706,11 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
         {
             var input = System.Text.Json.JsonSerializer.SerializeToElement(new
             {
-                reason = "Review the candidate and passing checks before accepting its result.",
+                reason = "Review the candidate, then explicitly approve applying its exact changes to the mission destination.",
                 scope = mission.Goal,
                 candidateId = candidate.CandidateId,
-                consequences = "Records review approval only. No files are applied, pushed or published.",
+                destination = Path.GetFullPath(mission.WorkspacePath),
+                consequences = "Allow authorizes one later local apply request for this candidate. The destination must remain clean at its pinned baseline. No push or pull request is created.",
                 expiresInSeconds = _config.ApprovalTimeoutSec
             });
             ApprovalDecision decision = await _approvals.RequestApprovalAsync(new ApprovalRequestContext(
@@ -695,12 +722,56 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
             _store.AppendMissionEvent(mission.Id, valid ? "CandidateReviewDecision" : "CandidateReviewStale",
                 valid ? decision.ToString() : "Stale",
                 valid ? $"Candidate {candidate.CandidateId} review decision: {decision}." : "Candidate changed while review was pending. Request a new review.");
+            if (valid)
+                _store.AppendMissionEvent(mission.Id, "CandidateApplyAuthorization", decision.ToString(), candidate.CandidateId);
         }
         catch (Exception ex)
         {
             _store.AppendMissionEvent(mission.Id, "CandidateReviewFailed", "Failed", "Candidate review could not be completed: " + ex.GetType().Name);
         }
         finally { _candidateApprovals.TryRemove(mission.Id, out _); }
+    }
+
+    public async Task<bool> ApplyMissionCandidateAsync(ApplyMissionCandidateRequest request, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        SemaphoreSlim scheduler = _missionSchedulerGates.GetOrAdd(request.MissionId, static _ => new SemaphoreSlim(1, 1));
+        await scheduler.WaitAsync(ct).ConfigureAwait(false);
+        SemaphoreSlim candidateGate = _missionIntegrationCandidateGates.GetOrAdd(request.MissionId, static _ => new SemaphoreSlim(1, 1));
+        try
+        {
+            await candidateGate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                MissionDto mission = _store.GetMission(request.MissionId) ?? throw new InvalidOperationException("Mission was not found.");
+                MissionIntegrationCandidateDto integration = mission.IntegrationCandidate
+                    ?? throw new InvalidOperationException("There is no integration candidate to apply.");
+                MissionCandidateDto current = await BuildCurrentMissionCandidateAsync(mission, ct)
+                    ?? throw new InvalidOperationException("Candidate is no longer current.");
+                MissionEventDto? authorization = mission.Events.LastOrDefault(item =>
+                    (item.Kind is "CandidateApplyAuthorization" or "CandidateApplyCompleted") &&
+                    item.Message == request.CandidateId);
+                if (authorization?.Kind == "CandidateApplyCompleted")
+                    throw new InvalidOperationException("This candidate approval has already been used.");
+                if (current.CandidateId != request.CandidateId || authorization?.Status != "Allow" ||
+                    DateTimeOffset.UtcNow - authorization.CreatedAt > TimeSpan.FromMinutes(30))
+                    throw new InvalidOperationException("A current, unexpired approval for this exact candidate is required.");
+                if (integration.Status != "Ready" || current.ExecutionTarget != "IntegrationCandidate" ||
+                    mission.BaseCommit is null || integration.WorkingDirectory is null ||
+                    mission.Tasks.Count == 0 || mission.Tasks.Any(task => task.Status != "Completed"))
+                    throw new InvalidOperationException("Only a ready candidate for a fully completed mission can be applied.");
+                string[] required = mission.Tasks.SelectMany(task => task.RequiredChecks).Distinct(StringComparer.Ordinal).ToArray();
+                if (required.Length == 0 || required.Any(command =>
+                    mission.VerificationChecks.LastOrDefault(check => check.CandidateId == current.CandidateId && check.Command == command)?.Status != "Passed"))
+                    throw new InvalidOperationException("All prepared checks must pass for this candidate before applying it.");
+                await _fileGit.ApplyApprovedMissionCandidateAsync(integration.WorkingDirectory, mission.WorkspacePath,
+                    mission.BaseCommit, current.DiffHash, integration.Files, ct);
+                _store.AppendMissionEvent(mission.Id, "CandidateApplyCompleted", "Applied", request.CandidateId);
+                return true;
+            }
+            finally { candidateGate.Release(); }
+        }
+        finally { scheduler.Release(); }
     }
 
     public bool IsMissionVerificationRunning(string missionId, string operationId)

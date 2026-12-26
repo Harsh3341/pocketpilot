@@ -111,6 +111,18 @@ public sealed class SqliteSessionStore : IDisposable
                     task_id TEXT PRIMARY KEY REFERENCES mission_tasks(id) ON DELETE CASCADE,
                     estimated_minutes INTEGER NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS mission_review_findings (
+                    id TEXT PRIMARY KEY,
+                    mission_id TEXT NOT NULL REFERENCES missions(id) ON DELETE CASCADE,
+                    candidate_id TEXT NOT NULL,
+                    path TEXT NOT NULL,
+                    line INTEGER NOT NULL,
+                    severity TEXT NOT NULL,
+                    message TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_mission_review_findings_candidate
+                    ON mission_review_findings(mission_id,candidate_id);
                 CREATE TABLE IF NOT EXISTS mission_attempts (
                     id TEXT PRIMARY KEY,
                     task_id TEXT NOT NULL REFERENCES mission_tasks(id) ON DELETE CASCADE,
@@ -607,6 +619,58 @@ public sealed class SqliteSessionStore : IDisposable
                     reader.IsDBNull(10) ? null : reader.GetString(10)));
             }
             return checks;
+        }
+    }
+
+    public IReadOnlyList<MissionReviewFindingDto> ListMissionReviewFindings(string missionId, string candidateId)
+    {
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            using SqliteCommand cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT id,path,line,severity,message,created_at FROM mission_review_findings WHERE mission_id=$mission AND candidate_id=$candidate ORDER BY path,line,created_at,id;";
+            cmd.Parameters.AddWithValue("$mission", missionId); cmd.Parameters.AddWithValue("$candidate", candidateId);
+            using SqliteDataReader reader = cmd.ExecuteReader();
+            List<MissionReviewFindingDto> findings = [];
+            while (reader.Read()) findings.Add(new(reader.GetString(0), missionId, candidateId, reader.GetString(1),
+                reader.GetInt32(2), reader.GetString(3), reader.GetString(4), DateTimeOffset.Parse(reader.GetString(5))));
+            return findings;
+        }
+    }
+
+    public MissionReviewFindingDto AddMissionReviewFinding(AddMissionReviewFindingRequest request)
+    {
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            using SqliteTransaction tx = conn.BeginTransaction();
+            using SqliteCommand count = conn.CreateCommand(); count.Transaction = tx;
+            count.CommandText = "SELECT COUNT(*) FROM mission_review_findings WHERE mission_id=$mission AND candidate_id=$candidate;";
+            count.Parameters.AddWithValue("$mission", request.MissionId); count.Parameters.AddWithValue("$candidate", request.CandidateId);
+            if (Convert.ToInt32(count.ExecuteScalar()) >= 500) throw new InvalidOperationException("This candidate has reached the 500 finding limit.");
+            MissionReviewFindingDto finding = new(Guid.NewGuid().ToString("N"), request.MissionId, request.CandidateId,
+                request.Path, request.Line, request.Severity, request.Message, DateTimeOffset.UtcNow);
+            using SqliteCommand insert = conn.CreateCommand(); insert.Transaction = tx;
+            insert.CommandText = "INSERT INTO mission_review_findings(id,mission_id,candidate_id,path,line,severity,message,created_at) VALUES($id,$mission,$candidate,$path,$line,$severity,$message,$created);";
+            insert.Parameters.AddWithValue("$id", finding.Id); insert.Parameters.AddWithValue("$mission", finding.MissionId);
+            insert.Parameters.AddWithValue("$candidate", finding.CandidateId); insert.Parameters.AddWithValue("$path", finding.Path);
+            insert.Parameters.AddWithValue("$line", finding.Line); insert.Parameters.AddWithValue("$severity", finding.Severity);
+            insert.Parameters.AddWithValue("$message", finding.Message); insert.Parameters.AddWithValue("$created", finding.CreatedAt.ToString("O"));
+            insert.ExecuteNonQuery(); tx.Commit();
+            return finding;
+        }
+    }
+
+    public bool RemoveMissionReviewFinding(RemoveMissionReviewFindingRequest request)
+    {
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            using SqliteCommand cmd = conn.CreateCommand();
+            cmd.CommandText = "DELETE FROM mission_review_findings WHERE id=$id AND mission_id=$mission AND candidate_id=$candidate;";
+            cmd.Parameters.AddWithValue("$id", request.FindingId); cmd.Parameters.AddWithValue("$mission", request.MissionId);
+            cmd.Parameters.AddWithValue("$candidate", request.CandidateId);
+            return cmd.ExecuteNonQuery() == 1;
         }
     }
 

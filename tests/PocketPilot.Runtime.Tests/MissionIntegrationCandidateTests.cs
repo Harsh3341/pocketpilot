@@ -101,6 +101,48 @@ public sealed class MissionIntegrationCandidateTests : IDisposable
     }
 
     [Fact]
+    public async Task ApprovedCandidate_AppliesOnlyAfterFreshApprovalAndCleanBaseline()
+    {
+        string workspace = Path.Combine(_directory, "apply-repo");
+        Directory.CreateDirectory(workspace);
+        RunGit(workspace, "init");
+        RunGit(workspace, "config", "user.email", "test@pocketpilot.local");
+        RunGit(workspace, "config", "user.name", "PocketPilotTest");
+        await File.WriteAllTextAsync(Path.Combine(workspace, "tracked.txt"), "baseline\n");
+        RunGit(workspace, "add", "tracked.txt");
+        RunGit(workspace, "commit", "-m", "baseline");
+        AppConfig config = new() { AllowedRoots = [_directory], DataDir = Path.Combine(_directory, "apply-data") };
+        using SqliteSessionStore store = new(config.DataDir);
+        RuntimeEventBus bus = new();
+        ApprovalManager approvals = new(store, bus, 30);
+        await using PocketPilotRuntime runtime = new(config, store, bus, approvals, [new FileEditingProvider()]);
+        MissionDto mission = await runtime.CreateMissionAsync(new(workspace, "Apply reviewed output", "Manual"));
+        MissionTaskDto task = await runtime.AddMissionTaskAsync(new(mission.Id, "Edit source", "implementer", RequiredChecks: ["check"]));
+        await runtime.StartMissionTaskAsync(new(mission.Id, task.Id));
+        using CancellationTokenSource deadline = new(TimeSpan.FromSeconds(20));
+        while (store.GetMission(mission.Id)!.Tasks.Single().Status == "Running") await Task.Delay(20, deadline.Token);
+        MissionIntegrationCandidateDto integration = await runtime.CreateMissionIntegrationCandidateAsync(mission.Id);
+        MissionCandidateDto candidate = (await runtime.GetMissionCandidateAsync(mission.Id))!;
+        await runtime.RecordMissionVerificationCheckAsync(new(mission.Id, "check", "Passed", ExitCode: 0));
+        Assert.True(await runtime.RequestMissionCandidateApprovalAsync(new(mission.Id, candidate.CandidateId)));
+        PendingDecisionDto pending = Assert.Single(approvals.ListPending());
+        approvals.ResolveApproval(pending.Id, ApprovalDecision.Allow, "test");
+        while (!store.GetMission(mission.Id)!.Events.Any(e => e.Kind == "CandidateApplyAuthorization"))
+            await Task.Delay(20, deadline.Token);
+        await File.WriteAllTextAsync(Path.Combine(workspace, "unrelated.txt"), "local edit\n");
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            runtime.ApplyMissionCandidateAsync(new(mission.Id, candidate.CandidateId)));
+        Assert.Equal("baseline\n", await File.ReadAllTextAsync(Path.Combine(workspace, "tracked.txt")));
+        File.Delete(Path.Combine(workspace, "unrelated.txt"));
+        Assert.True(await runtime.ApplyMissionCandidateAsync(new(mission.Id, candidate.CandidateId)));
+        Assert.Equal("updated by mission\n", await File.ReadAllTextAsync(Path.Combine(workspace, "tracked.txt")));
+        Assert.True(File.Exists(Path.Combine(workspace, "src", "added.cs")));
+        Assert.False(File.Exists(Path.Combine(workspace, "remove.txt")));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            runtime.ApplyMissionCandidateAsync(new(mission.Id, candidate.CandidateId)));
+    }
+
+    [Fact]
     public async Task ConcurrentIntegrationRequests_ReuseOneCandidateWorktree()
     {
         string workspace = Path.Combine(_directory, "concurrent-repo");

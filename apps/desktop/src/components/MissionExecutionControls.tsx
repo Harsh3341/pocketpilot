@@ -20,7 +20,7 @@ type ApprovalMission = {
   id: string;
   mode: string;
   planFingerprint?: string | null;
-  tasks: readonly unknown[];
+  tasks: readonly { id: string; name: string; role: string; writeScope?: readonly string[]; requiredChecks?: readonly string[] }[];
   events: readonly { kind: string; message: string }[];
 };
 
@@ -45,6 +45,13 @@ export function MissionPlanApproval({ mission, onChanged }: {
   };
   return <div className="space-y-2 rounded-lg border border-[var(--border-subtle)] p-3 text-xs">
     <p>Review the task scopes and prepared checks before approving Autopilot. Approved checks run locally after tasks finish.</p>
+    <ul className="space-y-2">
+      {mission.tasks.map((task) => <li key={task.id} className="rounded border border-[var(--border-subtle)] p-2">
+        <p className="font-medium">{task.name} · {task.role}</p>
+        <p className="mt-1 text-[var(--content-secondary)]">Write scope: {task.writeScope?.join(', ') || 'Unspecified'}</p>
+        <p className="mt-1 text-[var(--content-secondary)]">Checks: {task.requiredChecks?.join(', ') || 'None prepared'}</p>
+      </li>)}
+    </ul>
     <button type="button" disabled={busy || mission.tasks.length === 0} onClick={() => void approve()}
       className="rounded bg-indigo-600 px-3 py-1.5 font-medium text-white disabled:opacity-50">
       {busy ? 'Approving…' : 'Approve plan and run'}

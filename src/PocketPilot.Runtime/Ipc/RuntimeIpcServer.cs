@@ -173,10 +173,7 @@ public sealed class RuntimeIpcServer(PocketPilotRuntime runtime, string endpoint
                             ? sf.GetString()
                             : null;
 
-                        if (idElement is not null)
-                            await WriteLineAsync(ResultResponse(idElement.Value, new { subscribed = true }));
-
-                        subscriptionTask ??= Task.Run(async () =>
+                        async Task SubscribeAsync()
                         {
                             try
                             {
@@ -193,7 +190,10 @@ public sealed class RuntimeIpcServer(PocketPilotRuntime runtime, string endpoint
                             catch (OperationCanceledException) { }
                             catch (IOException) { }
                             catch (Exception ex) { Log.Debug($"IPC event stream ended: {ex.Message}"); }
-                        }, CancellationToken.None);
+                        }
+                        subscriptionTask ??= SubscribeAsync();
+                        if (idElement is not null)
+                            await WriteLineAsync(ResultResponse(idElement.Value, new { subscribed = true }));
                         continue;
                     }
 
@@ -264,6 +264,9 @@ public sealed class RuntimeIpcServer(PocketPilotRuntime runtime, string endpoint
             case IpcJson.MissionsCandidateApproval:
                 return await runtime.RequestMissionCandidateApprovalAsync(p.Deserialize<RequestMissionCandidateApproval>(IpcJson.Options)
                     ?? throw new InvalidOperationException("Invalid candidate approval request."), ct);
+            case IpcJson.MissionsCandidateApply:
+                return await runtime.ApplyMissionCandidateAsync(p.Deserialize<ApplyMissionCandidateRequest>(IpcJson.Options)
+                    ?? throw new InvalidOperationException("Invalid candidate application request."), ct);
             case IpcJson.MissionsGet:
                 return await runtime.GetMissionAsync(RequireString(p, "missionId"), ct);
             case IpcJson.MissionsContextInspect:
@@ -280,6 +283,14 @@ public sealed class RuntimeIpcServer(PocketPilotRuntime runtime, string endpoint
             case IpcJson.MissionsEvents:
                 return await runtime.GetMissionEventsAfterAsync(RequireString(p, "missionId"), RequireLong(p, "afterSequence"), ct);
 
+            case IpcJson.MissionsFindingList:
+                return runtime.ListMissionReviewFindings(RequireString(p, "missionId"), RequireString(p, "candidateId"));
+            case IpcJson.MissionsFindingAdd:
+                return await runtime.AddMissionReviewFindingAsync(p.Deserialize<AddMissionReviewFindingRequest>(IpcJson.Options)
+                    ?? throw new InvalidOperationException("Invalid review finding."), ct);
+            case IpcJson.MissionsFindingRemove:
+                return runtime.RemoveMissionReviewFinding(p.Deserialize<RemoveMissionReviewFindingRequest>(IpcJson.Options)
+                    ?? throw new InvalidOperationException("Invalid review finding removal."));
             case IpcJson.MissionsCandidate:
                 return await runtime.GetMissionCandidateAsync(RequireString(p, "missionId"), ct);
             case IpcJson.MissionsIntegrationCreate:
