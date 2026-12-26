@@ -467,6 +467,33 @@ public sealed class SqliteSessionStore : IDisposable
             return new TaskPlanDto(sessionId, items, DateTimeOffset.Parse(reader.GetString(1)));
         }
     }
+
+    /// <summary>Reads a task plan while validating a session reference in the same query.</summary>
+    public TaskPlanDto GetTaskPlanForSessionReference(string sessionId)
+    {
+        string lookupId = string.IsNullOrWhiteSpace(sessionId) ? string.Empty : sessionId.Trim().TrimStart('#');
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            using SqliteCommand cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                SELECT p.items_json, p.updated_at
+                FROM sessions s
+                LEFT JOIN task_plans p ON p.session_id = $sessionId
+                WHERE s.id = $lookupId OR lower(s.short_id) = lower($lookupId)
+                LIMIT 1;
+                """;
+            cmd.Parameters.AddWithValue("$sessionId", sessionId);
+            cmd.Parameters.AddWithValue("$lookupId", lookupId);
+            using SqliteDataReader reader = cmd.ExecuteReader();
+            if (!reader.Read())
+                throw new InvalidOperationException($"Session '{sessionId}' not found.");
+            if (reader.IsDBNull(0) || reader.IsDBNull(1))
+                return new TaskPlanDto(sessionId, [], DateTimeOffset.UtcNow);
+            IReadOnlyList<TaskPlanItemDto> items = JsonSerializer.Deserialize<List<TaskPlanItemDto>>(reader.GetString(0), PlanJsonOptions) ?? [];
+            return new TaskPlanDto(sessionId, items, DateTimeOffset.Parse(reader.GetString(1)));
+        }
+    }
     /// <summary>
     /// Replaces the durable task checklist for a session.
     /// </summary>
@@ -1138,6 +1165,34 @@ public sealed class SqliteSessionStore : IDisposable
                 LIMIT $limit;
                 """;
             cmd.Parameters.AddWithValue("$sessionId", sessionId);
+            cmd.Parameters.AddWithValue("$limit", limit);
+            using SqliteDataReader reader = cmd.ExecuteReader();
+            List<TurnDto> list = new();
+            while (reader.Read())
+                list.Add(ReadTurn(reader));
+            return list;
+        }
+    }
+
+    /// <summary>Lists turns for an ID or short ID without a separate session lookup.</summary>
+    public IReadOnlyList<TurnDto> ListTurnsForSessionReference(string sessionId, int limit = 50)
+    {
+        string lookupId = string.IsNullOrWhiteSpace(sessionId) ? string.Empty : sessionId.Trim().TrimStart('#');
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            using SqliteCommand cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                SELECT t.id, t.session_id, t.prompt, t.status, t.assistant_text, t.error, t.started_at, t.completed_at,
+                       t.input_tokens, t.output_tokens, t.cache_read_tokens, t.cache_write_tokens, t.cost_usd,
+                       t.model, t.context_used_tokens, t.context_window_tokens, t.models_json
+                FROM sessions s
+                JOIN turns t ON t.session_id = s.id
+                WHERE s.id = $lookupId OR lower(s.short_id) = lower($lookupId)
+                ORDER BY t.started_at ASC
+                LIMIT $limit;
+                """;
+            cmd.Parameters.AddWithValue("$lookupId", lookupId);
             cmd.Parameters.AddWithValue("$limit", limit);
             using SqliteDataReader reader = cmd.ExecuteReader();
             List<TurnDto> list = new();
