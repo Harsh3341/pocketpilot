@@ -40,7 +40,7 @@ Today [AgentsPane](../../../apps/desktop/src/components/AgentsPane.tsx) launches
 
 **Implementation note** Auto dispatch starts with an explicit task. The runtime fills free slots for independent, explicitly scoped work in isolated checkouts. Manual mode waits for each start. Main-workspace runs and missions created before the concurrency migration retain one writer.
 
-**Latest verification** Release build passed with 0 warnings and 0 errors. The full test suite passed 169 tests with 3 platform skips. Desktop typecheck and production build passed with two cross-import chunking warnings. Offline comparison reporter tests passed 5/5.
+**Latest verification** Release build passed with 0 warnings and 0 errors. The full test suite passed 171 tests with 3 platform skips. Desktop typecheck and production build passed with two cross-import chunking warnings. Offline comparison reporter tests passed 5/5.
 
 **Current verification** After session wrapping, dispatch, Auto/Manual scheduling, cancellation and recovery reconciliation changes, `dotnet build PocketPilot.sln -c Release -m:1 /nodeReuse:false` passed with 0 warnings and 0 errors, `dotnet test PocketPilot.sln -c Release --no-build -m:1 /nodeReuse:false` passed 90 tests with 3 skipped, and desktop typecheck plus production build passed. The desktop checks cover the Missions screen with task controls and attempt timeline.
 
@@ -123,8 +123,9 @@ Today [AgentsPane](../../../apps/desktop/src/components/AgentsPane.tsx) launches
   - [x] Supply bounded base and candidate contents, acceptance checks and explicit coverage disclosure to a different provider. Full paging remains open.
   - [x] Review a candidate in the Review tab with task ownership, verification summary, bounded unified overview and per-file Monaco diffs in unified or side-by-side mode.
 - [ ] Provide file grouping by task, unified and side-by-side diffs, inline feedback, severity filters and a verification summary. Request targeted fixes. Changing the candidate invalidates affected evidence and prior approval.
+  - [x] Persist candidate-scoped inline findings with severity filters and line navigation.
 - [ ] Route decisions through the shared Inbox. Show reason, scope, consequences and expiry. Reconcile desktop, CLI and enabled messaging surfaces immediately. Recheck the destination before applying approved changes. Keep push and PR creation separate.
-  - [x] Request candidate review through the shared Inbox after passing checks. Recheck the candidate when resolving and discard stale decisions. Applying changes remains a separate step.
+  - [x] Request candidate review through the shared Inbox after passing checks. Recheck the candidate when resolving and discard stale decisions. Require a fresh authorization for explicit local application, recheck the candidate and clean destination, and consume authorization after applying.
 
 **Release gate** Run the first release demo above. Prove a failed test prevents completion, a stale approval cannot apply a changed candidate and competing approval responses resolve once. Preview checkpoint restoration before making changes.
 
@@ -156,6 +157,7 @@ Today [AgentsPane](../../../apps/desktop/src/components/AgentsPane.tsx) launches
 
 - [ ] Add Focus mode, a cross-mission board, split editor, file tree, terminal, Git tools and attachment previews using existing Monaco and xterm.js integrations. Restore layouts without duplicating terminal processes.
   - [x] Restore workspace panel widths and provide Focus mode.
+  - [x] Add a cross-mission board with workspace and status filters.
 - [ ] Add quick file search, mission switching and shortcuts for Inbox, Review and inspectors. Respect platform conventions and editor bindings. Bundle low-priority notifications and preserve urgent decisions.
   - [x] Add keyboard file search and mission switching with bounded workspace traversal.
   - [x] Add an accessible Ctrl/Cmd+K command palette for core views and workspace search. It ignores typing targets, supports keyboard navigation, Escape, and focus return.

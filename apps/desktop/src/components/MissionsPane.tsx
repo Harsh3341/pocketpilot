@@ -5,6 +5,7 @@ import { PlanPane } from './PlanPane';
 import { ReviewPane } from './ReviewPane';
 import { MissionPlanPreview } from './MissionPlanPreview';
 import { MissionHistory } from './MissionHistory';
+import { MissionBoard } from './MissionBoard';
 import { MissionExecutionModeSelect, MissionPlanApproval, type MissionExecutionMode } from './MissionExecutionControls';
 import { MissionContextPanel } from './MissionContextPanel';
 import type { CrossAgentReviewResultDto } from '../types';
@@ -390,6 +391,7 @@ export function MissionsPane({ focusMission = null }: { focusMission?: { id: str
         {success && <p role="status" className="mt-3 text-xs text-emerald-400">{success}</p>}
         {!connected && <p role="status" className="mt-3 text-xs text-amber-300">Runtime disconnected. Missions will refresh after it reconnects.</p>}
         {workspaces.length === 0 && <p role="status" className="mt-3 text-xs text-amber-300">Open a project before creating a mission.</p>}
+        <MissionBoard missions={missions} />
         <div className="mt-8 flex items-center justify-between">
           <h2 className="text-sm font-semibold">Recent missions</h2>
           <button onClick={() => void refresh()} className="text-xs text-[var(--content-secondary)] hover:text-[var(--content-primary)]">Refresh</button>

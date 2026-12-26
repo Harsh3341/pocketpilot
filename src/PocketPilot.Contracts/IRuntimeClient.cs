@@ -14,6 +14,7 @@ public interface IRuntimeClient
     Task<IReadOnlyList<MissionDto>> ListMissionsAsync(string? workspacePath = null, CancellationToken ct = default);
     Task<MissionDto?> GetMissionAsync(string missionId, CancellationToken ct = default);
     Task<bool> RequestMissionCandidateApprovalAsync(RequestMissionCandidateApproval request, CancellationToken ct = default);
+    Task<bool> ApplyMissionCandidateAsync(ApplyMissionCandidateRequest request, CancellationToken ct = default);
     Task<IReadOnlyList<MissionContextEntry>> InspectMissionContextAsync(string missionId, CancellationToken ct = default);
     Task<MissionContextEntry> AddMissionContextAsync(AddMissionContextRequest request, CancellationToken ct = default);
     Task<bool> CorrectMissionContextAsync(CorrectMissionContextRequest request, CancellationToken ct = default);

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { DiffEditor } from '@monaco-editor/react';
+import { MissionInlineReview } from './MissionInlineReview';
 import { AlertTriangle, Check, FileDiff, RefreshCw, ShieldCheck } from 'lucide-react';
 import type { GitFileDiffDto } from '../types';
 
@@ -25,8 +25,10 @@ type MissionReviewAttempt = { number: number; changedFiles?: MissionReviewFile[]
 
 type MissionReview = {
   id: string;
+  workspacePath: string;
   goal: string;
   status: string;
+  events: { kind: string; status: string; message: string; createdAt: string }[];
   baseCommit?: string | null;
   integrationCandidate?: MissionReviewCandidate | null;
   currentCandidate?: { candidateId: string; executionTarget: string; commit?: string | null; diffHash: string } | null;
@@ -59,6 +61,8 @@ export function MissionCandidateReview({ missionId }: { missionId?: string } = {
   const [error, setError] = useState<string | null>(null);
   const [refreshVersion, setRefreshVersion] = useState(0);
   const [approvalMessage, setApprovalMessage] = useState('');
+  const [approvalPending, setApprovalPending] = useState(false);
+  const [applyBusy, setApplyBusy] = useState(false);
 
   const readyMissions = useMemo(() => missions.filter((mission) =>
     (!missionId || mission.id === missionId) && mission.integrationCandidate?.status === 'Ready' && mission.integrationCandidate.workingDirectory,
@@ -67,6 +71,9 @@ export function MissionCandidateReview({ missionId }: { missionId?: string } = {
   const currentCandidateId = selected?.currentCandidate?.executionTarget === 'IntegrationCandidate'
     ? selected.currentCandidate.candidateId
     : null;
+  const latestApplyAuthorization = selected?.events
+    .filter((event) => event.kind === 'CandidateApplyAuthorization' || event.kind === 'CandidateApplyCompleted')
+    .at(-1);
 
   const loadMissions = async () => {
     const bridge = window.pocketpilot;
@@ -97,6 +104,30 @@ export function MissionCandidateReview({ missionId }: { missionId?: string } = {
   };
 
   useEffect(() => { void loadMissions(); }, []);
+
+  useEffect(() => {
+    if (!approvalPending || !selected) return;
+    const timer = window.setInterval(() => {
+      const bridge = window.pocketpilot;
+      if (!bridge) return;
+      void bridge.call<MissionReview[]>('missions.list', {}).then((items) => {
+        setMissions(items);
+        const latest = items.find((item) => item.id === selected.id)?.events
+          ?.filter((event) => event.kind === 'CandidateApplyAuthorization' || event.kind === 'CandidateReviewStale' || event.kind === 'CandidateReviewFailed')
+          .at(-1);
+        if (latest?.kind === 'CandidateApplyAuthorization' && latest.message === currentCandidateId) {
+          setApprovalPending(false);
+          setApprovalMessage(latest.status === 'Allow'
+            ? 'Approved for one local apply of this exact candidate.'
+            : 'Apply was not approved.');
+        } else if (latest?.kind === 'CandidateReviewStale' || latest?.kind === 'CandidateReviewFailed') {
+          setApprovalPending(false);
+          setApprovalMessage(latest.message);
+        }
+      }).catch(() => undefined);
+    }, 2500);
+    return () => window.clearInterval(timer);
+  }, [approvalPending, selected?.id, currentCandidateId]);
 
   useEffect(() => {
     if (!selected?.integrationCandidate?.workingDirectory) {
@@ -241,14 +272,36 @@ export function MissionCandidateReview({ missionId }: { missionId?: string } = {
               </ul>}
               {(selected.verificationChecks?.some((check) => !preparedChecks.some((prepared) => prepared.command === check.command)) ?? false) && <p className="mt-2 text-[10px] text-zinc-500">Additional manually recorded evidence is available in the mission history. It is not counted as a prepared check.</p>}
               <button type="button" className="mt-3 rounded border border-indigo-400/40 px-3 py-1.5 text-[11px] text-indigo-200 disabled:opacity-40"
-                disabled={!currentCandidateId || preparedChecks.length === 0 || preparedChecks.some(check => check.stale || check.status !== 'Passed')}
+                disabled={!currentCandidateId || approvalPending || preparedChecks.length === 0 || preparedChecks.some(check => check.stale || check.status !== 'Passed')}
                 onClick={() => {
                   if (!currentCandidateId || !window.pocketpilot) return;
                   void window.pocketpilot.call<boolean>('missions.candidate.approval', { missionId: selected.id, candidateId: currentCandidateId })
-                    .then(accepted => setApprovalMessage(accepted ? 'Review decision requested in Inbox.' : 'A review decision is already pending.'))
+                    .then(accepted => {
+                      setApprovalPending(true);
+                      setApprovalMessage(accepted ? 'Review decision requested. Waiting for an authorized Allow decision.' : 'A review decision is already pending. Waiting for its result.');
+                    })
                     .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)));
-                }}>Request review approval</button>
+                }}>{approvalPending ? 'Waiting for approval…' : 'Request review approval'}</button>
               {approvalMessage && <p role="status" className="mt-2 text-[10px] text-zinc-400">{approvalMessage}</p>}
+              <button type="button" className="mt-2 rounded border border-rose-400/40 px-3 py-1.5 text-[11px] text-rose-200 disabled:opacity-40"
+                disabled={!currentCandidateId || applyBusy || approvalPending || preparedChecks.length === 0 || preparedChecks.some(check => check.stale || check.status !== 'Passed') ||
+                  latestApplyAuthorization?.kind !== 'CandidateApplyAuthorization' || latestApplyAuthorization.status !== 'Allow' ||
+                  latestApplyAuthorization.message !== currentCandidateId}
+                title="Applies this exact approved candidate once into the local workspace."
+                onClick={() => {
+                  if (!currentCandidateId || !window.pocketpilot) return;
+                  const destination = selected.workspacePath;
+                  if (!window.confirm(`Apply this approved candidate to the mission workspace?\n\nDestination\n${destination}\n\nThis copies the reviewed candidate changes into the local workspace. The workspace must still match its pinned clean baseline. It does not create a commit, push, or open a pull request.`)) return;
+                  setApplyBusy(true);
+                  setError(null);
+                  void window.pocketpilot.call<boolean>('missions.candidate.apply', { missionId: selected.id, candidateId: currentCandidateId })
+                    .then(async () => {
+                      setApprovalMessage('Candidate changes were applied to the local workspace.');
+                      await loadMissions();
+                    })
+                    .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)))
+                    .finally(() => setApplyBusy(false));
+                }}>{applyBusy ? 'Applying…' : 'Apply approved candidate to workspace'}</button>
             </div>
           </div>
 
@@ -271,9 +324,9 @@ export function MissionCandidateReview({ missionId }: { missionId?: string } = {
                   <button type="button" onClick={() => setSideBySide((value) => !value)} className="rounded border border-zinc-800 px-2 py-1 text-[10px] text-zinc-300 hover:bg-zinc-900">{sideBySide ? 'Side by side' : 'Unified'}</button>
                 </div>
               </div>
-              {selectedFile && fileDiff ? <div className="h-[min(60vh,42rem)] min-h-48">
-                <DiffEditor height="100%" theme="vs-dark" language={detectLanguage(selectedFile)} original={fileDiff.originalContent} modified={fileDiff.modifiedContent} options={{ readOnly: true, renderSideBySide: sideBySide, minimap: { enabled: false }, fontSize: 12, automaticLayout: true, scrollBeyondLastLine: false }} />
-              </div> : <p className="px-3 py-4 text-[10px] text-zinc-500">{diffLoading ? 'Loading candidate file…' : 'Select a candidate file to inspect its diff.'}</p>}
+              {selectedFile ? <MissionInlineReview key={selected.id} missionId={selected.id} candidateId={currentCandidateId}
+                file={selectedFile} diff={fileDiff} language={detectLanguage(selectedFile)} sideBySide={sideBySide}
+                onSelectFile={setSelectedFile} /> : <p className="px-3 py-4 text-[10px] text-zinc-500">{diffLoading ? 'Loading candidate file…' : 'Select a candidate file to inspect its diff.'}</p>}
               <div className="border-t border-zinc-800 px-3 py-2 text-[10px] text-zinc-500">
                 {selected.integrationCandidate.files.map((file) => <div key={file.path} className="flex flex-wrap justify-between gap-x-3 gap-y-1 py-0.5"><span className="break-all font-mono text-zinc-300">{file.path}</span><span>{fileOwners.get(file.path)?.join(', ') || 'No task ownership recorded'}</span></div>)}
               </div>

@@ -12,7 +12,7 @@ namespace PocketPilot.Runtime;
 /// File paths are constrained to configured roots after symbolic-link resolution.
 /// Git commands run with argument lists rather than shell interpolation.
 /// </summary>
-public sealed class WorkspaceFileGitService(AppConfig config)
+public sealed partial class WorkspaceFileGitService(AppConfig config)
 {
     private static readonly HashSet<string> IgnoredDirs = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -1023,6 +1023,18 @@ public sealed class WorkspaceFileGitService(AppConfig config)
                 StandardOutputEncoding = Encoding.UTF8,
                 StandardErrorEncoding = Encoding.UTF8,
             };
+            psi.Environment["GIT_OPTIONAL_LOCKS"] = "0";
+            foreach (string name in psi.Environment.Keys.ToArray())
+            {
+                if (name.StartsWith("GIT_CONFIG_", StringComparison.OrdinalIgnoreCase) ||
+                    name.Equals("GIT_DIR", StringComparison.OrdinalIgnoreCase) ||
+                    name.Equals("GIT_WORK_TREE", StringComparison.OrdinalIgnoreCase) ||
+                    name.Equals("GIT_COMMON_DIR", StringComparison.OrdinalIgnoreCase) ||
+                    name.Equals("GIT_INDEX_FILE", StringComparison.OrdinalIgnoreCase) ||
+                    name.Equals("GIT_OBJECT_DIRECTORY", StringComparison.OrdinalIgnoreCase) ||
+                    name.Equals("GIT_ALTERNATE_OBJECT_DIRECTORIES", StringComparison.OrdinalIgnoreCase))
+                    psi.Environment.Remove(name);
+            }
             foreach (string arg in args) psi.ArgumentList.Add(arg);
 
             using Process? p = Process.Start(psi);

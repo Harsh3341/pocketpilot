@@ -176,3 +176,4 @@ public sealed record CancelMissionVerificationRequest(string MissionId, string O
 
 /// <summary>Requests a shared inbox decision for one current candidate.</summary>
 public sealed record RequestMissionCandidateApproval(string MissionId, string CandidateId);
+public sealed record ApplyMissionCandidateRequest(string MissionId, string CandidateId);
