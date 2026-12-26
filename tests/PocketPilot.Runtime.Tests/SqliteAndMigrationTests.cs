@@ -152,6 +152,25 @@ public sealed class SqliteAndMigrationTests : IDisposable
         Assert.Equal(200000, stored.Usage.ContextWindowTokens);
         Assert.Equal("claude-opus-5-5", stored.Usage.Models!.Single().Model);
     }
+
+    [Theory]
+    [InlineData(TurnStatus.Completed, "answer", null)]
+    [InlineData(TurnStatus.Failed, "partial answer", "provider failed")]
+    public void GetTurnResult_ReadsWorkflowFieldsAndReturnsNullForMissingTurn(TurnStatus status, string answer, string? error)
+    {
+        using SqliteSessionStore store = new SqliteSessionStore(_tempDir);
+        WorkspaceDto workspace = store.EnsureWorkspace(_projectDir);
+        SessionDto session = store.CreateSession(workspace.Id, "claude", _projectDir);
+        TurnDto turn = store.CreateTurn(session.Id, new string('p', 32_000));
+        store.CompleteTurn(turn.Id, status, answer, error);
+
+        (TurnStatus Status, string? Error, string? AssistantText)? result = store.GetTurnResult(turn.Id);
+
+        Assert.Equal(status, result?.Status);
+        Assert.Equal(error, result?.Error);
+        Assert.Equal(answer, result?.AssistantText);
+        Assert.Null(store.GetTurnResult("missing-turn"));
+    }
     /// <summary>
     /// Performs the TurnWithoutUsage_ReadsUsageAsNull operation.
     /// It exposes this behavior to callers of the containing type.

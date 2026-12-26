@@ -1147,6 +1147,26 @@ public sealed class SqliteSessionStore : IDisposable
         }
     }
 
+    /// <summary>Reads only the workflow result fields for a known turn identifier.</summary>
+    public (TurnStatus Status, string? Error, string? AssistantText)? GetTurnResult(string turnId)
+    {
+        if (string.IsNullOrWhiteSpace(turnId)) return null;
+
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            using SqliteCommand cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT status, error, assistant_text FROM turns WHERE id = $id LIMIT 1;";
+            cmd.Parameters.AddWithValue("$id", turnId);
+            using SqliteDataReader reader = cmd.ExecuteReader();
+            if (!reader.Read()) return null;
+
+            return (ReadTurnStatus(reader.GetString(0)),
+                reader.IsDBNull(1) ? null : reader.GetString(1),
+                reader.IsDBNull(2) ? null : reader.GetString(2));
+        }
+    }
+
     internal IReadOnlyList<(string Prompt, string? AssistantText, bool IsRecent)> ReadHandoffTurns(
         string sessionId, int recentLimit, int messageLimit)
     {
@@ -1641,13 +1661,7 @@ public sealed class SqliteSessionStore : IDisposable
 
     private static TurnDto ReadTurn(SqliteDataReader reader)
     {
-        TurnStatus status = reader.GetString(3).ToLowerInvariant() switch
-        {
-            "completed" => TurnStatus.Completed,
-            "failed" => TurnStatus.Failed,
-            "interrupted" => TurnStatus.Interrupted,
-            _ => TurnStatus.Running,
-        };
+        TurnStatus status = ReadTurnStatus(reader.GetString(3));
         return new TurnDto(
             reader.GetString(0),
             reader.GetString(1),
@@ -1659,6 +1673,14 @@ public sealed class SqliteSessionStore : IDisposable
             reader.IsDBNull(7) ? null : DateTimeOffset.Parse(reader.GetString(7)),
             ReadTurnUsage(reader));
     }
+
+    private static TurnStatus ReadTurnStatus(string value) => value.ToLowerInvariant() switch
+    {
+        "completed" => TurnStatus.Completed,
+        "failed" => TurnStatus.Failed,
+        "interrupted" => TurnStatus.Interrupted,
+        _ => TurnStatus.Running,
+    };
 
     private static TurnUsageDto? ReadTurnUsage(SqliteDataReader reader)
     {

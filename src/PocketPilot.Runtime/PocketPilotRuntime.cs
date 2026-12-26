@@ -452,12 +452,12 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
                 }
                 await execution.WaitAsync(ct);
                 ct.ThrowIfCancellationRequested();
-                TurnDto current = (await ListTurnsAsync(session.Id, 10, ct)).FirstOrDefault(item => item.Id == turn.Id)
+                (TurnStatus Status, string? Error, string? AssistantText)? current = _store.GetTurnResult(turn.Id)
                     ?? throw new InvalidOperationException("Workflow agent turn disappeared.");
-                if (current.Status != TurnStatus.Completed)
-                    throw new InvalidOperationException(current.Error ?? "Workflow agent step failed.");
+                if (current.Value.Status != TurnStatus.Completed)
+                    throw new InvalidOperationException(current.Value.Error ?? "Workflow agent step failed.");
                 statuses[i] = "Completed";
-                string resultText = current.AssistantText ?? "";
+                string resultText = current.Value.AssistantText ?? "";
                 results[i] = resultText.Length > 20_000 ? resultText[..20_000] + "\n[Result trimmed for workflow context.]" : resultText;
                 _workflowSessions.TryRemove(run.Id, out _);
                 run = run with { CurrentStep = i + 1, StepStatuses = statuses, StepResults = results };
