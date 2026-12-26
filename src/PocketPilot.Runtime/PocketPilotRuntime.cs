@@ -444,23 +444,20 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
                     string.IsNullOrWhiteSpace(results[index]) ? null : $"### {previous.Name}\n{results[index]}" ).Where(text => text is not null));
                 string prompt = string.IsNullOrWhiteSpace(context) ? step.Prompt ?? "" : $"{step.Prompt}\n\n## Prior workflow step results\n{context}";
                 ct.ThrowIfCancellationRequested();
-                TurnDto turn = await StartTurnAsync(new StartTurnRequest(session.Id, prompt), ct);
+                var (turn, execution) = StartTurn(new StartTurnRequest(session.Id, prompt));
                 if (ct.IsCancellationRequested)
                 {
                     await StopTurnAsync(session.Id);
                     ct.ThrowIfCancellationRequested();
                 }
-                while (true)
-                {
-                    ct.ThrowIfCancellationRequested();
-                    TurnDto? current = (await ListTurnsAsync(session.Id, 10, ct)).FirstOrDefault(item => item.Id == turn.Id);
-                    if (current is null) throw new InvalidOperationException("Workflow agent turn disappeared.");
-                    if (current.Status == TurnStatus.Completed) break;
-                    if (current.Status is TurnStatus.Failed or TurnStatus.Interrupted) throw new InvalidOperationException(current.Error ?? "Workflow agent step failed.");
-                    await Task.Delay(500, ct);
-                }
+                await execution.WaitAsync(ct);
+                ct.ThrowIfCancellationRequested();
+                TurnDto current = (await ListTurnsAsync(session.Id, 10, ct)).FirstOrDefault(item => item.Id == turn.Id)
+                    ?? throw new InvalidOperationException("Workflow agent turn disappeared.");
+                if (current.Status != TurnStatus.Completed)
+                    throw new InvalidOperationException(current.Error ?? "Workflow agent step failed.");
                 statuses[i] = "Completed";
-                string resultText = (await ListTurnsAsync(session.Id, 10, ct)).FirstOrDefault(item => item.Id == turn.Id)?.AssistantText ?? "";
+                string resultText = current.AssistantText ?? "";
                 results[i] = resultText.Length > 20_000 ? resultText[..20_000] + "\n[Result trimmed for workflow context.]" : resultText;
                 _workflowSessions.TryRemove(run.Id, out _);
                 run = run with { CurrentStep = i + 1, StepStatuses = statuses, StepResults = results };
@@ -687,6 +684,9 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
     /// It exposes this behavior to callers of the containing type.
     /// </summary>
     public Task<TurnDto> StartTurnAsync(StartTurnRequest request, CancellationToken ct = default)
+        => Task.FromResult(StartTurn(request).Turn);
+
+    private (TurnDto Turn, Task Execution) StartTurn(StartTurnRequest request)
     {
         SessionDto session = _store.GetSession(request.SessionId)
             ?? throw new InvalidOperationException($"Session '{request.SessionId}' not found.");
@@ -728,8 +728,8 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
             request.Attachment,
             DateTimeOffset.UtcNow));
 
-        _ = Task.Run(() => ExecuteTurnAsync(provider, liveTurn, providerRequest));
-        return Task.FromResult(turn);
+        Task execution = Task.Run(() => ExecuteTurnAsync(provider, liveTurn, providerRequest));
+        return (turn, execution);
     }
 
     private string BuildSessionContextHandoff(string sessionId)
