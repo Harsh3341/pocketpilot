@@ -1,0 +1,63 @@
+namespace PocketPilot.Contracts;
+
+public sealed record CreateMissionRequest(string WorkspacePath, string Goal, string Mode = "Auto", string? RequestId = null);
+public sealed record WrapSessionMissionRequest(string SessionId, string WorkspacePath, string Goal, string Mode = "Auto");
+public sealed record AddMissionTaskRequest(string MissionId, string Name, string Role, IReadOnlyList<string>? DependsOn = null, IReadOnlyList<string>? WriteScope = null, IReadOnlyList<string>? RequiredChecks = null, string? TaskId = null);
+public sealed record StartMissionTaskRequest(string MissionId, string TaskId, string? Provider = null, bool UseWorktree = true);
+public sealed record MissionTaskResultRequest(string MissionId, string TaskId, string Status, string? Summary = null);
+public sealed record CancelMissionTaskRequest(string MissionId, string TaskId);
+
+/// <summary>Durable user goal coordinated by PocketPilot.</summary>
+public sealed record MissionDto(
+    string Id,
+    string WorkspacePath,
+    string Goal,
+    string Status,
+    string Mode,
+    DateTimeOffset CreatedAt,
+    DateTimeOffset UpdatedAt,
+    IReadOnlyList<MissionTaskDto> Tasks,
+    long Sequence = 0,
+    string? BaseCommit = null,
+    string? Error = null,
+    string? SourceSessionId = null);
+
+/// <summary>One dependency-aware unit of work in a mission.</summary>
+public sealed record MissionTaskDto(
+    string Id,
+    string MissionId,
+    string Name,
+    string Role,
+    string Status,
+    IReadOnlyList<string> DependsOn,
+    IReadOnlyList<string> WriteScope,
+    IReadOnlyList<string> RequiredChecks,
+    IReadOnlyList<MissionAttemptDto> Attempts,
+    string? Summary = null);
+
+/// <summary>One provider execution attempt for a mission task.</summary>
+public sealed record MissionAttemptDto(
+    string Id,
+    string TaskId,
+    int Number,
+    string Provider,
+    string Status,
+    DateTimeOffset StartedAt,
+    string? SessionId = null,
+    string? TurnId = null,
+    string? WorktreePath = null,
+    DateTimeOffset? CompletedAt = null,
+    string? Failure = null);
+
+/// <summary>Revision-scoped evidence gathered while completing a mission.</summary>
+public sealed record MissionEvidenceDto(
+    string Id,
+    string MissionId,
+    string Kind,
+    string Status,
+    string Revision,
+    DateTimeOffset RecordedAt,
+    string? TaskId = null,
+    string? AttemptId = null,
+    string? Description = null,
+    int? ExitCode = null);

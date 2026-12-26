@@ -231,6 +231,35 @@ public sealed class RuntimeIpcServer(PocketPilotRuntime runtime, string endpoint
             case IpcJson.WorkspacesEnsure:
                 return await runtime.EnsureWorkspaceAsync(RequireString(p, "path"), ct);
 
+            case IpcJson.MissionsCreate:
+                return await runtime.CreateMissionAsync(p.Deserialize<CreateMissionRequest>(IpcJson.Options)
+                    ?? throw new InvalidOperationException("Invalid create mission request."), ct);
+
+            case IpcJson.MissionsWrapSession:
+                return await runtime.WrapSessionAsync(p.Deserialize<WrapSessionMissionRequest>(IpcJson.Options)
+                    ?? throw new InvalidOperationException("Invalid wrap session request."), ct);
+
+            case IpcJson.MissionsList:
+                return await runtime.ListMissionsAsync(OptionalString(p, "workspacePath"), ct);
+
+            case IpcJson.MissionsGet:
+                return await runtime.GetMissionAsync(RequireString(p, "missionId"), ct);
+
+            case IpcJson.MissionsTasksAdd:
+                return await runtime.AddMissionTaskAsync(p.Deserialize<AddMissionTaskRequest>(IpcJson.Options)
+                    ?? throw new InvalidOperationException("Invalid add mission task request."), ct);
+
+            case IpcJson.MissionsTasksStart:
+                return await runtime.StartMissionTaskAsync(p.Deserialize<StartMissionTaskRequest>(IpcJson.Options)
+                    ?? throw new InvalidOperationException("Invalid start mission task request."), ct);
+
+            case IpcJson.MissionsTasksCancel:
+                return await runtime.CancelMissionTaskAsync(p.Deserialize<CancelMissionTaskRequest>(IpcJson.Options)
+                    ?? throw new InvalidOperationException("Invalid cancel mission task request."), ct);
+
+            case IpcJson.MissionsDiff:
+                return await runtime.GetMissionDiffAsync(RequireString(p, "missionId"), ct);
+
             case IpcJson.SessionsList:
                 return await runtime.ListSessionsAsync(OptionalString(p, "workspaceId"), ct);
 

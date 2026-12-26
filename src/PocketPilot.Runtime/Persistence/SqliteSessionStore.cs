@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using PocketPilot.Contracts;
 using PocketPilot.Core;
+using PocketPilot.Runtime.Orchestration;
 
 namespace PocketPilot.Runtime.Persistence;
 
@@ -69,6 +70,59 @@ public sealed class SqliteSessionStore : IDisposable
                 CREATE TABLE IF NOT EXISTS metadata (
                     key TEXT PRIMARY KEY,
                     value TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS missions (
+                    id TEXT PRIMARY KEY,
+                    request_id TEXT UNIQUE,
+                    workspace_path TEXT NOT NULL,
+                    goal TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    mode TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    sequence INTEGER NOT NULL DEFAULT 0,
+                    base_commit TEXT,
+                    error TEXT
+                );
+                CREATE INDEX IF NOT EXISTS idx_missions_workspace_status ON missions(workspace_path, status, updated_at);
+                CREATE TABLE IF NOT EXISTS mission_tasks (
+                    id TEXT PRIMARY KEY,
+                    mission_id TEXT NOT NULL REFERENCES missions(id) ON DELETE CASCADE,
+                    name TEXT NOT NULL,
+                    role TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    depends_on_json TEXT NOT NULL,
+                    write_scope_json TEXT NOT NULL,
+                    required_checks_json TEXT NOT NULL,
+                    summary TEXT
+                );
+                CREATE INDEX IF NOT EXISTS idx_mission_tasks_mission ON mission_tasks(mission_id);
+                CREATE TABLE IF NOT EXISTS mission_attempts (
+                    id TEXT PRIMARY KEY,
+                    task_id TEXT NOT NULL REFERENCES mission_tasks(id) ON DELETE CASCADE,
+                    number INTEGER NOT NULL,
+                    provider TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    started_at TEXT NOT NULL,
+                    session_id TEXT,
+                    turn_id TEXT,
+                    worktree_path TEXT,
+                    completed_at TEXT,
+                    failure TEXT
+                );
+                CREATE INDEX IF NOT EXISTS idx_mission_attempts_task ON mission_attempts(task_id, number);
+                CREATE TABLE IF NOT EXISTS mission_evidence (
+                    id TEXT PRIMARY KEY,
+                    mission_id TEXT NOT NULL REFERENCES missions(id) ON DELETE CASCADE,
+                    kind TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    revision TEXT NOT NULL,
+                    recorded_at TEXT NOT NULL,
+                    task_id TEXT,
+                    attempt_id TEXT,
+                    description TEXT,
+                    exit_code INTEGER
                 );
 
                 CREATE TABLE IF NOT EXISTS workspaces (
@@ -181,6 +235,7 @@ public sealed class SqliteSessionStore : IDisposable
             EnsureColumnExists(conn, "sessions", "permission_mode", "TEXT NOT NULL DEFAULT 'Supervised'");
             EnsureColumnExists(conn, "sessions", "task_mode", "TEXT NOT NULL DEFAULT 'Build'");
             EnsureColumnExists(conn, "sessions", "context_handoff", "TEXT");
+            EnsureColumnExists(conn, "missions", "source_session_id", "TEXT");
             EnsureColumnExists(conn, "turns", "input_tokens", "INTEGER");
             EnsureColumnExists(conn, "turns", "output_tokens", "INTEGER");
             EnsureColumnExists(conn, "turns", "cache_read_tokens", "INTEGER");
@@ -242,6 +297,263 @@ public sealed class SqliteSessionStore : IDisposable
         }
     }
 
+    /// <summary>Creates a mission once per optional caller-supplied request ID.</summary>
+    public MissionDto CreateMission(string workspacePath, string goal, string mode = "Auto", string? requestId = null)
+    {
+        if (string.IsNullOrWhiteSpace(workspacePath)) throw new ArgumentException("Workspace path is required.", nameof(workspacePath));
+        if (string.IsNullOrWhiteSpace(goal)) throw new ArgumentException("Mission goal is required.", nameof(goal));
+        string fullPath = Path.GetFullPath(workspacePath);
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            if (!string.IsNullOrWhiteSpace(requestId))
+            {
+                using SqliteCommand find = conn.CreateCommand();
+                find.CommandText = "SELECT id FROM missions WHERE request_id = $requestId;";
+                find.Parameters.AddWithValue("$requestId", requestId.Trim());
+                if (find.ExecuteScalar() is string existingId) return GetMissionCore(conn, existingId)!;
+            }
+            string id = Guid.NewGuid().ToString("N");
+            using SqliteCommand insert = conn.CreateCommand();
+            insert.CommandText = "INSERT INTO missions(id, request_id, workspace_path, goal, status, mode, created_at, updated_at) VALUES($id,$requestId,$path,$goal,'Draft',$mode,$now,$now);";
+            insert.Parameters.AddWithValue("$id", id);
+            insert.Parameters.AddWithValue("$requestId", (object?)requestId?.Trim() ?? DBNull.Value);
+            insert.Parameters.AddWithValue("$path", fullPath);
+            insert.Parameters.AddWithValue("$goal", goal.Trim());
+            insert.Parameters.AddWithValue("$mode", string.IsNullOrWhiteSpace(mode) ? "Auto" : mode.Trim());
+            insert.Parameters.AddWithValue("$now", now.ToString("O"));
+            insert.ExecuteNonQuery();
+            return GetMissionCore(conn, id)!;
+        }
+    }
+
+    /// <summary>Creates a mission linked to an existing session and one pending task.</summary>
+    public MissionDto WrapSessionInMission(string sessionId, string workspacePath, string goal, string mode = "Auto")
+    {
+        if (string.IsNullOrWhiteSpace(sessionId)) throw new ArgumentException("Source session ID is required.", nameof(sessionId));
+        if (string.IsNullOrWhiteSpace(workspacePath)) throw new ArgumentException("Workspace path is required.", nameof(workspacePath));
+        if (string.IsNullOrWhiteSpace(goal)) throw new ArgumentException("Mission goal is required.", nameof(goal));
+        string fullPath = Path.GetFullPath(workspacePath);
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        string missionId = Guid.NewGuid().ToString("N");
+        string taskId = Guid.NewGuid().ToString("N");
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            using SqliteTransaction tx = conn.BeginTransaction();
+            using (SqliteCommand session = conn.CreateCommand())
+            {
+                session.Transaction = tx;
+                session.CommandText = "SELECT 1 FROM sessions WHERE id=$id;";
+                session.Parameters.AddWithValue("$id", sessionId);
+                if (session.ExecuteScalar() is null) throw new InvalidOperationException("Source session was not found.");
+            }
+            using (SqliteCommand mission = conn.CreateCommand())
+            {
+                mission.Transaction = tx;
+                mission.CommandText = "INSERT INTO missions(id,request_id,workspace_path,goal,status,mode,created_at,updated_at,source_session_id) VALUES($id,NULL,$path,$goal,'Draft',$mode,$now,$now,$session);";
+                mission.Parameters.AddWithValue("$id", missionId);
+                mission.Parameters.AddWithValue("$path", fullPath);
+                mission.Parameters.AddWithValue("$goal", goal.Trim());
+                mission.Parameters.AddWithValue("$mode", string.IsNullOrWhiteSpace(mode) ? "Auto" : mode.Trim());
+                mission.Parameters.AddWithValue("$now", now.ToString("O"));
+                mission.Parameters.AddWithValue("$session", sessionId);
+                mission.ExecuteNonQuery();
+            }
+            using (SqliteCommand task = conn.CreateCommand())
+            {
+                task.Transaction = tx;
+                task.CommandText = "INSERT INTO mission_tasks(id,mission_id,name,role,status,depends_on_json,write_scope_json,required_checks_json) VALUES($id,$mission,$name,'worker','Pending','[]','[]','[]');";
+                task.Parameters.AddWithValue("$id", taskId);
+                task.Parameters.AddWithValue("$mission", missionId);
+                task.Parameters.AddWithValue("$name", goal.Trim());
+                task.ExecuteNonQuery();
+            }
+            tx.Commit();
+            return GetMissionCore(conn, missionId)!;
+        }
+    }
+
+    public MissionDto? GetMission(string id)
+    {
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            return GetMissionCore(conn, id);
+        }
+    }
+
+    public MissionTaskDto AddMissionTask(AddMissionTaskRequest request)
+    {
+        if (string.IsNullOrWhiteSpace(request.Name) || string.IsNullOrWhiteSpace(request.Role)) throw new ArgumentException("Task name and role are required.");
+        string id = string.IsNullOrWhiteSpace(request.TaskId) ? Guid.NewGuid().ToString("N") : request.TaskId.Trim();
+        string[] dependencies = request.DependsOn?.Distinct(StringComparer.Ordinal).ToArray() ?? [];
+        if (dependencies.Contains(id, StringComparer.Ordinal)) throw new ArgumentException("A task cannot depend on itself.");
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            using SqliteTransaction tx = conn.BeginTransaction();
+            using SqliteCommand exists = conn.CreateCommand(); exists.Transaction = tx;
+            exists.CommandText = "SELECT 1 FROM missions WHERE id=$id;"; exists.Parameters.AddWithValue("$id", request.MissionId);
+            if (exists.ExecuteScalar() is null) throw new InvalidOperationException("Mission was not found.");
+            List<MissionTaskDto> candidateTasks = [];
+            using (SqliteCommand readTasks = conn.CreateCommand())
+            {
+                readTasks.Transaction = tx;
+                readTasks.CommandText = "SELECT id,name,role,status,depends_on_json,write_scope_json,required_checks_json,summary FROM mission_tasks WHERE mission_id=$mission;";
+                readTasks.Parameters.AddWithValue("$mission", request.MissionId);
+                using SqliteDataReader taskReader = readTasks.ExecuteReader();
+                while (taskReader.Read())
+                    candidateTasks.Add(new(taskReader.GetString(0), request.MissionId, taskReader.GetString(1), taskReader.GetString(2), taskReader.GetString(3),
+                        JsonSerializer.Deserialize<string[]>(taskReader.GetString(4)) ?? [], JsonSerializer.Deserialize<string[]>(taskReader.GetString(5)) ?? [],
+                        JsonSerializer.Deserialize<string[]>(taskReader.GetString(6)) ?? [], [], taskReader.IsDBNull(7) ? null : taskReader.GetString(7)));
+            }
+            candidateTasks.Add(new(id, request.MissionId, request.Name.Trim(), request.Role.Trim(), "Pending", dependencies, request.WriteScope ?? [], request.RequiredChecks ?? [], []));
+            MissionTaskGraph.Validate(candidateTasks);
+            using SqliteCommand insert = conn.CreateCommand(); insert.Transaction = tx;
+            insert.CommandText = "INSERT INTO mission_tasks(id,mission_id,name,role,status,depends_on_json,write_scope_json,required_checks_json) VALUES($id,$mission,$name,$role,'Pending',$deps,$scope,$checks);";
+            insert.Parameters.AddWithValue("$id", id); insert.Parameters.AddWithValue("$mission", request.MissionId); insert.Parameters.AddWithValue("$name", request.Name.Trim()); insert.Parameters.AddWithValue("$role", request.Role.Trim());
+            insert.Parameters.AddWithValue("$deps", JsonSerializer.Serialize(dependencies)); insert.Parameters.AddWithValue("$scope", JsonSerializer.Serialize(request.WriteScope ?? [])); insert.Parameters.AddWithValue("$checks", JsonSerializer.Serialize(request.RequiredChecks ?? [])); insert.ExecuteNonQuery();
+            using (SqliteCommand missionUpdate = conn.CreateCommand())
+            {
+                missionUpdate.Transaction = tx;
+                missionUpdate.CommandText = "UPDATE missions SET status='Pending',updated_at=$now,sequence=sequence+1 WHERE id=$mission;";
+                missionUpdate.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToString("O")); missionUpdate.Parameters.AddWithValue("$mission", request.MissionId); missionUpdate.ExecuteNonQuery();
+            }
+            tx.Commit();
+            return new MissionTaskDto(id, request.MissionId, request.Name.Trim(), request.Role.Trim(), "Pending", dependencies, request.WriteScope ?? [], request.RequiredChecks ?? [], []);
+        }
+    }
+
+    public MissionAttemptDto StartMissionAttempt(string missionId, string taskId, string provider, string? sessionId, string? turnId, string? worktreePath)
+    {
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            using SqliteTransaction tx = conn.BeginTransaction();
+            using SqliteCommand numberCommand = conn.CreateCommand(); numberCommand.Transaction = tx;
+            numberCommand.CommandText = "SELECT COALESCE(MAX(a.number),0)+1 FROM mission_attempts a JOIN mission_tasks t ON t.id=a.task_id WHERE t.mission_id=$mission AND t.id=$task;";
+            numberCommand.Parameters.AddWithValue("$mission", missionId); numberCommand.Parameters.AddWithValue("$task", taskId);
+            int number = Convert.ToInt32(numberCommand.ExecuteScalar());
+            using SqliteCommand updateTask = conn.CreateCommand(); updateTask.Transaction = tx;
+            updateTask.CommandText = "UPDATE mission_tasks SET status='Running' WHERE id=$task AND mission_id=$mission AND status IN ('Pending','Failed','Cancelled') AND NOT EXISTS (SELECT 1 FROM mission_tasks other WHERE other.mission_id=$mission AND other.status='Running');";
+            updateTask.Parameters.AddWithValue("$task", taskId); updateTask.Parameters.AddWithValue("$mission", missionId);
+            if (updateTask.ExecuteNonQuery() != 1) throw new InvalidOperationException("Mission task is missing or cannot be started from its current state.");
+            string id = Guid.NewGuid().ToString("N"); DateTimeOffset startedAt = DateTimeOffset.UtcNow;
+            using SqliteCommand insert = conn.CreateCommand(); insert.Transaction = tx;
+            insert.CommandText = "INSERT INTO mission_attempts(id,task_id,number,provider,status,started_at,session_id,turn_id,worktree_path) VALUES($id,$task,$number,$provider,'Running',$started,$session,$turn,$worktree);";
+            insert.Parameters.AddWithValue("$id", id); insert.Parameters.AddWithValue("$task", taskId); insert.Parameters.AddWithValue("$number", number); insert.Parameters.AddWithValue("$provider", provider); insert.Parameters.AddWithValue("$started", startedAt.ToString("O")); insert.Parameters.AddWithValue("$session", (object?)sessionId ?? DBNull.Value); insert.Parameters.AddWithValue("$turn", (object?)turnId ?? DBNull.Value); insert.Parameters.AddWithValue("$worktree", (object?)worktreePath ?? DBNull.Value); insert.ExecuteNonQuery();
+            using SqliteCommand mission = conn.CreateCommand(); mission.Transaction = tx;
+            mission.CommandText = "UPDATE missions SET status='Running',updated_at=$now,sequence=sequence+1 WHERE id=$mission;";
+            mission.Parameters.AddWithValue("$now", startedAt.ToString("O")); mission.Parameters.AddWithValue("$mission", missionId); mission.ExecuteNonQuery();
+            tx.Commit();
+            return new MissionAttemptDto(id, taskId, number, provider, "Running", startedAt, sessionId, turnId, worktreePath);
+        }
+    }
+
+    public void CompleteMissionAttempt(string attemptId, string status, string? failure = null)
+    {
+        if (status is not ("Completed" or "Failed" or "Cancelled")) throw new ArgumentException("Invalid terminal attempt status.", nameof(status));
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            using SqliteTransaction tx = conn.BeginTransaction();
+            using SqliteCommand update = conn.CreateCommand(); update.Transaction = tx;
+            update.CommandText = "UPDATE mission_attempts SET status=$status,completed_at=$completed,failure=$failure WHERE id=$id AND status='Running';";
+            update.Parameters.AddWithValue("$status", status); update.Parameters.AddWithValue("$completed", DateTimeOffset.UtcNow.ToString("O")); update.Parameters.AddWithValue("$failure", (object?)failure ?? DBNull.Value); update.Parameters.AddWithValue("$id", attemptId);
+            if (update.ExecuteNonQuery() != 1)
+            {
+                using SqliteCommand existing = conn.CreateCommand(); existing.Transaction = tx;
+                existing.CommandText = "SELECT status FROM mission_attempts WHERE id=$id;"; existing.Parameters.AddWithValue("$id", attemptId);
+                if (existing.ExecuteScalar() is string prior && prior is "Completed" or "Failed" or "Cancelled") { tx.Commit(); return; }
+                throw new InvalidOperationException("Running mission attempt was not found.");
+            }
+            using SqliteCommand task = conn.CreateCommand(); task.Transaction = tx;
+            task.CommandText = "UPDATE mission_tasks SET status=$status,summary=$summary WHERE id=(SELECT task_id FROM mission_attempts WHERE id=$id);";
+            task.Parameters.AddWithValue("$status", status); task.Parameters.AddWithValue("$summary", (object?)failure ?? DBNull.Value); task.Parameters.AddWithValue("$id", attemptId); task.ExecuteNonQuery();
+            using SqliteCommand mission = conn.CreateCommand(); mission.Transaction = tx;
+            mission.CommandText = "UPDATE missions SET status=CASE WHEN $status='Failed' THEN 'Failed' WHEN $status='Cancelled' THEN 'Cancelled' WHEN EXISTS (SELECT 1 FROM mission_tasks t WHERE t.mission_id=missions.id AND t.status IN ('Pending','Running')) THEN 'Running' ELSE 'Completed' END,updated_at=$now,sequence=sequence+1 WHERE id=(SELECT t.mission_id FROM mission_attempts a JOIN mission_tasks t ON t.id=a.task_id WHERE a.id=$id);";
+            mission.Parameters.AddWithValue("$status", status); mission.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToString("O")); mission.Parameters.AddWithValue("$id", attemptId); mission.ExecuteNonQuery();
+            tx.Commit();
+        }
+    }
+
+    public void AttachMissionAttempt(string attemptId, string sessionId, string turnId)
+    {
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            using SqliteCommand cmd = conn.CreateCommand();
+            cmd.CommandText = "UPDATE mission_attempts SET session_id=$session,turn_id=$turn WHERE id=$id AND status='Running';";
+            cmd.Parameters.AddWithValue("$session", sessionId); cmd.Parameters.AddWithValue("$turn", turnId); cmd.Parameters.AddWithValue("$id", attemptId);
+            if (cmd.ExecuteNonQuery() != 1) throw new InvalidOperationException("Running mission attempt was not found.");
+        }
+    }
+
+    public void SetMissionAttemptWorktree(string attemptId, string worktreePath)
+    {
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            using SqliteCommand cmd = conn.CreateCommand();
+            cmd.CommandText = "UPDATE mission_attempts SET worktree_path=$path WHERE id=$id AND status='Running';";
+            cmd.Parameters.AddWithValue("$path", worktreePath); cmd.Parameters.AddWithValue("$id", attemptId);
+            if (cmd.ExecuteNonQuery() != 1) throw new InvalidOperationException("Running mission attempt was not found.");
+        }
+    }
+
+    public IReadOnlyList<MissionDto> ListMissions(string? workspacePath = null)
+    {
+        lock (_lock)
+        {
+            using SqliteConnection conn = OpenConnection();
+            using SqliteCommand cmd = conn.CreateCommand();
+            if (string.IsNullOrWhiteSpace(workspacePath)) cmd.CommandText = "SELECT id FROM missions ORDER BY updated_at DESC;";
+            else
+            {
+                cmd.CommandText = "SELECT id FROM missions WHERE workspace_path = $path ORDER BY updated_at DESC;";
+                cmd.Parameters.AddWithValue("$path", Path.GetFullPath(workspacePath));
+            }
+            using SqliteDataReader reader = cmd.ExecuteReader();
+            List<string> ids = [];
+            while (reader.Read()) ids.Add(reader.GetString(0));
+            reader.Close();
+            return ids.Select(id => GetMissionCore(conn, id)!).ToList();
+        }
+    }
+
+    private static MissionDto? GetMissionCore(SqliteConnection conn, string id)
+    {
+        using SqliteCommand cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT id,workspace_path,goal,status,mode,created_at,updated_at,sequence,base_commit,error,source_session_id FROM missions WHERE id=$id;";
+        cmd.Parameters.AddWithValue("$id", id);
+        using SqliteDataReader reader = cmd.ExecuteReader();
+        if (!reader.Read()) return null;
+        MissionDto mission = new(reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetString(3), reader.GetString(4),
+            DateTimeOffset.Parse(reader.GetString(5)), DateTimeOffset.Parse(reader.GetString(6)), [], reader.GetInt64(7),
+            reader.IsDBNull(8) ? null : reader.GetString(8), reader.IsDBNull(9) ? null : reader.GetString(9),
+            reader.IsDBNull(10) ? null : reader.GetString(10));
+        reader.Close();
+        using SqliteCommand tasks = conn.CreateCommand(); tasks.CommandText = "SELECT id,name,role,status,depends_on_json,write_scope_json,required_checks_json,summary FROM mission_tasks WHERE mission_id=$id ORDER BY rowid;"; tasks.Parameters.AddWithValue("$id", id);
+        using SqliteDataReader taskReader = tasks.ExecuteReader(); List<MissionTaskDto> taskList = [];
+        while (taskReader.Read()) taskList.Add(new MissionTaskDto(taskReader.GetString(0), id, taskReader.GetString(1), taskReader.GetString(2), taskReader.GetString(3), JsonSerializer.Deserialize<string[]>(taskReader.GetString(4)) ?? [], JsonSerializer.Deserialize<string[]>(taskReader.GetString(5)) ?? [], JsonSerializer.Deserialize<string[]>(taskReader.GetString(6)) ?? [], [], taskReader.IsDBNull(7) ? null : taskReader.GetString(7)));
+        taskReader.Close();
+        for (int i = 0; i < taskList.Count; i++)
+        {
+            using SqliteCommand attempts = conn.CreateCommand();
+            attempts.CommandText = "SELECT id,number,provider,status,started_at,session_id,turn_id,worktree_path,completed_at,failure FROM mission_attempts WHERE task_id=$task ORDER BY number;";
+            attempts.Parameters.AddWithValue("$task", taskList[i].Id);
+            using SqliteDataReader attemptReader = attempts.ExecuteReader();
+            List<MissionAttemptDto> attemptList = [];
+            while (attemptReader.Read()) attemptList.Add(new(attemptReader.GetString(0), taskList[i].Id, attemptReader.GetInt32(1), attemptReader.GetString(2), attemptReader.GetString(3),
+                DateTimeOffset.Parse(attemptReader.GetString(4)), attemptReader.IsDBNull(5) ? null : attemptReader.GetString(5), attemptReader.IsDBNull(6) ? null : attemptReader.GetString(6),
+                attemptReader.IsDBNull(7) ? null : attemptReader.GetString(7), attemptReader.IsDBNull(8) ? null : DateTimeOffset.Parse(attemptReader.GetString(8)), attemptReader.IsDBNull(9) ? null : attemptReader.GetString(9)));
+            taskList[i] = taskList[i] with { Attempts = attemptList };
+        }
+        return mission with { Tasks = taskList };
+    }
+
     /// <summary>
     /// Marks unfinished turns as interrupted and pending decisions as cancelled on startup.
     /// </summary>
@@ -293,6 +605,40 @@ public sealed class SqliteSessionStore : IDisposable
                     """;
                 cmd.Parameters.AddWithValue("$now", now);
                 decisions = cmd.ExecuteNonQuery();
+            }
+
+            using (SqliteCommand cmd = conn.CreateCommand())
+            {
+                cmd.Transaction = tx;
+                cmd.CommandText = "UPDATE mission_attempts SET status='Completed',completed_at=COALESCE((SELECT completed_at FROM turns WHERE id=mission_attempts.turn_id),$now) WHERE status='Running' AND turn_id IN (SELECT id FROM turns WHERE status='completed');";
+                cmd.Parameters.AddWithValue("$now", now);
+                cmd.ExecuteNonQuery();
+            }
+            using (SqliteCommand cmd = conn.CreateCommand())
+            {
+                cmd.Transaction = tx;
+                cmd.CommandText = "UPDATE mission_tasks SET status='Completed',summary=(SELECT assistant_text FROM turns WHERE id=(SELECT turn_id FROM mission_attempts a WHERE a.task_id=mission_tasks.id ORDER BY number DESC LIMIT 1)) WHERE status='Running' AND EXISTS (SELECT 1 FROM mission_attempts a WHERE a.task_id=mission_tasks.id AND a.status='Completed');";
+                cmd.ExecuteNonQuery();
+            }
+            using (SqliteCommand cmd = conn.CreateCommand())
+            {
+                cmd.Transaction = tx;
+                cmd.CommandText = "UPDATE mission_attempts SET status='Failed',failure=COALESCE(failure,'Runtime restarted during agent execution. Inspect the worktree before retrying.'),completed_at=COALESCE(completed_at,$now) WHERE status='Running' AND (turn_id IS NULL OR turn_id IN (SELECT id FROM turns WHERE status IN ('interrupted','failed')));";
+                cmd.Parameters.AddWithValue("$now", now);
+                cmd.ExecuteNonQuery();
+            }
+            using (SqliteCommand cmd = conn.CreateCommand())
+            {
+                cmd.Transaction = tx;
+                cmd.CommandText = "UPDATE mission_tasks SET status='Failed',summary='Runtime restarted during agent execution. Inspect the worktree before retrying.' WHERE status='Running' AND EXISTS (SELECT 1 FROM mission_attempts a WHERE a.task_id=mission_tasks.id AND a.status='Failed');";
+                cmd.ExecuteNonQuery();
+            }
+            using (SqliteCommand cmd = conn.CreateCommand())
+            {
+                cmd.Transaction = tx;
+                cmd.CommandText = "UPDATE missions SET status=CASE WHEN EXISTS (SELECT 1 FROM mission_tasks t WHERE t.mission_id=missions.id AND t.status='Failed') THEN 'Failed' WHEN NOT EXISTS (SELECT 1 FROM mission_tasks t WHERE t.mission_id=missions.id AND t.status<>'Completed') THEN 'Completed' WHEN EXISTS (SELECT 1 FROM mission_tasks t WHERE t.mission_id=missions.id AND t.status='Running') THEN 'Running' ELSE 'Pending' END,updated_at=$now,sequence=sequence+1 WHERE status='Running';";
+                cmd.Parameters.AddWithValue("$now", now);
+                cmd.ExecuteNonQuery();
             }
 
             tx.Commit();

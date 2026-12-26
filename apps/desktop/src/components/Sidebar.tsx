@@ -14,6 +14,7 @@ import {
   Pencil,
   X,
   Workflow,
+  ListTodo,
 } from 'lucide-react';
 import { useRuntimeStore } from '../store/useRuntimeStore';
 import type { SessionDto, WorkspaceDto } from '../types';
@@ -381,6 +382,16 @@ export function Sidebar() {
               {pendingDecisions.length}
             </span>
           )}
+        </button>
+
+        <button
+          onClick={() => setActiveTab('missions')}
+          className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium transition ${
+            activeTab === 'missions' ? 'bg-violet-500/15 text-violet-200' : 'text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200'
+          }`}
+        >
+          <ListTodo className="h-3.5 w-3.5" />
+          Missions
         </button>
 
         <button

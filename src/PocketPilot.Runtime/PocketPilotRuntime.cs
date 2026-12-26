@@ -469,6 +469,156 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
         _watcher.Watch(ws.RootPath);
         return ws;
     }
+    public async Task<MissionDto> CreateMissionAsync(CreateMissionRequest request, CancellationToken ct = default)
+    {
+        string modeInput = string.IsNullOrWhiteSpace(request.Mode) ? "Auto" : request.Mode.Trim();
+        string? mode = new[] { "Auto", "Manual" }.FirstOrDefault(value => value.Equals(modeInput, StringComparison.OrdinalIgnoreCase));
+        if (mode is null) throw new InvalidOperationException("Mission mode must be Auto or Manual.");
+        WorkspaceDto workspace = await EnsureWorkspaceAsync(request.WorkspacePath, ct);
+        return _store.CreateMission(workspace.RootPath, request.Goal, mode, request.RequestId);
+    }
+    public Task<MissionDto> WrapSessionAsync(WrapSessionMissionRequest request, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (string.IsNullOrWhiteSpace(request.Goal)) throw new InvalidOperationException("Mission goal is required.");
+        string modeInput = string.IsNullOrWhiteSpace(request.Mode) ? "Auto" : request.Mode.Trim();
+        string? mode = new[] { "Auto", "Manual" }.FirstOrDefault(value => value.Equals(modeInput, StringComparison.OrdinalIgnoreCase));
+        if (mode is null) throw new InvalidOperationException("Mission mode must be Auto or Manual.");
+        SessionDto session = _store.GetSession(request.SessionId) ?? throw new InvalidOperationException("Source session was not found.");
+        string sessionPath = Path.GetFullPath(session.Cwd);
+        string workspacePath = Path.GetFullPath(request.WorkspacePath);
+        StringComparison comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (!string.Equals(workspacePath, sessionPath, comparison))
+            throw new InvalidOperationException("Mission workspace path must match the source session CWD.");
+        return Task.FromResult(_store.WrapSessionInMission(session.Id, workspacePath, request.Goal, mode));
+    }
+    public Task<IReadOnlyList<MissionDto>> ListMissionsAsync(string? workspacePath = null, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        return Task.FromResult(_store.ListMissions(workspacePath));
+    }
+    public Task<MissionDto?> GetMissionAsync(string missionId, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        return Task.FromResult(_store.GetMission(missionId));
+    }
+    public Task<MissionTaskDto> AddMissionTaskAsync(AddMissionTaskRequest request, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        return Task.FromResult(_store.AddMissionTask(request));
+    }
+    public async Task<MissionAttemptDto> StartMissionTaskAsync(StartMissionTaskRequest request, CancellationToken ct = default)
+    {
+        MissionDto mission = _store.GetMission(request.MissionId) ?? throw new InvalidOperationException("Mission was not found.");
+        MissionTaskDto task = mission.Tasks.FirstOrDefault(item => item.Id == request.TaskId)
+            ?? throw new InvalidOperationException("Mission task was not found.");
+        bool ready = task.Status is "Failed" or "Cancelled"
+            ? task.DependsOn.All(id => mission.Tasks.Any(dep => dep.Id == id && dep.Status == "Completed"))
+            : MissionTaskGraph.GetReadyTasks(mission.Tasks).Any(item => item.Id == task.Id);
+        if (!ready)
+            throw new InvalidOperationException("Mission task is not ready. Complete its dependencies first.");
+        if (mission.Tasks.Any(item => item.Status == "Running"))
+            throw new InvalidOperationException("A mission task is already running. Wait for it to finish before starting another task.");
+        string provider = string.IsNullOrWhiteSpace(request.Provider)
+            ? _providers.Keys.OrderBy(value => value, StringComparer.OrdinalIgnoreCase).FirstOrDefault() ?? throw new InvalidOperationException("No agent provider is registered.")
+            : request.Provider.Trim().ToLowerInvariant();
+        if (!_providers.ContainsKey(provider)) throw new InvalidOperationException($"Provider '{provider}' is not registered.");
+        MissionAttemptDto attempt = _store.StartMissionAttempt(mission.Id, task.Id, provider, null, null, null);
+        try
+        {
+            string cwd = mission.WorkspacePath;
+            if (request.UseWorktree)
+            {
+                string? existingWorktree = mission.Tasks.SelectMany(item => item.Attempts.OrderByDescending(a => a.Number))
+                    .Select(item => item.WorktreePath).FirstOrDefault(path => !string.IsNullOrWhiteSpace(path));
+                if (existingWorktree is not null)
+                {
+                    cwd = existingWorktree;
+                    _store.SetMissionAttemptWorktree(attempt.Id, existingWorktree);
+                }
+                else
+                {
+                    bool priorMainWorkspaceExecution = mission.Tasks.SelectMany(item => item.Attempts)
+                        .Any(previous => previous.WorktreePath is null && previous.SessionId is not null);
+                    if (priorMainWorkspaceExecution)
+                        throw new InvalidOperationException("This mission already has work in the main workspace. Keep worktree mode consistent or create a new mission.");
+                    string branch = $"mission/{mission.Id[..Math.Min(10, mission.Id.Length)]}";
+                    GitWorktreeDto worktree = await _fileGit.CreateWorktreeAsync(cwd, branch, ct: ct);
+                    cwd = worktree.Path;
+                    _store.SetMissionAttemptWorktree(attempt.Id, worktree.Path);
+                }
+            }
+            else
+            {
+                string? existingWorktree = mission.Tasks.SelectMany(item => item.Attempts.OrderByDescending(a => a.Number))
+                    .Select(item => item.WorktreePath).FirstOrDefault(path => !string.IsNullOrWhiteSpace(path));
+                if (existingWorktree is not null)
+                {
+                    cwd = existingWorktree;
+                    _store.SetMissionAttemptWorktree(attempt.Id, existingWorktree);
+                }
+            }
+            SessionDto session = await CreateSessionAsync(new CreateSessionRequest(provider, cwd, Title: $"Mission: {task.Name}"), ct);
+            string prompt = $"[PocketPilot mission: {mission.Goal}]\n[Task: {task.Name} | Role: {task.Role}]\n" +
+                $"Complete only this task. Respect the assigned write scope: {string.Join(", ", task.WriteScope)}.\n" +
+                $"Required checks: {string.Join(", ", task.RequiredChecks)}. Report changed files and verification evidence.\n\n{mission.Goal}";
+            (TurnDto turn, Task execution) = StartTurn(new StartTurnRequest(session.Id, prompt));
+            _store.AttachMissionAttempt(attempt.Id, session.Id, turn.Id);
+            _ = TrackMissionAttemptAsync(mission.Id, provider, request.UseWorktree, attempt.Id, turn.Id, execution);
+            return attempt with { SessionId = session.Id, TurnId = turn.Id };
+        }
+        catch (Exception ex)
+        {
+            _store.CompleteMissionAttempt(attempt.Id, "Failed", ex.Message);
+            throw;
+        }
+    }
+
+    public async Task<bool> CancelMissionTaskAsync(CancelMissionTaskRequest request, CancellationToken ct = default)
+    {
+        MissionTaskDto task = _store.GetMission(request.MissionId)?.Tasks.FirstOrDefault(item => item.Id == request.TaskId)
+            ?? throw new InvalidOperationException("Mission task was not found.");
+        MissionAttemptDto attempt = task.Attempts.LastOrDefault(item => item.Status == "Running")
+            ?? throw new InvalidOperationException("Mission task has no running attempt.");
+        if (attempt.SessionId is null) throw new InvalidOperationException("Mission task startup is still being prepared. Try again shortly.");
+        _store.CompleteMissionAttempt(attempt.Id, "Cancelled", "Cancelled by user.");
+        await StopTurnAsync(attempt.SessionId, ct);
+        return true;
+    }
+
+    public async Task<string> GetMissionDiffAsync(string missionId, CancellationToken ct = default)
+    {
+        MissionDto mission = _store.GetMission(missionId) ?? throw new InvalidOperationException("Mission was not found.");
+        string? worktreePath = mission.Tasks.SelectMany(task => task.Attempts.OrderByDescending(attempt => attempt.Number))
+            .Select(attempt => attempt.WorktreePath).FirstOrDefault(path => !string.IsNullOrWhiteSpace(path));
+        if (worktreePath is null) return "No isolated worktree has been created for this mission.";
+        return await _fileGit.GetUnifiedDiffSummaryAsync(worktreePath, maxChars: 24000, ct);
+    }
+
+    private async Task TrackMissionAttemptAsync(string missionId, string provider, bool useWorktree, string attemptId, string turnId, Task execution)
+    {
+        try
+        {
+            await execution.ConfigureAwait(false);
+            (TurnStatus Status, string? Error, string? AssistantText)? result = _store.GetTurnResult(turnId);
+            if (result is null) _store.CompleteMissionAttempt(attemptId, "Failed", "Turn result was not persisted.");
+            else if (result.Value.Status == TurnStatus.Completed)
+            {
+                _store.CompleteMissionAttempt(attemptId, "Completed");
+                MissionDto? mission = _store.GetMission(missionId);
+                MissionTaskDto? next = mission is null || !mission.Mode.Equals("Auto", StringComparison.OrdinalIgnoreCase)
+                    ? null : MissionTaskGraph.GetReadyTasks(mission.Tasks).FirstOrDefault();
+                if (next is not null)
+                    await StartMissionTaskAsync(new StartMissionTaskRequest(missionId, next.Id, provider, useWorktree));
+            }
+            else _store.CompleteMissionAttempt(attemptId, "Failed", result.Value.Error ?? result.Value.Status.ToString());
+        }
+        catch (Exception ex)
+        {
+            try { _store.CompleteMissionAttempt(attemptId, "Failed", ex.Message); }
+            catch (Exception persistenceError) { Log.Error($"Mission attempt recovery failed: {persistenceError.Message}"); }
+        }
+    }
     /// <summary>
     /// Lists runtime sessions, optionally restricted to one workspace.
     /// </summary>

@@ -22,6 +22,7 @@ import { RightPanel } from './components/RightPanel';
 import { InboxPane } from './components/InboxPane';
 import { AgentsPane } from './components/AgentsPane';
 import { ConnectionsPane } from './components/ConnectionsPane';
+import { MissionsPane } from './components/MissionsPane';
 import { NewTaskModal, SearchModal } from './components/Modals';
 
 const CodeEditorPane = lazy(() => import('./components/EditorPane').then((module) => ({ default: module.CodeEditorPane })));
@@ -273,6 +274,7 @@ export function App() {
           <main className="flex-1 min-h-0 overflow-hidden">
             <Suspense fallback={<div className="p-4 text-xs text-zinc-500">Loading view...</div>}>
               {activeTab === 'chat' && <ChatPane />}
+              {activeTab === 'missions' && <MissionsPane />}
               {activeTab === 'plan' && <PlanPane />}
               {activeTab === 'review' && <ReviewPane />}
               {activeTab === 'editor' && <CodeEditorPane />}
