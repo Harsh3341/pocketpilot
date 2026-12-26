@@ -29,6 +29,8 @@ public sealed class TaskCoordinator(PocketPilotRuntime runtime, WorkspaceFileGit
         if (mission is not null && (string.Equals(source.Provider, request.ReviewerProvider, StringComparison.OrdinalIgnoreCase) ||
             mission.Tasks.SelectMany(task => task.Attempts).Any(attempt => string.Equals(attempt.Provider, request.ReviewerProvider, StringComparison.OrdinalIgnoreCase))))
             throw new InvalidOperationException("Choose a different provider for independent review.");
+        if (mission is not null && request.ReviewerProvider.Trim().ToLowerInvariant() is not ("claude" or "codex"))
+            throw new InvalidOperationException("Independent mission review requires a provider with enforced read-only Plan mode (Claude Code or Codex).");
         if (mission is not null && mission.CurrentCandidate?.ExecutionTarget != "IntegrationCandidate")
             throw new InvalidOperationException("Build a current integration candidate before requesting review.");
         string reviewDirectory = mission?.IntegrationCandidate?.WorkingDirectory ?? source.Cwd;
@@ -43,6 +45,8 @@ public sealed class TaskCoordinator(PocketPilotRuntime runtime, WorkspaceFileGit
                 reviewDirectory,
                 Title: title),
             ct);
+        if (mission is not null)
+            reviewer = await runtime.SetSessionTaskModeAsync(reviewer.Id, AgentTaskMode.Plan, ct);
 
         StringBuilder prompt = new();
         prompt.AppendLine($"You are performing an independent code review of changes made in session '{source.Label}' ({source.Provider}) in `{source.Cwd}`.");

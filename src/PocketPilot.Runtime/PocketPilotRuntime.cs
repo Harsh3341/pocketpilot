@@ -547,9 +547,19 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
         try
         {
             MissionDto current = _store.GetMission(missionId) ?? throw new InvalidOperationException("Mission was not found.");
-            if (current.IntegrationCandidate is { Status: "Ready" } ready &&
-                await BuildCurrentMissionCandidateAsync(current, ct).ConfigureAwait(false) is not null)
-                return ready;
+            if (current.IntegrationCandidate is { Status: "Ready" } ready)
+            {
+                MissionCandidateDto? fingerprint = await BuildCurrentMissionCandidateAsync(current, ct).ConfigureAwait(false);
+                string? savedFingerprint = current.Events.LastOrDefault(item => item.Kind == "IntegrationCandidateReady")
+                    ?.Message;
+                string savedId = savedFingerprint is not null && savedFingerprint.StartsWith("candidate:", StringComparison.Ordinal)
+                    ? savedFingerprint["candidate:".Length..] : string.Empty;
+                if (fingerprint is not null && fingerprint.CandidateId == savedId)
+                    return ready;
+                MissionIntegrationCandidateDto stale = ready with { Status = "Stale", Error = "Candidate files changed after assembly. Rebuild before review." };
+                _store.SetMissionIntegrationCandidate(stale);
+                _store.AppendMissionEvent(missionId, "IntegrationCandidateStale", "Stale", stale.Error!);
+            }
             return await CreateMissionIntegrationCandidateCoreAsync(missionId, ct).ConfigureAwait(false);
         }
         finally { gate.Release(); }
@@ -618,8 +628,17 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
                 throw new InvalidOperationException("Mission tasks changed during assembly. Finish the current plan and rebuild the candidate.");
             candidate = candidate with { Status = "Ready" };
             _store.SetMissionIntegrationCandidate(candidate);
+            MissionCandidateDto identity = await BuildCurrentMissionCandidateAsync(_store.GetMission(mission.Id)!, ct)
+                ?? throw new InvalidOperationException("Ready candidate fingerprint could not be captured.");
             _store.AppendMissionEvent(mission.Id, "IntegrationCandidateReady", candidate.Status,
-                $"Integrated {files.Length} changed paths into an isolated candidate worktree.");
+                $"candidate:{identity.CandidateId}");
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            candidate = candidate with { Status = "Blocked", Error = "Candidate assembly was cancelled. The worktree is preserved for inspection." };
+            _store.SetMissionIntegrationCandidate(candidate);
+            _store.AppendMissionEvent(mission.Id, "IntegrationCandidateBlocked", "Cancelled", candidate.Error);
+            throw;
         }
         catch (Exception ex)
         {
@@ -1010,6 +1029,8 @@ public sealed class PocketPilotRuntime : IRuntimeClient, IAsyncDisposable
     private async Task<MissionAttemptDto> StartMissionTaskCoreAsync(StartMissionTaskRequest request, CancellationToken ct)
     {
         MissionDto mission = _store.GetMission(request.MissionId) ?? throw new InvalidOperationException("Mission was not found.");
+        if (mission.Status == "Paused")
+            throw new InvalidOperationException("Mission is paused. Resume it before starting or retrying tasks.");
         MissionTaskDto task = mission.Tasks.FirstOrDefault(item => item.Id == request.TaskId)
             ?? throw new InvalidOperationException("Mission task was not found.");
         if (mission.Mode == "Autopilot" && !MissionExecutionPolicy.IsApproved(mission))

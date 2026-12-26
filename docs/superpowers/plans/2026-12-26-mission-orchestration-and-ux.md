@@ -40,7 +40,7 @@ Today [AgentsPane](../../../apps/desktop/src/components/AgentsPane.tsx) launches
 
 **Implementation note** Auto dispatch starts with an explicit task. The runtime fills free slots for independent, explicitly scoped work in isolated checkouts. Manual mode waits for each start. Main-workspace runs and missions created before the concurrency migration retain one writer.
 
-**Latest verification** Pending final combined checks for the evaluation and accessibility batch.
+**Latest verification** Release build passed with 0 warnings and 0 errors. Full suite passed 173 tests with 3 platform skips. Desktop typecheck and production build passed. Live provider comparisons and usability studies remain outstanding.
 
 **Current verification** After session wrapping, dispatch, Auto/Manual scheduling, cancellation and recovery reconciliation changes, `dotnet build PocketPilot.sln -c Release -m:1 /nodeReuse:false` passed with 0 warnings and 0 errors, `dotnet test PocketPilot.sln -c Release --no-build -m:1 /nodeReuse:false` passed 90 tests with 3 skipped, and desktop typecheck plus production build passed. The desktop checks cover the Missions screen with task controls and attempt timeline.
 
@@ -129,7 +129,7 @@ Today [AgentsPane](../../../apps/desktop/src/components/AgentsPane.tsx) launches
 
 **Release gate** Run the first release demo above. Prove a failed test prevents completion, a stale approval cannot apply a changed candidate and competing approval responses resolve once. Preview checkpoint restoration before making changes.
 
-**Latest verification** `dotnet build PocketPilot.sln -c Release -m:1 /nodeReuse:false` passed with 0 warnings and 0 errors. `dotnet test PocketPilot.sln -c Release --no-build -m:1 /nodeReuse:false` passed 133 tests with 3 platform skips. The tests used a short workspace temp directory and bounded Git repository discovery so local IPC tests could run in this environment. Desktop typecheck and production build passed.
+**Latest verification** `dotnet build PocketPilot.sln -c Release -m:1 /nodeReuse:false` passed with 0 warnings and 0 errors. `dotnet test PocketPilot.sln -c Release --no-build -m:1 /nodeReuse:false` passed 173 tests with 3 platform skips. The tests used a short workspace temp directory and bounded Git repository discovery so local IPC tests could run in this environment. Desktop typecheck and production build passed.
 
 ### [ ] 6. Shared context and recovery — `F-agent-handoffs`
 

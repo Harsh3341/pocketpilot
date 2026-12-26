@@ -621,13 +621,15 @@ export function MissionsPane({ focusMission = null }: { focusMission?: { id: str
                   <option value="">Automatic role routing</option>
                   {(runtimeStatus?.providers ?? []).map((provider) => <option key={provider} value={provider}>{provider}</option>)}
                 </select>
-                {(task.status === 'Pending' || task.status === 'Failed' || task.status === 'Cancelled') && <button onClick={async () => {
+                {(task.status === 'Pending' || task.status === 'Failed' || task.status === 'Cancelled') && <button disabled={mission.status === 'Paused'}
+                  title={mission.status === 'Paused' ? 'Resume this mission before starting a task.' : undefined}
+                  onClick={async () => {
                   try {
                     if (!window.pocketpilot) throw new Error('PocketPilot runtime is unavailable.');
                     await window.pocketpilot.call('missions.tasks.start', { missionId: mission.id, taskId: task.id, provider: providerOverrideByTask[task.id] || undefined, useWorktree: getExecutionChoice(mission) === 'worktree' });
                     await refresh();
                   } catch (err) { setError(err instanceof Error ? err.message : String(err)); }
-                }} className="rounded border border-[var(--border-subtle)] px-2 py-1 text-[10px] hover:border-[var(--brand)]">Start</button>}
+                }} className="rounded border border-[var(--border-subtle)] px-2 py-1 text-[10px] hover:border-[var(--brand)] disabled:opacity-50">Start</button>}
                 {task.status === 'Running' && <button onClick={async () => {
                   try {
                     if (!window.pocketpilot) throw new Error('PocketPilot runtime is unavailable.');

@@ -28,6 +28,28 @@ public sealed class MissionBaselineTests : IDisposable
     }
 
     [Fact]
+    public async Task PausedMission_RejectsStartingPendingTaskUntilResumed()
+    {
+        string workspace = Path.Combine(_directory, "paused-workspace");
+        Directory.CreateDirectory(workspace);
+        AppConfig config = new() { AllowedRoots = [_directory], DataDir = Path.Combine(_directory, "paused-data") };
+        using SqliteSessionStore store = new(config.DataDir);
+        RuntimeEventBus bus = new();
+        await using PocketPilotRuntime runtime = new(config, store, bus, new ApprovalManager(store, bus, 30), [new CompletingProvider()]);
+        MissionDto mission = await runtime.CreateMissionAsync(new(workspace, "Pause before start", "Manual"));
+        MissionTaskDto task = await runtime.AddMissionTaskAsync(new(mission.Id, "Implement", "implementer"));
+        await runtime.PauseMissionAsync(new(mission.Id));
+        await runtime.AddMissionTaskAsync(new(mission.Id, "Document", "writer"));
+        Assert.Equal("Paused", (await runtime.GetMissionAsync(mission.Id))!.Status);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            runtime.StartMissionTaskAsync(new(mission.Id, task.Id, UseWorktree: false)));
+        Assert.Contains("paused", error.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("Pending", (await runtime.GetMissionAsync(mission.Id))!.Tasks.Single(item => item.Id == task.Id).Status);
+        await runtime.ResumeMissionAsync(new(mission.Id));
+        await runtime.StartMissionTaskAsync(new(mission.Id, task.Id, UseWorktree: false));
+    }
+
+    [Fact]
     public async Task CapturedBaseline_PersistsHeadAndPreExistingPathsWithoutChangingWorkspace()
     {
         string repo = Path.Combine(_directory, "repo");
