@@ -3,6 +3,7 @@ import { BarChart3, RefreshCw } from 'lucide-react';
 import { useRuntimeStore } from '../store/useRuntimeStore';
 import { cacheHitPercent, formatCost, formatTokens, totalPromptTokens } from '../utils/usage';
 import type { ProviderLimitsDto } from '../types';
+import { MissionUsage } from './MissionUsage';
 
 export function UsagePane() {
   const [providerLimits, setProviderLimits] = useState<ProviderLimitsDto[]>([]);
@@ -112,6 +113,8 @@ export function UsagePane() {
           {usageError}
         </div>
       )}
+
+      <MissionUsage workspacePath={selectedWorkspace?.rootPath ?? ''} />
 
       <section className="rounded-lg border border-zinc-800 bg-zinc-900/40">
         <div className="flex items-start justify-between gap-3 border-b border-zinc-800 px-4 py-2">

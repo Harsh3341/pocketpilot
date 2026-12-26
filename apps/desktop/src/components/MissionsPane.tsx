@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRuntimeStore } from '../store/useRuntimeStore';
 
 type Mission = {
@@ -7,15 +7,27 @@ type Mission = {
   goal: string;
   status: string;
   mode: string;
+  maxConcurrency: number;
   createdAt: string;
   updatedAt: string;
   baseCommit?: string | null;
   baselineChanges?: { path: string; status: string; additions: number; deletions: number; isStaged?: boolean }[];
   baselineCapturedAt?: string | null;
   currentCandidate?: MissionCandidate | null;
+  integrationCandidate?: { workingDirectory?: string | null; status: string; createdAt: string; files: { path: string; status: string }[]; error?: string | null } | null;
   verificationChecks?: VerificationCheck[];
   events: MissionEvent[];
-  tasks: { id: string; name: string; role: string; status: string; summary?: string | null; attempts: { number: number; provider: string; status: string; sessionId?: string | null; worktreePath?: string | null; failure?: string | null }[] }[];
+  tasks: {
+    id: string;
+    name: string;
+    role: string;
+    status: string;
+    dependsOn?: string[];
+    writeScope?: string[];
+    requiredChecks?: string[];
+    summary?: string | null;
+    attempts: { number: number; usage?: { inputTokens: number; outputTokens: number } | null; provider: string; status: string; startedAt?: string; completedAt?: string | null; sessionId?: string | null; worktreePath?: string | null; failure?: string | null; changedFiles?: { path: string; status: string; additions?: number | null; deletions?: number | null }[] }[];
+  }[];
 };
 
 type MissionCandidate = {
@@ -49,6 +61,62 @@ type MissionEvent = {
   taskId?: string | null;
 };
 
+type MissionEventBatch = {
+  events: MissionEvent[];
+  latestSequence: number;
+  requiresSnapshot: boolean;
+};
+
+type ScopeConflict = { firstTaskId: string; secondTaskId: string; paths: string[] };
+
+function getScopeConflicts(tasks: Mission['tasks']): ScopeConflict[] {
+  const byId = new Map(tasks.map((task) => [task.id, task]));
+  const ancestors = new Map<string, Set<string>>();
+  for (const task of tasks) {
+    const reachable = new Set<string>();
+    const visit = (id: string) => {
+      const parent = byId.get(id);
+      if (!parent) return;
+      for (const dependency of parent.dependsOn ?? []) {
+        if (reachable.has(dependency)) continue;
+        reachable.add(dependency);
+        visit(dependency);
+      }
+    };
+    visit(task.id);
+    ancestors.set(task.id, reachable);
+  }
+
+  const normalize = (path: string) => {
+    const segments: string[] = [];
+    for (const segment of path.trim().replaceAll('\\', '/').split('/')) {
+      if (!segment || segment === '.') continue;
+      if (segment === '..') segments.pop();
+      else segments.push(segment);
+    }
+    return segments.join('/');
+  };
+  const overlaps = (first: string, second: string) => {
+    const left = first.toLocaleLowerCase();
+    const right = second.toLocaleLowerCase();
+    return left === right || left.startsWith(`${right}/`) || right.startsWith(`${left}/`);
+  };
+  const conflicts: ScopeConflict[] = [];
+  for (let firstIndex = 0; firstIndex < tasks.length; firstIndex += 1) {
+    const first = tasks[firstIndex];
+    for (let secondIndex = firstIndex + 1; secondIndex < tasks.length; secondIndex += 1) {
+      const second = tasks[secondIndex];
+      if (ancestors.get(first.id)?.has(second.id) || ancestors.get(second.id)?.has(first.id)) continue;
+      const paths = [...new Set((first.writeScope ?? []).flatMap((firstPath) => (second.writeScope ?? [])
+        .map((secondPath) => ({ first: normalize(firstPath), second: normalize(secondPath) }))
+        .filter(({ first: left, second: right }) => left && right && overlaps(left, right))
+        .map(({ first: left, second: right }) => left.length >= right.length ? left : right)))];
+      if (paths.length) conflicts.push({ firstTaskId: first.id, secondTaskId: second.id, paths });
+    }
+  }
+  return conflicts;
+}
+
 function formatEventTime(value: string) {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
@@ -58,6 +126,17 @@ function formatEventKind(value: string) {
   return value.replace(/([a-z0-9])([A-Z])/g, '$1 $2');
 }
 
+function formatElapsed(startedAt?: string, completedAt?: string | null): string {
+  if (!startedAt) return 'Not started';
+  const started = Date.parse(startedAt);
+  const ended = completedAt ? Date.parse(completedAt) : Date.now();
+  if (Number.isNaN(started) || Number.isNaN(ended) || ended < started) return 'Unknown duration';
+  const totalSeconds = Math.floor((ended - started) / 1000);
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${minutes}m ${seconds}s${completedAt ? '' : ' · running'}`;
+}
+
 export function MissionsPane() {
   const workspaces = useRuntimeStore((state) => state.workspaces);
   const sessions = useRuntimeStore((state) => state.sessions);
@@ -65,20 +144,27 @@ export function MissionsPane() {
   const connected = useRuntimeStore((state) => state.connected);
   const runtimeStatus = useRuntimeStore((state) => state.status);
   const [missions, setMissions] = useState<Mission[]>([]);
+  const missionEventCursors = useRef<Record<string, number>>({});
+  const missionEventHistory = useRef<Record<string, MissionEvent[]>>({});
   const [workspacePath, setWorkspacePath] = useState('');
   const [goal, setGoal] = useState('');
   const [mode, setMode] = useState<'Auto' | 'Manual'>('Auto');
+  const [maxConcurrency, setMaxConcurrency] = useState(1);
   const [busy, setBusy] = useState(false);
   const [missionActionId, setMissionActionId] = useState<string | null>(null);
   const [verificationSavingId, setVerificationSavingId] = useState<string | null>(null);
+  const [runningVerification, setRunningVerification] = useState<{ missionId: string; command: string; operationId: string } | null>(null);
+  const [integrationSavingId, setIntegrationSavingId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [diffByMission, setDiffByMission] = useState<Record<string, string>>({});
   const [executionChoiceByMission, setExecutionChoiceByMission] = useState<Record<string, 'worktree' | 'main'>>({});
   const [providerOverrideByTask, setProviderOverrideByTask] = useState<Record<string, string>>({});
+  const [selectedTaskByMission, setSelectedTaskByMission] = useState<Record<string, string>>({});
   const [verificationDraftByMission, setVerificationDraftByMission] = useState<Record<string, { command: string; status: VerificationCheck['status']; exitCode: string; output: string }>>({});
-  const [taskDraft, setTaskDraft] = useState({ missionId: '', name: '', role: 'implementer', dependsOn: '' });
+  const [taskDraftByMission, setTaskDraftByMission] = useState<Record<string, { name: string; role: string; dependsOn: string[]; writeScope: string; requiredChecks: string }>>({});
+  const [initialTaskWriteScope, setInitialTaskWriteScope] = useState('');
   const activeSession = sessions.find((session) => session.id === activeSessionId);
   const missionGroups = useMemo(() => {
     const groups = new Map<string, { path: string; label: string; missions: Mission[] }>();
@@ -104,15 +190,41 @@ export function MissionsPane() {
   const isExecutionChoiceLocked = (mission: Mission) => mission.tasks.some((task) => task.attempts.some((attempt) =>
     Boolean(attempt.worktreePath) || Boolean(attempt.sessionId && !attempt.worktreePath)));
 
+  const getTaskBlockers = (mission: Mission, task: Mission['tasks'][number]) => (task.dependsOn ?? [])
+    .map((dependencyId) => mission.tasks.find((candidate) => candidate.id === dependencyId))
+    .filter((dependency): dependency is Mission['tasks'][number] => Boolean(dependency && dependency.status !== 'Completed'));
+
+  const getSelectedTask = (mission: Mission) => mission.tasks.find((task) => task.id === selectedTaskByMission[mission.id]) ?? mission.tasks[0];
+
   useEffect(() => {
     if (!workspacePath && workspaces[0]) setWorkspacePath(workspaces[0].rootPath);
   }, [workspacePath, workspaces]);
 
   const refresh = useCallback(async () => {
-    if (!window.pocketpilot) { setLoading(false); setError('PocketPilot runtime is unavailable.'); return; }
+    const runtimeBridge = window.pocketpilot;
+    if (!runtimeBridge) { setLoading(false); setError('PocketPilot runtime is unavailable.'); return; }
     try {
-      const data = await window.pocketpilot.call<Mission[]>('missions.list', {});
-      setMissions(data);
+      const data = await runtimeBridge.call<Mission[]>('missions.list', {});
+      const synchronized = await Promise.all(data.map(async (mission) => {
+        const afterSequence = missionEventCursors.current[mission.id] ?? 0;
+        const batch = await runtimeBridge.call<MissionEventBatch>('missions.events', { missionId: mission.id, afterSequence });
+        if (batch.requiresSnapshot) {
+          const snapshot = await runtimeBridge.call<Mission | null>('missions.get', { missionId: mission.id });
+          if (!snapshot) return null;
+          missionEventHistory.current[mission.id] = snapshot.events ?? [];
+          missionEventCursors.current[mission.id] = snapshot.events?.at(-1)?.sequence ?? 0;
+          return snapshot;
+        }
+
+        const known = missionEventHistory.current[mission.id] ?? [];
+        const unseen = batch.events.filter((event) => event.sequence > afterSequence);
+        const bySequence = new Map([...known, ...unseen].map((event) => [event.sequence, event]));
+        const events = [...bySequence.values()].sort((left, right) => left.sequence - right.sequence);
+        missionEventHistory.current[mission.id] = events;
+        missionEventCursors.current[mission.id] = Math.max(afterSequence, batch.latestSequence);
+        return { ...mission, events };
+      }));
+      setMissions(synchronized.filter((mission): mission is Mission => mission !== null));
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -142,16 +254,18 @@ export function MissionsPane() {
         workspacePath,
         goal: goal.trim(),
         mode,
+        maxConcurrency,
         requestId: crypto.randomUUID(),
       });
       await window.pocketpilot.call('missions.tasks.add', {
         missionId: mission.id,
         name: 'Implement request',
         role: 'implementer',
-        writeScope: [],
+        writeScope: initialTaskWriteScope.split(/\r?\n/).map((path) => path.trim()).filter(Boolean),
         requiredChecks: [],
       });
       setGoal('');
+      setInitialTaskWriteScope('');
       await refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -220,11 +334,20 @@ export function MissionsPane() {
               <option value="Auto">Auto schedule</option>
               <option value="Manual">Manual task starts</option>
             </select>
+            <select aria-label="Maximum parallel tasks" value={maxConcurrency} onChange={(event) => setMaxConcurrency(Number(event.target.value))}
+              className="bg-transparent text-xs text-[var(--content-secondary)] outline-none">
+              {[1, 2, 3, 4].map((count) => <option key={count} value={count}>{count} parallel task{count === 1 ? '' : 's'}</option>)}
+            </select>
             <button disabled={busy || !goal.trim() || !workspacePath} onClick={() => void createMission()}
               className="rounded-md bg-[var(--brand)] px-4 py-2 text-xs font-semibold text-white disabled:opacity-50">
               {busy ? 'Creating…' : 'Create mission'}
             </button>
           </div>
+          <label className="mt-3 block border-t border-[var(--border-subtle)] pt-3 text-[10px] text-[var(--content-secondary)]">
+            Initial task write scope, one workspace-relative path per line
+            <textarea aria-label="Initial task write scope" rows={2} value={initialTaskWriteScope} onChange={(event) => setInitialTaskWriteScope(event.target.value)}
+              placeholder="Optional paths, for example src/ and tests/" className="mt-1 w-full resize-y rounded border border-[var(--border-subtle)] bg-[var(--surface-base)] px-2 py-1.5 text-xs text-[var(--content-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" />
+          </label>
         </div>
         <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-raised)] px-4 py-3">
           <div className="min-w-0">
@@ -307,9 +430,107 @@ export function MissionsPane() {
                 <option value="main">Main workspace</option>
               </select>
               <span id={`execution-target-help-${mission.id}`} className="text-[10px] text-[var(--content-secondary)]">
-                {isExecutionChoiceLocked(mission) ? 'Locked to this mission’s first execution target.' : getExecutionChoice(mission) === 'main' ? 'Runs directly in the project checkout.' : 'Runs in a separate Git worktree.'}
+                {isExecutionChoiceLocked(mission) ? 'Locked to this mission’s first execution target.' : getExecutionChoice(mission) === 'main' ? 'Runs directly in the project checkout. Main-workspace tasks run one at a time.' : 'Runs in separate Git worktrees, allowing independent tasks to run in parallel.'}
               </span>
             </div>
+            {mission.tasks.length > 0 && <details className="mt-3 border-t border-[var(--border-subtle)] pt-3">
+              <summary className="cursor-pointer text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]">
+                Plan &amp; dependencies <span className="ml-1 text-[10px] text-[var(--content-secondary)]">({mission.tasks.filter((task) => task.status === 'Completed').length}/{mission.tasks.length} complete)</span>
+              </summary>
+              {(() => {
+                const selectedTask = getSelectedTask(mission);
+                if (!selectedTask) return null;
+                const scopeConflicts = getScopeConflicts(mission.tasks);
+                const blockers = getTaskBlockers(mission, selectedTask);
+                const lastAttempt = selectedTask.attempts.at(-1);
+                const dependencyNames = (selectedTask.dependsOn ?? []).map((id) => mission.tasks.find((task) => task.id === id)?.name ?? id);
+                return <div className="mt-3 grid gap-3 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
+                  <section aria-label="Write-scope overlap analysis" className={`lg:col-span-2 rounded-lg border p-3 text-[10px] ${scopeConflicts.length ? 'border-amber-400/40 bg-amber-400/5' : 'border-[var(--border-subtle)] bg-[var(--surface-raised)]'}`}>
+                    <h3 className="font-semibold text-[var(--content-primary)]">Parallel write-scope review</h3>
+                    {scopeConflicts.length ? <ul className="mt-1 space-y-2 text-amber-100">
+                      {scopeConflicts.map((conflict) => {
+                        const first = mission.tasks.find((task) => task.id === conflict.firstTaskId);
+                        const second = mission.tasks.find((task) => task.id === conflict.secondTaskId);
+                        return <li key={`${conflict.firstTaskId}:${conflict.secondTaskId}`}>
+                          <p><span className="font-medium">{first?.name ?? conflict.firstTaskId}</span> and <span className="font-medium">{second?.name ?? conflict.secondTaskId}</span> have overlapping write scopes and are not dependency-ordered. Keep them sequential or revise their scopes before parallel execution.</p>
+                          <ul className="mt-1 flex flex-wrap gap-1">{conflict.paths.map((path) => <li key={path} className="rounded border border-amber-300/30 px-1.5 py-0.5 font-mono">{path}</li>)}</ul>
+                        </li>;
+                      })}
+                    </ul> : <p className="mt-1 text-[var(--content-secondary)]">No overlapping scopes between independent tasks. Tasks connected by dependencies are already ordered.</p>}
+                  </section>
+                  <ol aria-label={`Mission dependency graph for ${mission.goal}`} className="space-y-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-raised)] p-2">
+                    {mission.tasks.map((task, index) => {
+                      const taskBlockers = getTaskBlockers(mission, task);
+                      const predecessors = (task.dependsOn ?? []).map((id) => mission.tasks.find((item) => item.id === id)?.name ?? id);
+                      return <li key={task.id}>
+                        <button type="button" aria-pressed={selectedTask.id === task.id}
+                          onClick={() => setSelectedTaskByMission((current) => ({ ...current, [mission.id]: task.id }))}
+                          className={`w-full rounded-md border px-2.5 py-2 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${selectedTask.id === task.id ? 'border-[var(--brand)] bg-[var(--surface-overlay)]' : 'border-transparent hover:border-[var(--border-subtle)] hover:bg-[var(--surface-base)]'}`}>
+                          <span className="flex min-w-0 items-center gap-2">
+                            <span aria-hidden="true" className={`grid h-5 w-5 shrink-0 place-items-center rounded-full border text-[9px] ${task.status === 'Completed' ? 'border-emerald-400/50 text-emerald-300' : task.status === 'Failed' ? 'border-rose-400/50 text-rose-300' : 'border-[var(--border-subtle)] text-[var(--content-secondary)]'}`}>
+                              {task.status === 'Completed' ? '✓' : String(index + 1)}
+                            </span>
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate text-[11px] font-medium">{task.name}</span>
+                              <span className="mt-0.5 block truncate text-[10px] text-[var(--content-secondary)]">{task.role} · {task.status}{predecessors.length ? ` · after ${predecessors.join(', ')}` : ' · no dependencies'}</span>
+                            </span>
+                            {taskBlockers.length > 0 && <span className="shrink-0 rounded-full border border-amber-400/40 px-1.5 py-0.5 text-[9px] text-amber-200">Blocked</span>}
+                          </span>
+                        </button>
+                      </li>;
+                    })}
+                  </ol>
+                  <section aria-label={`Details for ${selectedTask.name}`} aria-live="polite" className="min-w-0 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-raised)] p-3">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <h3 className="break-words text-xs font-semibold">{selectedTask.name}</h3>
+                        <p className="mt-1 text-[10px] text-[var(--content-secondary)]">{selectedTask.role} · {selectedTask.status}</p>
+                      </div>
+                      {lastAttempt && <span className="shrink-0 rounded-full border border-[var(--border-subtle)] px-2 py-1 text-[9px] text-[var(--content-secondary)]">Attempt {lastAttempt.number} · {lastAttempt.provider}</span>}
+                    </div>
+                    <div className="mt-3 space-y-3 text-[10px]">
+                      <div>
+                        <h4 className="font-semibold text-[var(--content-primary)]">Dependencies</h4>
+                        {dependencyNames.length === 0 ? <p className="mt-1 text-[var(--content-secondary)]">No prerequisites.</p> : <ul className="mt-1 space-y-1 text-[var(--content-secondary)]">
+                          {dependencyNames.map((name, index) => {
+                            const dependency = mission.tasks.find((task) => task.id === selectedTask.dependsOn?.[index]);
+                            return <li key={`${selectedTask.dependsOn?.[index]}:${name}`} className="flex items-center gap-2">
+                              <span aria-hidden="true">{dependency?.status === 'Completed' ? '✓' : '↳'}</span>
+                              <span className="min-w-0 flex-1 break-words">{name}</span>
+                              <span className="shrink-0">{dependency?.status ?? 'Missing'}</span>
+                            </li>;
+                          })}
+                        </ul>}
+                        <p className={`mt-1 ${blockers.length ? 'text-amber-200' : 'text-[var(--content-secondary)]'}`}>
+                          {blockers.length ? `Blocked by ${blockers.map((task) => task.name).join(', ')}.` : selectedTask.status === 'Pending' ? 'Ready to start when scheduled.' : 'No unresolved dependencies.'}
+                        </p>
+                      </div>
+                      <div>
+                        <h4 className="font-semibold text-[var(--content-primary)]">Write scope</h4>
+                        {(selectedTask.writeScope?.length ?? 0) ? <ul className="mt-1 space-y-1 text-[var(--content-secondary)]">{selectedTask.writeScope!.map((path) => <li key={path} className="break-all font-mono">{path}</li>)}</ul> : <p className="mt-1 text-[var(--content-secondary)]">No path restrictions recorded.</p>}
+                      </div>
+                      <div>
+                        <h4 className="font-semibold text-[var(--content-primary)]">Required checks</h4>
+                        {(selectedTask.requiredChecks?.length ?? 0) ? <ul className="mt-1 space-y-1 text-[var(--content-secondary)]">{selectedTask.requiredChecks!.map((check) => <li key={check} className="break-all font-mono">{check}</li>)}</ul> : <p className="mt-1 text-[var(--content-secondary)]">No required checks recorded.</p>}
+                      </div>
+                      <div>
+                        <h4 className="font-semibold text-[var(--content-primary)]">Attempts &amp; elapsed time</h4>
+                        {selectedTask.attempts.length ? <ol className="mt-1 space-y-1 text-[var(--content-secondary)]">{selectedTask.attempts.map((attempt) => <li key={`${selectedTask.id}:${attempt.number}`} className="break-words">Attempt {attempt.number} · {attempt.provider} · {attempt.status} · {formatElapsed(attempt.startedAt, attempt.completedAt)}{attempt.usage ? ` · ${attempt.usage.inputTokens} in / ${attempt.usage.outputTokens} out` : ' · Usage unknown'}{attempt.failure ? ` · ${attempt.failure}` : ''}</li>)}</ol> : <p className="mt-1 text-[var(--content-secondary)]">No attempts yet.</p>}
+                      </div>
+                      <div className="md:col-span-2">
+                        <h4 className="font-semibold text-[var(--content-primary)]">Files changed by attempts</h4>
+                        {selectedTask.attempts.some((attempt) => (attempt.changedFiles?.length ?? 0) > 0) ? <ul className="mt-1 space-y-1 text-[var(--content-secondary)]">{selectedTask.attempts.flatMap((attempt) => (attempt.changedFiles ?? []).map((file) => <li key={`${selectedTask.id}:${attempt.number}:${file.path}`} className="flex flex-wrap items-center gap-x-2 break-all">
+                          <span className="shrink-0 rounded border border-[var(--border-subtle)] px-1.5 py-0.5 text-[10px]">{file.status}</span>
+                          <span className="min-w-0 flex-1 font-mono">{file.path}</span>
+                          <span className="shrink-0 text-[10px]">+{file.additions ?? '—'} −{file.deletions ?? '—'}</span>
+                          <span className="sr-only">from attempt {attempt.number}</span>
+                        </li>))}</ul> : <p className="mt-1 text-[var(--content-secondary)]">No changed paths captured yet.</p>}
+                      </div>
+                    </div>
+                  </section>
+                </div>;
+              })()}
+            </details>}
             {mission.tasks.length > 0 && <ul className="mt-3 space-y-1 border-t border-[var(--border-subtle)] pt-3">
               {mission.tasks.map((task) => <li key={task.id} className="flex items-center gap-2 text-xs">
                 <span aria-hidden="true" className={task.status === 'Completed' ? 'text-emerald-400' : 'text-[var(--content-secondary)]'}>
@@ -346,34 +567,55 @@ export function MissionsPane() {
               <summary className="cursor-pointer text-xs text-[var(--content-secondary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]">Add a task</summary>
               <form className="mt-2 flex flex-wrap items-center gap-2" onSubmit={async (event) => {
                 event.preventDefault();
+                const taskDraft = taskDraftByMission[mission.id] ?? { name: '', role: 'implementer', dependsOn: [], writeScope: '', requiredChecks: '' };
                 if (!window.pocketpilot || !taskDraft.name.trim()) return;
                 try {
                   await window.pocketpilot.call('missions.tasks.add', {
                     missionId: mission.id,
                     name: taskDraft.name.trim(),
                     role: taskDraft.role,
-                    dependsOn: taskDraft.dependsOn ? [taskDraft.dependsOn] : [],
+                    dependsOn: taskDraft.dependsOn,
+                    writeScope: taskDraft.writeScope.split(/\r?\n/).map((path) => path.trim()).filter(Boolean),
+                    requiredChecks: taskDraft.requiredChecks.split(/\r?\n/).map((check) => check.trim()).filter(Boolean),
                   });
-                  setTaskDraft({ missionId: '', name: '', role: 'implementer', dependsOn: '' });
+                  setTaskDraftByMission((current) => ({ ...current, [mission.id]: { name: '', role: 'implementer', dependsOn: [], writeScope: '', requiredChecks: '' } }));
                   await refresh();
                 } catch (err) { setError(err instanceof Error ? err.message : String(err)); }
               }}>
                 <label className="sr-only" htmlFor={`task-name-${mission.id}`}>Task name</label>
-                <input id={`task-name-${mission.id}`} value={taskDraft.missionId === mission.id ? taskDraft.name : ''}
-                  onChange={(event) => setTaskDraft((current) => ({ ...current, missionId: mission.id, name: event.target.value }))}
+                <input id={`task-name-${mission.id}`} value={taskDraftByMission[mission.id]?.name ?? ''}
+                  onChange={(event) => setTaskDraftByMission((current) => ({ ...current, [mission.id]: { ...(current[mission.id] ?? { name: '', role: 'implementer', dependsOn: [], writeScope: '', requiredChecks: '' }), name: event.target.value } }))}
                   placeholder="Task name" className="min-w-36 flex-1 rounded border border-[var(--border-subtle)] bg-[var(--surface-base)] px-2 py-1.5 text-xs outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" />
                 <label className="sr-only" htmlFor={`task-role-${mission.id}`}>Task role</label>
-                <select id={`task-role-${mission.id}`} value={taskDraft.missionId === mission.id ? taskDraft.role : 'implementer'}
-                  onChange={(event) => setTaskDraft((current) => ({ ...current, missionId: mission.id, role: event.target.value }))}
+                <select id={`task-role-${mission.id}`} value={taskDraftByMission[mission.id]?.role ?? 'implementer'}
+                  onChange={(event) => setTaskDraftByMission((current) => ({ ...current, [mission.id]: { ...(current[mission.id] ?? { name: '', role: 'implementer', dependsOn: [], writeScope: '', requiredChecks: '' }), role: event.target.value } }))}
                   className="rounded border border-[var(--border-subtle)] bg-[var(--surface-base)] px-2 py-1.5 text-xs">
                   <option value="architect">Architect</option><option value="implementer">Implementer</option><option value="tester">Tester</option><option value="reviewer">Reviewer</option><option value="integrator">Integrator</option>
                 </select>
-                {mission.tasks.length > 0 && <select aria-label="Depends on task" value={taskDraft.missionId === mission.id ? taskDraft.dependsOn : ''}
-                  onChange={(event) => setTaskDraft((current) => ({ ...current, missionId: mission.id, dependsOn: event.target.value }))}
-                  className="rounded border border-[var(--border-subtle)] bg-[var(--surface-base)] px-2 py-1.5 text-xs">
-                  <option value="">No dependency</option>{mission.tasks.map((task) => <option key={task.id} value={task.id}>{task.name}</option>)}
-                </select>}
-                <button type="submit" disabled={!taskDraft.name.trim() || busy} className="rounded bg-[var(--surface-overlay)] px-3 py-1.5 text-xs font-medium disabled:opacity-50">Add task</button>
+                {mission.tasks.length > 0 && <fieldset className="max-h-24 min-w-40 overflow-auto rounded border border-[var(--border-subtle)] px-2 py-1 text-xs">
+                  <legend className="px-1 text-[10px] text-[var(--content-secondary)]">Depends on</legend>
+                  {mission.tasks.map((task) => <label key={task.id} className="flex items-center gap-1.5 py-0.5">
+                    <input type="checkbox" checked={taskDraftByMission[mission.id]?.dependsOn.includes(task.id) ?? false}
+                      onChange={(event) => {
+                        const checked = event.currentTarget.checked;
+                        setTaskDraftByMission((current) => {
+                          const draft = current[mission.id] ?? { name: '', role: 'implementer', dependsOn: [], writeScope: '', requiredChecks: '' };
+                          const dependsOn = checked ? [...draft.dependsOn, task.id] : draft.dependsOn.filter((id) => id !== task.id);
+                          return { ...current, [mission.id]: { ...draft, dependsOn } };
+                        });
+                      }} />
+                    <span className="truncate">{task.name}</span>
+                  </label>)}
+                </fieldset>}
+                <label className="sr-only" htmlFor={`task-scope-${mission.id}`}>Task write scope, one workspace-relative path per line</label>
+                <textarea id={`task-scope-${mission.id}`} rows={2} value={taskDraftByMission[mission.id]?.writeScope ?? ''}
+                  onChange={(event) => setTaskDraftByMission((current) => ({ ...current, [mission.id]: { ...(current[mission.id] ?? { name: '', role: 'implementer', dependsOn: [], writeScope: '', requiredChecks: '' }), writeScope: event.target.value } }))}
+                  placeholder="Write scope paths, one per line" className="min-w-48 flex-1 resize-y rounded border border-[var(--border-subtle)] bg-[var(--surface-base)] px-2 py-1.5 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" />
+                <label className="sr-only" htmlFor={`task-checks-${mission.id}`}>Prepared verification checks, one command per line</label>
+                <textarea id={`task-checks-${mission.id}`} rows={2} value={taskDraftByMission[mission.id]?.requiredChecks ?? ''}
+                  onChange={(event) => setTaskDraftByMission((current) => ({ ...current, [mission.id]: { ...(current[mission.id] ?? { name: '', role: 'implementer', dependsOn: [], writeScope: '', requiredChecks: '' }), requiredChecks: event.target.value } }))}
+                  placeholder="Optional prepared checks, one command per line" className="min-w-48 flex-1 resize-y rounded border border-[var(--border-subtle)] bg-[var(--surface-base)] px-2 py-1.5 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" />
+                <button type="submit" disabled={!taskDraftByMission[mission.id]?.name.trim() || busy} className="rounded bg-[var(--surface-overlay)] px-3 py-1.5 text-xs font-medium disabled:opacity-50">Add task</button>
               </form>
             </details>
             {mission.tasks.some((task) => task.attempts.length > 0) && <ol aria-label={`Activity for ${mission.goal}`} className="mt-3 space-y-1 border-t border-[var(--border-subtle)] pt-3">
@@ -401,13 +643,40 @@ export function MissionsPane() {
               <summary className="cursor-pointer text-xs font-medium text-[var(--content-secondary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]">
                 Verification evidence <span className="ml-1 text-[10px]">({mission.verificationChecks?.length ?? 0})</span>
               </summary>
+              <div className="mt-2 rounded-md border border-[var(--border-subtle)] bg-[var(--surface-raised)] p-2 text-[10px]">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button type="button" disabled={mission.tasks.length === 0 || mission.tasks.some((task) => task.status !== 'Completed') || integrationSavingId !== null}
+                    onClick={async () => {
+                      if (!window.pocketpilot) return;
+                      setIntegrationSavingId(mission.id);
+                      setError(null);
+                      try {
+                        await window.pocketpilot.call('missions.integration.create', { missionId: mission.id });
+                        await refresh();
+                      } catch (err) { setError(err instanceof Error ? err.message : String(err)); }
+                      finally { setIntegrationSavingId(null); }
+                    }}
+                    className="rounded border border-[var(--border-subtle)] bg-[var(--surface-overlay)] px-2.5 py-1.5 font-medium text-[var(--content-primary)] disabled:opacity-50">
+                    {integrationSavingId === mission.id ? 'Building candidate…' : 'Build isolated integration candidate'}
+                  </button>
+                  <span className="text-[var(--content-secondary)]">Creates an isolated review worktree from the mission baseline.</span>
+                </div>
+                {mission.integrationCandidate && <div className={`mt-2 rounded border p-2 ${mission.integrationCandidate.status === 'Ready' ? 'border-emerald-400/30' : 'border-amber-400/30'}`}>
+                  <p className="font-medium text-[var(--content-primary)]">Integration candidate · {mission.integrationCandidate.status}</p>
+                  {mission.integrationCandidate.workingDirectory && <p className="mt-1 break-all font-mono text-[var(--content-secondary)]">{mission.integrationCandidate.workingDirectory}</p>}
+                  {mission.integrationCandidate.status === 'Blocked' && <p className="mt-1 font-medium text-amber-200">Candidate build is blocked. Review the details below, resolve the listed workspace conflicts, then build the candidate again.</p>}
+                  {mission.integrationCandidate.error && <p role="alert" className="mt-1 break-words text-amber-200">{mission.integrationCandidate.error}</p>}
+                  {mission.integrationCandidate.files.length > 0 && <p className="mt-1 text-[var(--content-secondary)]">{mission.integrationCandidate.files.length} recorded candidate path{mission.integrationCandidate.files.length === 1 ? '' : 's'}.</p>}
+                  {mission.integrationCandidate.files.length > 0 && <ul className="mt-1 max-h-20 overflow-auto text-[var(--content-secondary)]">{mission.integrationCandidate.files.map((file) => <li key={file.path} className="break-all font-mono">{file.status} · {file.path}</li>)}</ul>}
+                </div>}
+              </div>
               {mission.currentCandidate ? <div className="mt-2 rounded-md border border-[var(--border-subtle)] bg-[var(--surface-raised)] p-2 text-[10px] text-[var(--content-secondary)]">
                 <p className="font-medium text-[var(--content-primary)]">Current candidate · {mission.currentCandidate.executionTarget}</p>
                 <p className="mt-1 break-all font-mono">{mission.currentCandidate.candidateId}</p>
                 <p className="mt-1 truncate">{mission.currentCandidate.workingDirectory}</p>
                 <p className="mt-1">{mission.currentCandidate.commit ? `HEAD ${mission.currentCandidate.commit.slice(0, 12)}` : 'Git repository has no commit yet'} · Diff {mission.currentCandidate.diffHash.slice(0, 12)}</p>
               </div> : <p className="mt-2 text-[10px] text-amber-300">{mission.tasks.some((task) => task.attempts.some((attempt) => Boolean(attempt.worktreePath || attempt.sessionId)))
-                ? 'A current candidate cannot be identified. Verification evidence requires a Git repository.'
+                ? mission.integrationCandidate?.status === 'Blocked' ? `Candidate review is blocked. ${mission.integrationCandidate.error ?? 'Inspect the integration candidate details and resolve the reported conflict.'}` : 'A current candidate cannot be identified. Verification evidence requires a Git repository.'
                 : 'Start or retry a task to establish this mission’s execution target and current candidate.'}</p>}
               {(mission.verificationChecks?.length ?? 0) > 0 && <ul aria-label={`Verification checks for ${mission.goal}`} className="mt-2 space-y-2">
                 {mission.verificationChecks!.map((check) => {
@@ -426,6 +695,38 @@ export function MissionsPane() {
                   </li>;
                 })}
               </ul>}
+              {Array.from(new Set(mission.tasks.flatMap((task) => task.requiredChecks ?? []))).length > 0 && <section aria-label={`Prepared local checks for ${mission.goal}`} className="mt-3 rounded-md border border-[var(--border-subtle)] bg-[var(--surface-raised)] p-2">
+                <p className="text-[10px] font-semibold text-[var(--content-primary)]">Prepared local checks</p>
+                <p className="mt-1 text-[10px] text-[var(--content-secondary)]">A button runs the exact task check in the isolated integration candidate without a shell. Native executables are supported. Windows batch files and shell executables are rejected. Each run times out after 120 seconds by default. Output is capped and redacted before it is saved.</p>
+                <ul className="mt-2 space-y-1">{Array.from(new Set(mission.tasks.flatMap((task) => task.requiredChecks ?? []))).map((command) => <li key={command} className="flex flex-wrap items-center gap-2">
+                  <code className="min-w-0 flex-1 break-all text-[10px] text-[var(--content-secondary)]">{command}</code>
+                  <button type="button" aria-label={`Run prepared check ${command}`} disabled={!mission.currentCandidate || mission.currentCandidate.executionTarget !== 'IntegrationCandidate' || runningVerification !== null || verificationSavingId !== null}
+                    onClick={async () => {
+                      if (!window.pocketpilot || !mission.currentCandidate || mission.currentCandidate.executionTarget !== 'IntegrationCandidate') return;
+                      if (!window.confirm(`Run this prepared check locally in the integration candidate?\n\n${command}\n\nWorking directory\n${mission.currentCandidate.workingDirectory}`)) return;
+                      const operationId = crypto.randomUUID();
+                      setRunningVerification({ missionId: mission.id, command, operationId });
+                      setError(null);
+                      try {
+                        await window.pocketpilot.call('missions.verification.run', { missionId: mission.id, command, operationId, candidateId: mission.currentCandidate.candidateId, timeoutSeconds: 120 });
+                        await refresh();
+                      } catch (err) { setError(err instanceof Error ? err.message : String(err)); }
+                      finally { setRunningVerification(null); }
+                    }}
+                    className="shrink-0 rounded border border-[var(--border-subtle)] bg-[var(--surface-overlay)] px-2.5 py-1.5 text-[10px] font-semibold disabled:opacity-50">
+                    {runningVerification?.missionId === mission.id && runningVerification.command === command ? 'Running…' : 'Run locally'}
+                  </button>
+                  {runningVerification?.missionId === mission.id && runningVerification.command === command &&
+                    <button type="button" className="rounded border border-rose-400/40 px-2 py-1 text-xs text-rose-300"
+                      onClick={async () => {
+                        try {
+                          await window.pocketpilot?.call('missions.verification.cancel', { missionId: mission.id, operationId: runningVerification.operationId });
+                          await refresh();
+                        } catch (err) { setError(err instanceof Error ? err.message : String(err)); }
+                      }}>Cancel check</button>}
+                </li>)}</ul>
+                {mission.currentCandidate?.executionTarget !== 'IntegrationCandidate' && <p role="status" className="mt-1 text-[10px] text-amber-200">Build a ready isolated integration candidate before running prepared checks.</p>}
+              </section>}
               <form className="mt-3 grid gap-2 rounded-md border border-[var(--border-subtle)] p-2" onSubmit={async (event) => {
                 event.preventDefault();
                 const draft = verificationDraftByMission[mission.id] ?? { command: '', status: 'Unrun' as const, exitCode: '', output: '' };

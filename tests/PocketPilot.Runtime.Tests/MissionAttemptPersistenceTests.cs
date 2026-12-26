@@ -62,12 +62,13 @@ public sealed class MissionAttemptPersistenceTests : IDisposable
         SessionDto session = store.CreateSession(registered.Id, "codex", workspace, title: "Mission test");
         TurnDto turn = store.CreateTurn(session.Id, "Task prompt");
         var attempt = store.StartMissionAttempt(mission.Id, task.Id, "codex", session.Id, turn.Id, null);
-        store.CompleteTurn(turn.Id, TurnStatus.Completed, "done", null);
+        store.CompleteTurn(turn.Id, TurnStatus.Completed, "done", null, new TurnUsageDto(12, 3, 1, 0, null, null, null, null));
 
         store.RecoverInterruptedState();
 
         MissionDto recovered = store.GetMission(mission.Id)!;
         Assert.Equal("Completed", recovered.Status);
+        Assert.Equal(12L, recovered.Tasks.Single().Attempts.Single().Usage?.InputTokens);
         Assert.Equal("Completed", Assert.Single(Assert.Single(recovered.Tasks).Attempts).Status);
         Assert.Equal(attempt.Id, Assert.Single(Assert.Single(recovered.Tasks).Attempts).Id);
         Assert.Contains(recovered.Events, item => item.Kind == "TaskCompleted" && item.TaskId == task.Id);

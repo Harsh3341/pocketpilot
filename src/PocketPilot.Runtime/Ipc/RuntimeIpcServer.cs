@@ -110,6 +110,7 @@ public sealed class RuntimeIpcServer(PocketPilotRuntime runtime, string endpoint
         using CancellationTokenSource clientCts = CancellationTokenSource.CreateLinkedTokenSource(serverCt);
         SemaphoreSlim writeLock = new(1, 1);
         Task? subscriptionTask = null;
+        List<Task> checkResponses = [];
 
         try
         {
@@ -128,6 +129,16 @@ public sealed class RuntimeIpcServer(PocketPilotRuntime runtime, string endpoint
                 {
                     writeLock.Release();
                 }
+            }
+
+            // Keep reading the pipe for cancellation and status while a local check runs.
+            async Task RespondToCheckAsync(JsonElement id, JsonElement parameters)
+            {
+                object response;
+                try { response = ResultResponse(id, await DispatchAsync(IpcJson.MissionsVerificationRun, parameters, clientCts.Token)); }
+                catch (Exception ex) { response = ErrorResponse(id, -32000, ex.Message); }
+                try { await WriteLineAsync(response); }
+                catch (Exception ex) when (ex is OperationCanceledException or IOException or ObjectDisposedException) { }
             }
 
             while (!clientCts.IsCancellationRequested)
@@ -162,10 +173,7 @@ public sealed class RuntimeIpcServer(PocketPilotRuntime runtime, string endpoint
                             ? sf.GetString()
                             : null;
 
-                        if (idElement is not null)
-                            await WriteLineAsync(ResultResponse(idElement.Value, new { subscribed = true }));
-
-                        subscriptionTask ??= Task.Run(async () =>
+                        async Task SubscribeAsync()
                         {
                             try
                             {
@@ -182,10 +190,20 @@ public sealed class RuntimeIpcServer(PocketPilotRuntime runtime, string endpoint
                             catch (OperationCanceledException) { }
                             catch (IOException) { }
                             catch (Exception ex) { Log.Debug($"IPC event stream ended: {ex.Message}"); }
-                        }, CancellationToken.None);
+                        }
+                        subscriptionTask ??= SubscribeAsync();
+                        if (idElement is not null)
+                            await WriteLineAsync(ResultResponse(idElement.Value, new { subscribed = true }));
                         continue;
                     }
 
+                    if (method == IpcJson.MissionsVerificationRun)
+                    {
+                        if (idElement is null) continue;
+                        checkResponses.RemoveAll(task => task.IsCompleted);
+                        checkResponses.Add(RespondToCheckAsync(idElement.Value, @params));
+                        continue;
+                    }
                     object? result = await DispatchAsync(method, @params, clientCts.Token);
                     if (idElement is not null)
                         await WriteLineAsync(ResultResponse(idElement.Value, result));
@@ -209,6 +227,7 @@ public sealed class RuntimeIpcServer(PocketPilotRuntime runtime, string endpoint
         finally
         {
             clientCts.Cancel();
+            await Task.WhenAll(checkResponses);
             if (subscriptionTask is not null)
             {
                 try { await subscriptionTask; } catch { }
@@ -244,13 +263,23 @@ public sealed class RuntimeIpcServer(PocketPilotRuntime runtime, string endpoint
 
             case IpcJson.MissionsGet:
                 return await runtime.GetMissionAsync(RequireString(p, "missionId"), ct);
+            case IpcJson.MissionsEvents:
+                return await runtime.GetMissionEventsAfterAsync(RequireString(p, "missionId"), RequireLong(p, "afterSequence"), ct);
 
             case IpcJson.MissionsCandidate:
                 return await runtime.GetMissionCandidateAsync(RequireString(p, "missionId"), ct);
+            case IpcJson.MissionsIntegrationCreate:
+                return await runtime.CreateMissionIntegrationCandidateAsync(RequireString(p, "missionId"), ct);
 
             case IpcJson.MissionsVerificationRecord:
                 return await runtime.RecordMissionVerificationCheckAsync(p.Deserialize<RecordMissionVerificationCheckRequest>(IpcJson.Options)
                     ?? throw new InvalidOperationException("Invalid mission verification request."), ct);
+            case IpcJson.MissionsVerificationCancel:
+                return await runtime.CancelMissionVerificationAsync(new CancelMissionVerificationRequest(
+                    RequireString(p, "missionId"), RequireString(p, "operationId")), ct);
+            case IpcJson.MissionsVerificationRun:
+                return await runtime.RunMissionVerificationCheckAsync(p.Deserialize<RunMissionVerificationCheckRequest>(IpcJson.Options)
+                    ?? throw new InvalidOperationException("Invalid mission verification run request."), ct);
 
             case IpcJson.MissionsTasksAdd:
                 return await runtime.AddMissionTaskAsync(p.Deserialize<AddMissionTaskRequest>(IpcJson.Options)
@@ -694,6 +723,11 @@ public sealed class RuntimeIpcServer(PocketPilotRuntime runtime, string endpoint
 
     private static string RequireString(JsonElement p, string name)
         => OptionalString(p, name) ?? throw new InvalidOperationException($"Missing required parameter '{name}'.");
+
+    private static long RequireLong(JsonElement p, string name)
+        => p.ValueKind == JsonValueKind.Object && p.TryGetProperty(name, out JsonElement value) && value.TryGetInt64(out long result)
+            ? result
+            : throw new InvalidOperationException($"Missing or invalid numeric parameter '{name}'.");
 
     private static string? OptionalString(JsonElement p, string name)
         => p.ValueKind == JsonValueKind.Object &&

@@ -20,6 +20,7 @@ import {
 import { useRuntimeStore } from '../store/useRuntimeStore';
 import type { SessionDto, WorkspaceDto } from '../types';
 import { formatProviderBadge } from '../utils/providers';
+import { readWorkspaceLayoutValue, writeWorkspaceLayoutValue } from '../utils/workspaceLayout';
 
 const SIDEBAR_WIDTH_STORAGE_KEY = 'pocketpilot.sidebar.width';
 const DEFAULT_SIDEBAR_WIDTH = 240;
@@ -34,9 +35,9 @@ function clampSidebarWidth(width: number): number {
   return Math.max(MIN_SIDEBAR_WIDTH, Math.min(maxAllowed, Math.round(width)));
 }
 
-function loadSavedSidebarWidth(): number {
+function loadSavedSidebarWidth(workspaceId?: string | null): number {
   try {
-    const raw = window.localStorage.getItem(SIDEBAR_WIDTH_STORAGE_KEY);
+    const raw = readWorkspaceLayoutValue(workspaceId, 'sidebar.width', SIDEBAR_WIDTH_STORAGE_KEY);
     if (!raw) return DEFAULT_SIDEBAR_WIDTH;
     const parsed = Number(raw);
     return Number.isFinite(parsed) ? clampSidebarWidth(parsed) : DEFAULT_SIDEBAR_WIDTH;
@@ -45,12 +46,8 @@ function loadSavedSidebarWidth(): number {
   }
 }
 
-function saveSidebarWidth(width: number): void {
-  try {
-    window.localStorage.setItem(SIDEBAR_WIDTH_STORAGE_KEY, String(Math.round(width)));
-  } catch {
-    // Ignore storage quota or sandbox errors
-  }
+function saveSidebarWidth(width: number, workspaceId?: string | null): void {
+  writeWorkspaceLayoutValue(workspaceId, 'sidebar.width', String(Math.round(width)));
 }
 
 export function Sidebar() {
@@ -76,10 +73,17 @@ export function Sidebar() {
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const [width, setWidth] = useState<number>(() => loadSavedSidebarWidth());
+  const activeWorkspaceId = sessions.find((session) => session.id === activeSessionId)?.workspaceId;
+  const activeWorkspaceIdRef = useRef(activeWorkspaceId);
+  activeWorkspaceIdRef.current = activeWorkspaceId;
   const [isResizing, setIsResizing] = useState(false);
   const widthRef = useRef(width);
   widthRef.current = width;
   const dragCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    setWidth(loadSavedSidebarWidth(activeWorkspaceId));
+  }, [activeWorkspaceId]);
 
   useEffect(() => {
     const onWindowResize = () => {
@@ -121,7 +125,7 @@ export function Sidebar() {
     const onUp = () => {
       cleanup();
       setIsResizing(false);
-      saveSidebarWidth(widthRef.current);
+      saveSidebarWidth(widthRef.current, activeWorkspaceIdRef.current);
       window.dispatchEvent(new Event('resize'));
     };
 
@@ -133,7 +137,7 @@ export function Sidebar() {
   const handleResizeReset = () => {
     const nextWidth = clampSidebarWidth(DEFAULT_SIDEBAR_WIDTH);
     setWidth(nextWidth);
-    saveSidebarWidth(nextWidth);
+    saveSidebarWidth(nextWidth, activeWorkspaceIdRef.current);
     window.dispatchEvent(new Event('resize'));
   };
 
@@ -143,7 +147,7 @@ export function Sidebar() {
       const delta = e.key === 'ArrowRight' ? 16 : -16;
       const nextWidth = clampSidebarWidth(widthRef.current + delta);
       setWidth(nextWidth);
-      saveSidebarWidth(nextWidth);
+      saveSidebarWidth(nextWidth, activeWorkspaceIdRef.current);
       window.dispatchEvent(new Event('resize'));
     } else if (e.key === 'Home') {
       e.preventDefault();

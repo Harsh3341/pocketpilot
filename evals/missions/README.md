@@ -21,9 +21,17 @@ Validate the manifest structure and task references without running any provider
 .\evals\missions\validate-manifest.ps1
 ```
 
+Run the deterministic fixture simulator with a fake provider:
+
+```powershell
+.\evals\missions\run-fixtures.ps1
+```
+
+The runner creates a unique `.tmp-run-<guid>` root beside these fixtures, initializes a disposable Git repository for each scenario and task, applies only the fixture's scripted file writes, checks dependency order and recovery assertions, and removes only that generated root in a `finally` block. `-KeepWorkspaces` retains the generated fixture root for inspection. It never runs a provider or any command text stored in `checks`. Check outcomes in the report are scripted fixture evidence. This tests deterministic scenario setup and expected orchestration outcomes, not PocketPilot's live runtime behavior or real test execution.
+
 The validator checks the version, offline fake-provider metadata, required fields, unique scenario/task IDs, dependency references, provider-script task references, and relative fixture paths. It is read-only.
 
-Do not point these scenarios at a developer checkout. Keep each run's database, worktrees, and outputs inside its own temporary root. For interruption cases, restart only the fixture runtime instance. Do not simulate quota by calling a real provider.
+Do not point these scenarios at a developer checkout. Keep each run's repository, worktrees, and outputs inside its own generated temporary root. For interruption cases, restart only the fixture runtime instance. Do not simulate quota by calling a real provider.
 
 ## Evidence to record
 

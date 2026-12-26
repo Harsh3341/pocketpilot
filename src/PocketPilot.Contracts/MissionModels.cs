@@ -1,6 +1,6 @@
 namespace PocketPilot.Contracts;
 
-public sealed record CreateMissionRequest(string WorkspacePath, string Goal, string Mode = "Auto", string? RequestId = null);
+public sealed record CreateMissionRequest(string WorkspacePath, string Goal, string Mode = "Auto", string? RequestId = null, int MaxConcurrency = 1);
 public sealed record WrapSessionMissionRequest(string SessionId, string WorkspacePath, string Goal, string Mode = "Auto");
 public sealed record AddMissionTaskRequest(string MissionId, string Name, string Role, IReadOnlyList<string>? DependsOn = null, IReadOnlyList<string>? WriteScope = null, IReadOnlyList<string>? RequiredChecks = null, string? TaskId = null);
 public sealed record StartMissionTaskRequest(string MissionId, string TaskId, string? Provider = null, bool UseWorktree = true);
@@ -23,11 +23,13 @@ public sealed record MissionDto(
     string? Error = null,
     string? SourceSessionId = null)
 {
+    public int MaxConcurrency { get; init; } = 1;
     public IReadOnlyList<MissionEventDto> Events { get; init; } = [];
     public IReadOnlyList<GitFileChangeDto> BaselineChanges { get; init; } = [];
     public DateTimeOffset? BaselineCapturedAt { get; init; }
     public IReadOnlyList<MissionVerificationCheckDto> VerificationChecks { get; init; } = [];
     public MissionCandidateDto? CurrentCandidate { get; init; }
+    public MissionIntegrationCandidateDto? IntegrationCandidate { get; init; }
 }
 
 /// <summary>Source revision and pre-existing Git changes captured before mission work begins.</summary>
@@ -43,6 +45,12 @@ public sealed record MissionEventDto(
     string Message,
     DateTimeOffset CreatedAt,
     string? TaskId = null);
+
+/// <summary>Incremental mission event response with resynchronization metadata.</summary>
+public sealed record MissionEventBatchDto(
+    IReadOnlyList<MissionEventDto> Events,
+    long LatestSequence,
+    bool RequiresSnapshot);
 
 /// <summary>One dependency-aware unit of work in a mission.</summary>
 public sealed record MissionTaskDto(
@@ -69,7 +77,18 @@ public sealed record MissionAttemptDto(
     string? TurnId = null,
     string? WorktreePath = null,
     DateTimeOffset? CompletedAt = null,
-    string? Failure = null);
+    string? Failure = null)
+{
+    public IReadOnlyList<MissionAttemptFileDto> ChangedFiles { get; init; } = [];
+    public TurnUsageDto? Usage { get; init; }
+}
+
+/// <summary>A workspace path changed by one mission attempt.</summary>
+public sealed record MissionAttemptFileDto(
+    string Path,
+    string Status,
+    int? Additions = null,
+    int? Deletions = null);
 
 /// <summary>Revision-scoped evidence gathered while completing a mission.</summary>
 public sealed record MissionEvidenceDto(
@@ -120,6 +139,15 @@ public sealed record MissionCandidateDto(
     string DiffHash,
     DateTimeOffset CapturedAt);
 
+/// <summary>Isolated candidate assembled from the completed mission task outputs.</summary>
+public sealed record MissionIntegrationCandidateDto(
+    string MissionId,
+    string? WorkingDirectory,
+    string Status,
+    DateTimeOffset CreatedAt,
+    IReadOnlyList<MissionAttemptFileDto> Files,
+    string? Error = null);
+
 /// <summary>Request to record verification evidence against the runtime's current mission candidate.</summary>
 public sealed record RecordMissionVerificationCheckRequest(
     string MissionId,
@@ -129,3 +157,13 @@ public sealed record RecordMissionVerificationCheckRequest(
     DateTimeOffset? StartedAt = null,
     DateTimeOffset? CompletedAt = null,
     string? Output = null);
+
+/// <summary>Runs one prepared check locally against the ready integration candidate.</summary>
+public sealed record RunMissionVerificationCheckRequest(
+    string MissionId,
+    string Command,
+    int TimeoutSeconds = 120,
+    string? OperationId = null,
+    string? CandidateId = null);
+
+public sealed record CancelMissionVerificationRequest(string MissionId, string OperationId);
