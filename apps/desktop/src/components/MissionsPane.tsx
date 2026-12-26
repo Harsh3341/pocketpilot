@@ -1,8 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRuntimeStore } from '../store/useRuntimeStore';
+import { ChatPane } from './ChatPane';
+import { PlanPane } from './PlanPane';
+import { ReviewPane } from './ReviewPane';
+import { MissionPlanPreview } from './MissionPlanPreview';
+import { MissionContextPanel } from './MissionContextPanel';
+import type { CrossAgentReviewResultDto } from '../types';
+
+type MissionPage = 'Overview' | 'Plan' | 'Changes' | 'Review';
 
 type Mission = {
   id: string;
+  sourceSessionId?: string | null;
+  error?: string | null;
   workspacePath: string;
   goal: string;
   status: string;
@@ -138,6 +148,10 @@ function formatElapsed(startedAt?: string, completedAt?: string | null): string 
 }
 
 export function MissionsPane() {
+  const selectSession = useRuntimeStore((state) => state.selectSession);
+  const setActiveTab = useRuntimeStore((state) => state.setActiveTab);
+  const [pageByMission, setPageByMission] = useState<Record<string, MissionPage>>({});
+  const [embeddedSessionByMission, setEmbeddedSessionByMission] = useState<Record<string, string>>({});
   const workspaces = useRuntimeStore((state) => state.workspaces);
   const sessions = useRuntimeStore((state) => state.sessions);
   const activeSessionId = useRuntimeStore((state) => state.activeSessionId);
@@ -401,6 +415,33 @@ export function MissionsPane() {
               </div>
             </div>
             <p className="mt-2 truncate text-[11px] text-[var(--content-secondary)]">{mission.workspacePath}</p>
+            <nav aria-label="Mission workspace" className="mt-3 flex flex-wrap gap-1 border-b border-[var(--border-subtle)]">
+              {(['Overview', 'Plan', 'Changes', 'Review'] as const).map((page) => (
+                <button key={page} type="button" aria-current={(pageByMission[mission.id] ?? 'Overview') === page ? 'page' : undefined}
+                  onClick={() => setPageByMission((current) => ({ ...current, [mission.id]: page }))}
+                  className={`border-b-2 px-3 py-2 text-xs font-medium ${(pageByMission[mission.id] ?? 'Overview') === page ? 'border-[var(--brand)]' : 'border-transparent text-[var(--content-secondary)]'}`}>
+                  {page}
+                </button>
+              ))}
+            </nav>
+            {(pageByMission[mission.id] ?? 'Overview') === 'Overview' && <section aria-label="Mission overview" className="mt-3 space-y-2 text-xs">
+              <p><strong>Current activity</strong> · {mission.tasks.filter((task) => task.status === 'Running').map((task) => task.name).join(', ') || 'No task running'}</p>
+              <p><strong>Blocker</strong> · {mission.error || mission.tasks.filter((task) => task.status === 'Failed' || task.status === 'Blocked').map((task) => task.summary || task.name).join(', ') || 'None reported'}</p>
+              <p><strong>Next action</strong> · {mission.tasks.some((task) => task.status === 'Running') ? 'Monitor the running task' : mission.tasks.some((task) => task.status === 'Pending' || task.status === 'Failed' || task.status === 'Cancelled') ? 'Open Plan to inspect and start a task' : 'Open Review to inspect the candidate and checks'}</p>
+              <button type="button" className="rounded border px-2 py-1" onClick={() => setPageByMission((current) => ({ ...current, [mission.id]: 'Plan' }))}>Open plan</button>
+              {mission.sourceSessionId && <button type="button" className="ml-2 rounded border px-2 py-1" onClick={async () => {
+                await selectSession(mission.sourceSessionId!);
+                setActiveTab('missions');
+                setEmbeddedSessionByMission((current) => ({ ...current, [mission.id]: mission.sourceSessionId! }));
+              }}>Open conversation</button>}
+              {mission.sourceSessionId && activeSessionId === mission.sourceSessionId && embeddedSessionByMission[mission.id] === mission.sourceSessionId &&
+                <div className="h-96 overflow-auto rounded border">
+                  <p className="p-2 text-[var(--content-secondary)]">Enter queues a follow-up. Ctrl+Enter steers the active turn.</p>
+                  <ChatPane />
+                </div>}
+              <MissionContextPanel key={mission.id} missionId={mission.id} tasks={mission.tasks} />
+            </section>}
+            {pageByMission[mission.id] === 'Changes' && <div>
             <details className="mt-3 border-t border-[var(--border-subtle)] pt-3">
               <summary className="cursor-pointer text-xs font-medium text-[var(--content-secondary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]">
                 Workspace baseline <span className="ml-1 text-[10px]">({mission.baselineCapturedAt ? `${mission.baselineChanges?.length ?? 0} pre-existing paths` : 'not captured yet'})</span>
@@ -420,6 +461,18 @@ export function MissionsPane() {
                 </ul> : <p>No pre-existing changed paths were found.</p>}
               </div> : <p className="mt-2 text-[10px] text-[var(--content-secondary)]">PocketPilot captures the commit and changed paths before the first task starts.</p>}
             </details>
+            <button onClick={async () => {
+              try {
+                if (!window.pocketpilot) throw new Error('PocketPilot runtime is unavailable.');
+                const diff = await window.pocketpilot.call<string>('missions.diff', { missionId: mission.id });
+                setDiffByMission((current) => ({ ...current, [mission.id]: diff }));
+              } catch (err) { setError(err instanceof Error ? err.message : String(err)); }
+            }} className="mt-3 rounded border px-2.5 py-1.5 text-xs">Inspect changes</button>
+            {diffByMission[mission.id] && <pre className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap rounded bg-[var(--surface-base)] p-3 text-[10px]">{diffByMission[mission.id]}</pre>}
+            </div>}
+            {pageByMission[mission.id] === 'Plan' && <div>
+            <MissionPlanPreview key={mission.id} missionId={mission.id} onApplied={refresh} />
+            {mission.sourceSessionId && activeSessionId === mission.sourceSessionId && embeddedSessionByMission[mission.id] === mission.sourceSessionId && <div className="h-80"><PlanPane /></div>}
             <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-[var(--border-subtle)] pt-3">
               <label htmlFor={`execution-target-${mission.id}`} className="text-[10px] font-medium text-[var(--content-secondary)]">Execution target</label>
               <select id={`execution-target-${mission.id}`} aria-describedby={`execution-target-help-${mission.id}`}
@@ -623,7 +676,8 @@ export function MissionsPane() {
                 {task.name} · Attempt {attempt.number} · {attempt.provider} · {attempt.status}{attempt.failure ? ` · ${attempt.failure}` : ''}
               </li>))}
             </ol>}
-            {mission.events?.length > 0 && <details className="mt-3 border-t border-[var(--border-subtle)] pt-3" open>
+            </div>}
+            {(pageByMission[mission.id] ?? 'Overview') === 'Overview' && mission.events?.length > 0 && <details className="mt-3 border-t border-[var(--border-subtle)] pt-3" open>
               <summary className="cursor-pointer text-xs font-medium text-[var(--content-secondary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]">
                 Mission history <span className="ml-1 text-[10px]">({mission.events.length})</span>
               </summary>
@@ -639,6 +693,26 @@ export function MissionsPane() {
                 </li>)}
               </ol>
             </details>}
+            {pageByMission[mission.id] === 'Review' && <div>
+            <ReviewPane missionId={mission.id} />
+            {mission.sourceSessionId && <div className="mt-3 flex flex-wrap gap-2">
+              <select aria-label="Independent reviewer provider" value={providerOverrideByTask['review-' + mission.id] ?? ''}
+                onChange={(event) => setProviderOverrideByTask((current) => ({ ...current, ['review-' + mission.id]: event.target.value }))}
+                className="rounded border px-2 text-xs">
+                <option value="">Choose reviewer</option>
+                {(runtimeStatus?.providers ?? []).map((provider) => <option key={provider} value={provider}>{provider}</option>)}
+              </select>
+              <button type="button" disabled={!providerOverrideByTask['review-' + mission.id]} className="rounded border px-2 py-1 text-xs disabled:opacity-50" onClick={async () => {
+                try {
+                  if (!window.pocketpilot) throw new Error('PocketPilot runtime is unavailable.');
+                  const result = await window.pocketpilot.call<CrossAgentReviewResultDto>('orchestration.review', {
+                    sourceSessionId: mission.sourceSessionId, missionId: mission.id, reviewerProvider: providerOverrideByTask['review-' + mission.id]
+                  });
+                  await useRuntimeStore.getState().refreshAll();
+                  await selectSession(result.reviewerSession.id);
+                } catch (err) { setError(err instanceof Error ? err.message : String(err)); }
+              }}>Request independent review</button>
+            </div>}
             <details className="mt-3 border-t border-[var(--border-subtle)] pt-3" open={(mission.verificationChecks?.length ?? 0) > 0}>
               <summary className="cursor-pointer text-xs font-medium text-[var(--content-secondary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]">
                 Verification evidence <span className="ml-1 text-[10px]">({mission.verificationChecks?.length ?? 0})</span>
@@ -775,14 +849,7 @@ export function MissionsPane() {
                 </button>
               </form>
             </details>
-            {mission.tasks.some((task) => task.attempts.some((attempt) => attempt.worktreePath)) && <button onClick={async () => {
-              try {
-                if (!window.pocketpilot) throw new Error('PocketPilot runtime is unavailable.');
-                const diff = await window.pocketpilot.call<string>('missions.diff', { missionId: mission.id });
-                setDiffByMission((current) => ({ ...current, [mission.id]: diff }));
-              } catch (err) { setError(err instanceof Error ? err.message : String(err)); }
-            }} className="mt-3 rounded border border-[var(--border-subtle)] px-2.5 py-1.5 text-xs hover:border-[var(--brand)]">Inspect changes</button>}
-            {diffByMission[mission.id] && <pre className="mt-2 max-h-72 overflow-auto rounded-md bg-[var(--surface-base)] p-3 text-[10px] leading-relaxed text-[var(--content-secondary)]">{diffByMission[mission.id]}</pre>}
+            </div>}
           </li>
         ))}</ul>
           </details>

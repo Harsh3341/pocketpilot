@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Archive, Bot, GitBranch, Play, Plus, RefreshCw, RotateCcw, ShieldCheck, Trash2, Users } from 'lucide-react';
 import { useRuntimeStore } from '../store/useRuntimeStore';
 import type { AgentTeamRunDto, CrossAgentReviewResultDto, GitWorktreeDto, WorkspaceCheckpointDto } from '../types';
+import { SpecialistRegistry } from './SpecialistRegistry';
 
 export function AgentsPane() {
   const { status, workspaces, sessions, activeSessionId, refreshAll, selectSession } = useRuntimeStore();
@@ -232,6 +233,7 @@ export function AgentsPane() {
       </div>
 
       <div className="flex-1 overflow-y-auto p-5 space-y-5 max-w-3xl">
+        <SpecialistRegistry />
         {notice && (
           <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
             {notice}
