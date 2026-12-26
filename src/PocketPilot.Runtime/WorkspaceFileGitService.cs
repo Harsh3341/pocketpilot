@@ -82,15 +82,19 @@ public sealed class WorkspaceFileGitService(AppConfig config)
     public async Task<GitStatusDto> GetGitStatusAsync(string cwd, CancellationToken ct = default)
     {
         string root = config.ResolveProjectPath(cwd);
-        (int revCode, string revOut) = await RunGitAsync(root, new[] { "rev-parse", "--is-inside-work-tree" }, ct);
-        if (revCode != 0 || !revOut.Trim().Equals("true", StringComparison.OrdinalIgnoreCase))
+        (int statusCode, string porcelain) = await RunGitAsync(
+            root, ["status", "--porcelain=v1", "--branch", "--no-ahead-behind", "-uall"], ct);
+        if (statusCode != 0 || !porcelain.StartsWith("## ", StringComparison.Ordinal))
             return new GitStatusDto(false, null, 0, 0, []);
 
-        (_, string branchOut) = await RunGitAsync(root, new[] { "rev-parse", "--abbrev-ref", "HEAD" }, ct);
-        string? branch = string.IsNullOrWhiteSpace(branchOut) ? null : branchOut.Trim();
+        string[] lines = porcelain.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        string branch = ParseStatusBranch(lines[0].TrimEnd('\r'));
+        IEnumerable<string> fileLines = lines.Skip(1);
 
-        (_, string porcelain) = await RunGitAsync(root, new[] { "status", "--porcelain=v1", "-uall" }, ct);
-        (_, string numstat) = await RunGitAsync(root, new[] { "diff", "--numstat", "HEAD" }, ct);
+        // Untracked files have no HEAD diff. Skip the second Git process when there are no tracked changes.
+        string numstat = "";
+        if (fileLines.Any(line => !line.StartsWith("?? ", StringComparison.Ordinal)))
+            (_, numstat) = await RunGitAsync(root, ["diff", "--numstat", "HEAD"], ct);
 
         Dictionary<string, (int Add, int Del)> stats = new(StringComparer.OrdinalIgnoreCase);
         foreach (string line in numstat.Split('\n', StringSplitOptions.RemoveEmptyEntries))
@@ -106,7 +110,7 @@ public sealed class WorkspaceFileGitService(AppConfig config)
         int totalAdd = 0;
         int totalDel = 0;
 
-        foreach (string rawLine in porcelain.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        foreach (string rawLine in fileLines)
         {
             string line = rawLine.TrimEnd('\r');
             if (line.Length < 4) continue;
@@ -132,6 +136,18 @@ public sealed class WorkspaceFileGitService(AppConfig config)
         }
 
         return new GitStatusDto(true, branch, totalAdd, totalDel, changes);
+    }
+
+    private static string ParseStatusBranch(string header)
+    {
+        string branch = header[3..];
+        if (branch.Equals("HEAD (no branch)", StringComparison.Ordinal) ||
+            branch.StartsWith("No commits yet on ", StringComparison.Ordinal) ||
+            branch.StartsWith("Initial commit on ", StringComparison.Ordinal))
+            return "HEAD";
+
+        int upstream = branch.IndexOf("...", StringComparison.Ordinal);
+        return upstream >= 0 ? branch[..upstream] : branch;
     }
     /// <summary>
     /// Performs the GetGitFileDiffAsync operation.

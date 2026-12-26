@@ -70,6 +70,45 @@ public sealed class GitWorkflowTests : IDisposable
         Assert.Equal("update hello", commits[0].Subject);
     }
 
+    [Fact]
+    public async Task StatusPreservesBranchAndStatsAcrossCleanUntrackedAndDetachedStates()
+    {
+        Assert.False((await _service.GetGitStatusAsync(_tempDir)).IsGitRepo);
+        RunGit(_tempDir, "init", "-b", "test-main");
+        RunGit(_tempDir, "config", "user.email", "test@example.com");
+        RunGit(_tempDir, "config", "user.name", "Test User");
+
+        GitStatusDto unborn = await _service.GetGitStatusAsync(_tempDir);
+        Assert.True(unborn.IsGitRepo);
+        Assert.Equal("HEAD", unborn.Branch);
+        Assert.Empty(unborn.Changes);
+
+        string tracked = Path.Combine(_tempDir, "tracked.txt");
+        await File.WriteAllTextAsync(tracked, "first\n");
+        RunGit(_tempDir, "add", "tracked.txt");
+        RunGit(_tempDir, "commit", "-m", "initial");
+        RunGit(_tempDir, "update-ref", "refs/remotes/origin/test-main", "HEAD");
+        RunGit(_tempDir, "config", "branch.test-main.remote", "origin");
+        RunGit(_tempDir, "config", "branch.test-main.merge", "refs/heads/test-main");
+        RunGit(_tempDir, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*");
+
+        GitStatusDto clean = await _service.GetGitStatusAsync(_tempDir);
+        Assert.Equal("test-main", clean.Branch);
+        Assert.Empty(clean.Changes);
+
+        await File.WriteAllTextAsync(Path.Combine(_tempDir, "new file.txt"), "untracked\n");
+        GitFileChangeDto untracked = Assert.Single((await _service.GetGitStatusAsync(_tempDir)).Changes);
+        Assert.Equal("new file.txt", untracked.Path);
+        Assert.Equal("A", untracked.Status);
+        Assert.False(untracked.IsStaged);
+
+        RunGit(_tempDir, "switch", "--detach");
+        await File.AppendAllTextAsync(tracked, "second\n");
+        GitStatusDto detached = await _service.GetGitStatusAsync(_tempDir);
+        Assert.Equal("HEAD", detached.Branch);
+        Assert.Equal(1, detached.Changes.Single(change => change.Path == "tracked.txt").Additions);
+    }
+
     private static void RunGit(string cwd, params string[] args)
     {
         ProcessStartInfo psi = new()
