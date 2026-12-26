@@ -56,7 +56,8 @@ Today [AgentsPane](../../../apps/desktop/src/components/AgentsPane.tsx) launches
 - [x] Persist attempts before dispatch. Support cancel, explicit retry after failure/cancellation, and startup reconciliation for completed, interrupted, or pre-turn attempts.
 - [x] Add pause and resume operations. Pause lets the current task finish and holds subsequent Auto tasks. Resume schedules the next ready task.
 - [ ] Add configurable concurrency and durable mission event streaming.
-- [ ] Replace competing top-level tabs in `App.tsx` and `Sidebar.tsx` with Home, Missions, Inbox and Agents. Group missions by project. Place Usage, Connections, Extensions and Settings in secondary navigation.
+- [x] Add Home, Missions, Inbox and Agents as the primary navigation. Keep Village, Usage, Connections and Plugins under Tools.
+- [ ] Group missions by project and complete the navigation/layout migration.
 - [ ] Add a resizable sidebar, center workspace, contextual inspector and bottom terminal. Remember layout per workspace. Collapse the inspector into a drawer on narrow windows. Add a searchable command palette.
 
 **Exit demo** Run two independent read tasks followed by a dependent task. Fail one, reconnect the desktop and verify the dependent task stays blocked. Retry only the failure. Cancel and confirm no more work starts.
@@ -67,6 +68,7 @@ Today [AgentsPane](../../../apps/desktop/src/components/AgentsPane.tsx) launches
 
 - [x] Add a first mission composer with workspace selection and explicit Auto/Manual scheduling mode.
 - [x] Offer wrapping the active session into a mission, preserve its history and show confirmation in the Missions view.
+- [x] Add a Home overview with recent sessions, project shortcuts and pending approval/question attention.
 - [ ] Build Home around one composer, recent work and urgent decisions. Provide a sample goal and a setup path for missing workspace, provider or credentials.
 - [ ] Introduce Overview, Plan, Changes and Review within each mission. Reuse `ChatPane`, `PlanPane` and `ReviewPane`. Keep the goal, current activity, blocker and next action visible. Distinguish queuing a message from interrupting an active turn.
 - [ ] Combine Agents and Village into one specialist registry. Keep Village as an optional visualization. Map district charters to editable roles such as explorer, architect, implementer, tester, reviewer and integrator.

@@ -33,6 +33,7 @@ const UsagePane = lazy(() => import('./components/UsagePane').then((module) => (
 const ExtensionsPane = lazy(() => import('./components/ExtensionsPane').then((module) => ({ default: module.ExtensionsPane })));
 const PlanPane = lazy(() => import('./components/PlanPane').then((module) => ({ default: module.PlanPane })));
 const ReviewPane = lazy(() => import('./components/ReviewPane').then((module) => ({ default: module.ReviewPane })));
+const HomePane = lazy(() => import('./components/HomePane').then((module) => ({ default: module.HomePane })));
 
 export function App() {
   const {
@@ -273,6 +274,7 @@ export function App() {
 
           <main className="flex-1 min-h-0 overflow-hidden">
             <Suspense fallback={<div className="p-4 text-xs text-zinc-500">Loading view...</div>}>
+              {activeTab === 'home' && <HomePane />}
               {activeTab === 'chat' && <ChatPane />}
               {activeTab === 'missions' && <MissionsPane />}
               {activeTab === 'plan' && <PlanPane />}

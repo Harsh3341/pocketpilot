@@ -28,7 +28,7 @@ import type {
   WorkspaceUsageDto,
 } from '../types';
 
-export type CenterTab = 'chat' | 'missions' | 'plan' | 'review' | 'editor' | 'diff' | 'inbox' | 'agents' | 'village' | 'connections' | 'usage' | 'extensions';
+export type CenterTab = 'home' | 'chat' | 'missions' | 'plan' | 'review' | 'editor' | 'diff' | 'inbox' | 'agents' | 'village' | 'connections' | 'usage' | 'extensions';
 
 interface RuntimeState {
   connected: boolean;
@@ -147,7 +147,7 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => ({
   workspaces: [],
   sessions: [],
   activeSessionId: null,
-  activeTab: 'chat',
+  activeTab: 'home',
   turnsBySession: {},
   taskPlansBySession: {},
   queuedTurnsBySession: {},
